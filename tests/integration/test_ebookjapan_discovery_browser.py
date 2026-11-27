@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 import pytest
 from playwright.async_api import BrowserContext, Page
 
 from screenshot_crawler.catalog import CatalogService
+from screenshot_crawler.cli import _discovery_registry
 from screenshot_crawler.core.errors import AccessStopError
+from screenshot_crawler.discovery.listing import listing_digest
+from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.registry import DiscoveryAdapterRegistry
 from screenshot_crawler.discovery.service import DiscoveryService
 from screenshot_crawler.site_adapters.ebookjapan import EbookJapanDiscoveryAdapter
 from screenshot_crawler.site_adapters.ebookjapan import discovery as ebookjapan_discovery
-from screenshot_crawler.watchlist.models import WatchlistTarget
+from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
+from screenshot_crawler.watchlist.selection import SelectionPlanner
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -164,6 +169,90 @@ async def _serve_html(page: Page, html: str) -> None:
         )
 
     await page.route("**/*", route)
+
+
+@pytest.mark.parametrize("unknown_ownership", [False, True])
+async def test_complete_listing_preview_requires_verified_ownership(
+    browser_page: Page, unknown_ownership: bool,
+) -> None:
+    await _serve_html(browser_page, _html(first_unknown=unknown_ownership))
+    target = _target()
+    preview = await ListingPreviewService(_discovery_registry()).preview_complete_listing(
+        browser_page, target
+    )
+
+    if unknown_ownership:
+        assert not preview.ready and not preview.rows and preview.digest is None
+        assert any("rights branch" in blocker for blocker in preview.blockers)
+        return
+
+    assert preview.ready and preview.supports_exclusions
+    assert (preview.site, preview.target_key, preview.target_url) == (
+        target.site, target.key, target.url,
+    )
+    assert preview.listing_identity == "ebookjapan-series:134336"
+    assert preview.digest == listing_digest(preview.listing_identity, preview.rows)
+    assert [(row.external_id, row.site_position, row.display_title, row.access_observation)
+            for row in preview.rows] == [
+        ("A000000003", 3, "Example series（3）", "owned"),
+        ("A000000002", 2, "Example series 2巻", "explicitly_not_owned"),
+        ("A000000001", 1, "Example series（1）", "owned"),
+    ]
+
+
+@pytest.mark.parametrize("with_exclusion", [False, True])
+async def test_scope_from_preview_limits_full_to_owned_books_and_keeps_global_positions(
+    browser_page: Page, tmp_path, with_exclusion: bool,
+) -> None:
+    navigations = []
+
+    async def route(request_route) -> None:
+        navigations.append(request_route.request.url)
+        await request_route.fulfill(
+            status=200,
+            content_type="text/html; charset=utf-8",
+            body=_html(second_owned=with_exclusion),
+        )
+
+    await browser_page.route("**/*", route)
+    registry = _discovery_registry()
+    target = _target()
+    preview = await ListingPreviewService(registry).preview_complete_listing(browser_page, target)
+    checked_ids = ("A000000003", "A000000001" if with_exclusion else "A000000002")
+    plan = SelectionPlanner().plan(preview, checked_ids)
+    assert not plan.blockers
+    assert plan.discovery_scope is not None
+    assert plan.discovery_scope.excluded_external_ids == (
+        ("A000000002",) if with_exclusion else ()
+    )
+    target = replace(target, discovery_scope=plan.discovery_scope)
+
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    service = DiscoveryService(catalog, registry)
+    result = await service.discover(browser_page, target, "full")
+    assert result.complete is True
+    expected = {"A000000003": 3}
+    if with_exclusion:
+        expected["A000000001"] = 1
+    assert {source.external_id: source.display_position
+            for source in catalog.list_sources(site=target.site)} == expected
+    evidence = catalog.get_discovery_inventory_evidence(target.key)
+    assert evidence is not None
+    assert [(row.display_position, row.in_scope) for row in evidence.positions] == [
+        (1, with_exclusion), (2, False), (3, True),
+    ]
+    assert navigations == [TARGET_URL, TARGET_URL]
+
+
+async def test_unknown_exclusion_is_blocked_before_creating_a_work(browser_page: Page, tmp_path) -> None:
+    await _serve_html(browser_page, _html())
+    target = replace(_target(), discovery_scope=DiscoveryScope(excluded_external_ids=("A999",)))
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    result = await DiscoveryService(catalog, _discovery_registry()).discover(browser_page, target, "full")
+
+    assert result.complete is False and result.observed_count == 0
+    assert "Excluded IDs are absent" in (result.error or "")
+    assert catalog.find_work(target.work_key) is None
 
 
 async def test_full_discovery_buffers_visible_owned_cards_and_reconciles_history(

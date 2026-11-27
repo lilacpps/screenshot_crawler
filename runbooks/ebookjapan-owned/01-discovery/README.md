@@ -2,6 +2,9 @@
 
 Status: **IMPLEMENTED / LIVE PASS / REVIEWER + LEAD ACCEPTED** (2026-11-07)。二作品の隔離CLI Full DiscoveryとFull rerunを検証済み。詳細は [`PROGRESS.md`](../PROGRESS.md) のStage 01記録。
 
+以下は Stage 01 の実装契約。現在の完全一覧プレビューと範囲・除外付き Full Discovery は
+[ebookjapan 実装ノート](../../../note/15_ebookjapan.md#scope) を参照。
+
 ## 目的 / 変更範囲
 
 - `src/screenshot_crawler/site_adapters/ebookjapan/discovery.py` とサイト初期化を新設。

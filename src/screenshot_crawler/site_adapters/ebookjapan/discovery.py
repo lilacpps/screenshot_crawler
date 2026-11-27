@@ -6,7 +6,9 @@ import re
 import unicodedata
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from html.parser import HTMLParser
+from time import monotonic
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -15,6 +17,7 @@ from playwright.async_api import Page
 
 from screenshot_crawler.core.access_guard import AccessGuard, AccessProfile
 from screenshot_crawler.discovery.base import DiscoveryAdapter
+from screenshot_crawler.discovery.listing import ListingPreview, ListingRow, listing_digest
 from screenshot_crawler.discovery.models import (
     DiscoveredItem,
     DiscoveredRecord,
@@ -23,7 +26,7 @@ from screenshot_crawler.discovery.models import (
 )
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.registration.models import UrlResolution, resolved_url
-from screenshot_crawler.watchlist.models import WatchlistTarget
+from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
 SITE_HOST = "ebookjapan.yahoo.co.jp"
 SITE_ORIGIN = f"https://{SITE_HOST}"
@@ -619,12 +622,43 @@ def _relevant_ebookjapan_host(url: str) -> bool:
     return (parsed.hostname or "").lower() == SITE_HOST
 
 
+@dataclass(frozen=True, slots=True)
+class _PreparedListing:
+    page: Page
+    target: WatchlistTarget
+    expires_at: float
+    identity: str
+    records: tuple[DiscoveredRecord, ...]
+
+
+def _scope_records(
+    records: tuple[DiscoveredRecord, ...], scope: DiscoveryScope,
+) -> tuple[DiscoveredRecord, ...]:
+    """Apply newest-first Watchlist bounds to the full oldest-first inventory."""
+
+    indices = {record.source.url: index for index, record in enumerate(records)}
+    oldest = indices.get(scope.through_url, -1) if scope.through_url else 0
+    newest = indices.get(scope.from_url, -1) if scope.from_url else len(records) - 1
+    if oldest < 0 or newest < 0:
+        raise DiscoveryIncompleteError("ebookjapan scope boundary is absent from the complete listing")
+    if oldest > newest:
+        raise DiscoveryIncompleteError("ebookjapan scope boundaries are reversed")
+    bounded = records[oldest:newest + 1]
+    excluded = set(scope.excluded_external_ids)
+    if not excluded.issubset(record.source.external_id for record in bounded):
+        raise DiscoveryIncompleteError("ebookjapan excluded IDs are absent from the bounded listing")
+    return tuple(record for record in bounded if record.source.external_id not in excluded)
+
+
 class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
     """Enumerate only cards with a unique visible purchased badge."""
 
     registration_hosts = (SITE_HOST,)
-    supports_bounded_discovery = False
+    supports_bounded_discovery = True
+    supports_exclusion_only_scope = True
+    supports_exclusion_replay = True
     supports_incremental_discovery = False
+    _prepared_listing: _PreparedListing | None = None
 
     def resolve_registration_url(self, url: str) -> UrlResolution:
         series_id = parse_ebookjapan_series_url(url)
@@ -639,6 +673,49 @@ class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
             f"ebookjapan-series:{series_id}",
         )
 
+    async def preview_complete_listing(self, page: Page, target: WatchlistTarget) -> ListingPreview:
+        self._prepared_listing = None
+        identity, records = await self._read_complete_listing(page, target)
+        return self._listing_preview(target, identity, records)
+
+    async def prepare_exclusion_preview(self, page: Page, target: WatchlistTarget) -> ListingPreview:
+        self._prepared_listing = None
+        identity, records = await self._read_complete_listing(page, target)
+        preview = self._listing_preview(target, identity, records)
+        self._prepared_listing = _PreparedListing(page, target, monotonic() + 30, identity, records)
+        return preview
+
+    @staticmethod
+    def _listing_preview(
+        target: WatchlistTarget, identity: str, records: tuple[DiscoveredRecord, ...],
+    ) -> ListingPreview:
+        rows = []
+        for record in reversed(records):
+            position = record.source.global_display_position
+            if position is None:
+                raise DiscoveryIncompleteError("ebookjapan complete listing has no authoritative position")
+            rows.append(ListingRow(
+                external_id=record.source.external_id,
+                url=record.source.url,
+                site_position=position,
+                display_title=record.item.canonical_title or "",
+                access_observation=(
+                    "owned" if record.source.access_mode == "owned" else "explicitly_not_owned"
+                ),
+                listing_identity=identity,
+            ))
+        listing_rows = tuple(rows)
+        return ListingPreview(
+            site=target.site,
+            target_key=target.key,
+            target_url=target.url,
+            listing_identity=identity,
+            rows=listing_rows,
+            complete=True,
+            observed_at=datetime.now(UTC),
+            digest=listing_digest(identity, listing_rows),
+        )
+
     async def iter_records(
         self,
         page: Page,
@@ -646,13 +723,42 @@ class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
         mode: DiscoveryMode,
     ) -> AsyncIterator[DiscoveredRecord]:
         self.reset_complete_listing_inventory()
+        prepared = self._prepared_listing
+        self._prepared_listing = None
+        if mode != "full":
+            raise DiscoveryIncompleteError("ebookjapan Discovery supports Full only")
+
+        scope = target.discovery_scope
+        if scope is not None and scope.excluded_external_ids:
+            if (
+                prepared is None or prepared.page is not page or prepared.target != target
+                or monotonic() >= prepared.expires_at
+            ):
+                raise DiscoveryIncompleteError(
+                    "ebookjapan exclusions require a fresh same-Page complete listing replay"
+                )
+            identity, all_records = prepared.identity, prepared.records
+        else:
+            identity, all_records = await self._read_complete_listing(page, target)
+
+        scoped = all_records if scope is None else _scope_records(all_records, scope)
+        owned_records = [record for record in scoped if record.source.access_mode == "owned"]
+        self.capture_complete_listing_inventory(
+            target=target,
+            all_records=list(all_records),
+            selected_records=owned_records,
+            listing_identity=identity,
+        )
+        # Keep the newest-first stream and the original oldest-first position hints.
+        for record in reversed(owned_records):
+            yield record
+
+    async def _read_complete_listing(
+        self, page: Page, target: WatchlistTarget,
+    ) -> tuple[str, tuple[DiscoveredRecord, ...]]:
         series_id = parse_ebookjapan_series_url(target.url)
         if target.site != "ebookjapan" or series_id is None:
             raise DiscoveryIncompleteError("Watchlist target must use the exact ebookjapan full-list URL")
-        if target.discovery_scope is not None:
-            raise DiscoveryIncompleteError("ebookjapan Discovery does not support bounded scope")
-        if mode != "full":
-            raise DiscoveryIncompleteError("ebookjapan Discovery supports Full only")
 
         guard = AccessGuard.from_profile(
             site="ebookjapan",
@@ -761,7 +867,7 @@ class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
             ):
                 raise DiscoveryIncompleteError("ebookjapan listing changed after bottom stabilization")
             payload = final_payload
-            all_records, owned_records = parse_ebookjapan_listing(payload, series_id=series_id)
+            all_records, _ = parse_ebookjapan_listing(payload, series_id=series_id)
             before_emission = await page.evaluate(_FULL_LISTING_JS)
             if (
                 not isinstance(before_emission, Mapping)
@@ -780,14 +886,4 @@ class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
         finally:
             await guard.close()
 
-        self.capture_complete_listing_inventory(
-            target=target,
-            all_records=all_records,
-            selected_records=owned_records,
-            listing_identity=f"ebookjapan-series:{series_id}",
-        )
-        # The native full list is oldest-first; the service's canonical full
-        # stream is newest-first. Global display positions retain the observed
-        # oldest-first authority independently of yield order.
-        for record in reversed(owned_records):
-            yield record
+        return f"ebookjapan-series:{series_id}", tuple(all_records)

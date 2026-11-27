@@ -22,9 +22,16 @@ Angel END accepts `.book-last-dead-end__new-arrival` only when absent or present
   ambiguous redirects are rejected.
 - Registration metadata leaves the work title unknown. The existing manual
   label confirmation remains the title source for a new Work.
-- Only Full Discovery is supported. Incremental mode and bounded scope are
-  rejected before Catalog synchronization; neither is silently converted to
-  Full.
+- Full Discovery supports whole-series targets, inclusive volume ranges and
+  individual exclusions. `from_url` is the newer boundary and `through_url`
+  is the older boundary. Incremental mode is rejected before synchronization.
+- The GUI's read-only complete-list preview uses the same authenticated
+  listing validation as Full Discovery. It displays all verified volumes,
+  newest first, with their titles, product URLs, global positions and ownership
+  observations. It works in Watchlist editing and URL registration details.
+- For exclusions, Full Discovery replays its own validated observation once,
+  on the same Page and target within 30 seconds. The scope is applied to all
+  product IDs before filtering to purchased books.
 
 ## Full listing proof
 
@@ -67,7 +74,8 @@ product A-IDs, URLs are the exact card product paths, `access_mode` is `owned`,
 oldest-first listing. Explicit volume labels are used only when present in the
 card title; an unnumbered title keeps an unknown volume label while retaining
 its observed global position. Complete listing inventory records all cards and
-the owned mask through the existing `CompleteListingInventory` hook.
+marks the purchased books selected by the requested scope through the existing
+`CompleteListingInventory` hook.
 
 The Discovery adapter does not write Catalog state, open a book, click a basket
 or purchase control, inspect trial content, or implement Batch policy. Existing

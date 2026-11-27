@@ -2824,10 +2824,11 @@ identity, canonical positions, boundaries, and every excluded ID before it
 creates a Work or upserts a Catalog Source. The proof and the subsequent
 iterator are one adapter-bound observation; unsupported adapters and unknown,
 out-of-range, stale, or malformed IDs fail closed. Magapoke, Zeblack, Jump+,
-Comic DAYS, Piccoma, Hanayume, Younganimal and BookWalker support exclusion-only scope and
-one-shot replay. Zeblack, Jump+, Comic DAYS, Piccoma, Hanayume, Younganimal and BookWalker reject
-an expired, missing or mismatched exclusion cache rather than silently reread
-after preflight.
+Comic DAYS, Piccoma, Hanayume, Younganimal, BookWalker and ebookjapan support
+exclusion-only scope and one-shot replay. Zeblack, Jump+, Comic DAYS, Piccoma,
+Hanayume, Younganimal, BookWalker and ebookjapan reject an expired, missing or
+mismatched exclusion cache. ebookjapan binds the observation to the same Page
+and target for up to 30 seconds.
 
 Saving an outer boundary can remain pending until Full or explicit scope apply;
 the existing Catalog flags continue to govern that temporary state. A newly
@@ -2903,9 +2904,11 @@ requires replanning.
 
 Complete-listing inventory hooks and site-native bounded Discovery are
 currently implemented for BookWalker, Jump+, Magapoke, MANGA ONE, Piccoma,
-Zeblack, Hanayume, Younganimal, ComicFUZ, Kadocomi, and Comic DAYS. Kadocomi's
-native-history path is opt-in for scoped or archive-ordered targets; its legacy
-unordered path remains public-list-only and does not infer positions. The
+Zeblack, Hanayume, Younganimal, ComicFUZ, Kadocomi, Comic DAYS and ebookjapan.
+ebookjapan checks scope against the authenticated full list and synchronizes
+only purchased books within the selected scope, with their full-list positions.
+Kadocomi's native-history path is opt-in for scoped or archive-ordered targets;
+its legacy unordered path remains public-list-only and does not infer positions. The
 Kadocomi inventory represents the site-provided list observed for the work,
 not a guarantee that every episode ever published is present. Missing native
 episode numbers have no identity and are never synthesized. Existing Catalog
@@ -3263,8 +3266,9 @@ scope/order settings. URL, member, setting or Catalog/Watchlist changes still
 invalidate their bound proof. Explicit listing refresh still requires confirmation;
 normal Discovery and reader entry remain responsible for current access checks.
 Complete-list preview supports magapoke/jumpplus/zeblack/comicdays/piccoma/
-hanayume/younganimal/bookwalker/kadocomi. Kadocomi is boundary-only, without
-individual exclusions/empty assignments. Other sites needing detail are blocked.
+hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan. ebookjapan requires
+a signed-in session and displays purchased and explicitly unpurchased volumes.
+Kadocomi requires a nonempty contiguous range. Other sites needing detail are blocked.
 New single-source Works may skip detail.
 Existing scope/order/segments/enabled are loaded unchanged; only explicitly
 previewed scope/layout edits are allowed. No Source, Item, Artifact or ZIP moves.
@@ -3310,7 +3314,7 @@ ownership, confirmation, validation or persistence rules.
 The final preview, atomic/race cases, normal and draft-only WorkEditor, Full
 Yes/No/failure and Windows GUI flow use isolated synthetic data. Kadocomi
 exact-detail metadata and the four Stage 06A paths have bounded one-work live
-checks at that Stage05/06A checkpoint. Current bounded metadata and Stage07
-listing evidence, ten supported preview sites and two unresolved sites are
-recorded in runbooks/watchlist-url-registration/PROGRESS.md. Do not generalize
-one-Work checks to all Works/accounts or mix metadata with complete-list proof.
+checks at that Stage05/06A checkpoint. The Stage07 listing evidence and site
+coverage at that checkpoint are recorded in runbooks/watchlist-url-registration/PROGRESS.md.
+See the site notes for coverage added after Stage07. Each live check applies to
+the tested Work, account and operation.

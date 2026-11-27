@@ -28,6 +28,7 @@ URLS = {
     "piccoma": "https://piccoma.com/web/viewer/123/4",
     "hanayume": "https://hanayume.com/episodes/abcdef1234567",
     "younganimal": "https://younganimal.com/series/abcdef1234567",
+    "ebookjapan": "https://ebookjapan.yahoo.co.jp/books/all/134336/",
 }
 
 

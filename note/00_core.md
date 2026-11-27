@@ -553,8 +553,12 @@ Research/Probe and new live checks were not run for this bounded editor validati
 change; no site DOM/access or browser operation changed. Existing live observations
 below remain prior evidence, not a new live verification of this change.
 Complete-list preview supports magapoke/jumpplus/zeblack/comicdays/piccoma/
-hanayume/younganimal/bookwalker/kadocomi. Kadocomi is boundary-only, without
-individual exclusions/empty assignments. Other sites needing detail are blocked.
+hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan. Kadocomi requires
+a nonempty contiguous range. ebookjapan uses its authenticated Full listing proof and
+returns purchased and explicitly unpurchased volumes for scope editing. Its
+scoped Full synchronizes only purchased volumes within the selected scope.
+See [ebookjapan Discovery](15_ebookjapan.md#scope) for verification details.
+Other sites needing detail are blocked.
 New single-source Works may skip detail.
 Draft preview preserves an unchanged open scope across segment normalization;
 new keys append to existing archive_order through WorkDraft.add.

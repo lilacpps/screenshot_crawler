@@ -176,8 +176,26 @@ The registration URL is exactly
 `https://ebookjapan.yahoo.co.jp/books/all/<positive-series-id>/`, with no
 query, fragment, alias, foreign host or ambiguous redirect. Registration leaves
 title unknown so the existing manual label confirmation supplies a new Work
-title. Incremental Discovery and bounded scope are unsupported and fail before
-Catalog reconciliation; unsupported incremental is not coerced to Full.
+title. Full Discovery accepts inclusive ranges and individual exclusions.
+Incremental Discovery is rejected before Catalog reconciliation.
+
+Watchlist editing and URL registration details use the read-only complete-list
+preview. The same authenticated listing proof as Full Discovery supplies all
+products, newest first, with their title, canonical URL, oldest-first position,
+and `owned` or `explicitly_not_owned` observation. The preview writes no
+Catalog or Watchlist state. Full resolves `from_url` (newer) and `through_url`
+(older) against the entire listing before keeping purchased books. If a scope
+has exclusions, Full preflight binds its fresh validated list to the same Page
+and target, then consumes it once within 30 seconds. Invalid boundaries,
+unknown exclusions and stale or mismatched replay fail closed.
+
+On 2026-11-28, shared CDP Chrome verified the new read-only preview for series
+134336. It returned all ten volumes in canonical order, one `owned` and nine
+`explicitly_not_owned`, and produced a valid single-volume selection proposal.
+Local Chromium passed all 16 listing tests, including scoped Full and
+exclusion replay. The affected Unit/Qt and CLI/Policy selections passed 468
+tests, with zero skips across the selections. Live verification covered the
+preview and selection proposal for that series.
 
 ## Full listing and ownership
 
@@ -204,8 +222,11 @@ source structure fails closed. Only owned records are emitted, with official pro
 A-ID external IDs, exact card product URLs, `access_mode=owned`,
 `available=True`, and oldest-first global display positions. Volume labels are
 only populated from explicit title text; missing numbering remains unknown.
-All cards and positions plus the selected owned subset are attached using the
-existing `CompleteListingInventory` hook.
+All cards and positions are attached using the existing
+`CompleteListingInventory` hook. Its membership mask marks purchased books
+selected by the current scope. For bounded Full, that mask supplies the
+acquisition flags for known listed Sources of the same key. Whole-series Full
+also uses the existing unavailable marking for previously owned Sources.
 
 The AccessGuard is site-local to `ebookjapan.yahoo.co.jp`, stops on 403/429,
 challenge or CAPTCHA, and is checked after the final snapshot before inventory

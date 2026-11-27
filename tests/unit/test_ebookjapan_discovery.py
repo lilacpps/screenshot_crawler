@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
+from screenshot_crawler.site_adapters.ebookjapan import discovery as ebookjapan_discovery
 from screenshot_crawler.site_adapters.ebookjapan.discovery import (
     EbookJapanDiscoveryAdapter,
     _source_rights_match,
@@ -12,7 +14,7 @@ from screenshot_crawler.site_adapters.ebookjapan.discovery import (
     parse_ebookjapan_series_url,
     parse_ebookjapan_source_witness,
 )
-from screenshot_crawler.watchlist.models import WatchlistTarget
+from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
 
 def _row(
@@ -110,6 +112,46 @@ def test_full_inventory_preserves_observed_oldest_positions_and_owned_mask() -> 
         ("A000000002", 2, False),
         ("A000000003", 3, True),
     ]
+
+
+@pytest.mark.parametrize("replay", ["standalone", "wrong_page", "wrong_target", "expired", "one_shot"])
+async def test_exclusion_replay_requires_a_fresh_matching_prepared_listing(monkeypatch, replay) -> None:
+    all_records, _ = parse_ebookjapan_listing(_payload([
+        _row(0, "A000000001", "Example series（1）", owned=True),
+        _row(1, "A000000002", "Example series（2）", owned=True),
+    ]), series_id="134336")
+    target = WatchlistTarget(
+        key="example_ebookjapan", work_key="example", site="ebookjapan",
+        url="https://ebookjapan.yahoo.co.jp/books/all/134336/", label="Example series",
+        discovery_scope=DiscoveryScope(excluded_external_ids=("A000000001",)),
+    )
+    adapter = EbookJapanDiscoveryAdapter()
+    page = object()
+
+    async def read_complete_listing(_page, _target):
+        return "ebookjapan-series:134336", tuple(all_records)
+
+    monkeypatch.setattr(adapter, "_read_complete_listing", read_complete_listing)
+    monkeypatch.setattr(ebookjapan_discovery, "monotonic", lambda: 100)
+    if replay == "standalone":
+        preview = await adapter.preview_complete_listing(page, target)
+    else:
+        preview = await adapter.prepare_exclusion_preview(page, target)
+    assert preview.ready and adapter.complete_listing_inventory is None
+
+    if replay == "wrong_page":
+        page = object()
+    elif replay == "wrong_target":
+        target = replace(target, label="Different target")
+    elif replay == "expired":
+        monkeypatch.setattr(ebookjapan_discovery, "monotonic", lambda: 130)
+    elif replay == "one_shot":
+        records = [record async for record in adapter.iter_records(page, target, "full")]
+        assert [record.source.external_id for record in records] == ["A000000002"]
+
+    with pytest.raises(DiscoveryIncompleteError, match="fresh same-Page"):
+        _ = [record async for record in adapter.iter_records(page, target, "full")]
+    assert adapter.complete_listing_inventory is None
 
 
 @pytest.mark.parametrize(
