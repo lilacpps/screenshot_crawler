@@ -1743,6 +1743,13 @@ readable-productチケット判定を適用する。閲覧不可・未レンタ�
 未購入・未レンタル・チケット利用不要・利用不可ではない状態と、既存の無料metadata
 検証（購入価格・期限NULL、通常無料または価格0・整数72時間のticket対応metadata）を
 満たす場合は`free`へ更新する。Atomへの掲載を無料化反映の必須条件にはしない。
+公開無料化と既存のチケットレンタルが併存する場合は、無料Atomに掲載され、
+`can_read=true`・`is_free=true`・`has_rented_via_ticket=true`・
+`rentable_via_ticket=false`・`is_support_ticket=true`、購入・ポイントレンタル・
+利用不可の各flagがfalse、`rental_price=0`、`rental_term`と`buy_price`がNULL、
+`rental_end_at`がタイムゾーン付きの有効な未来時刻という観測済みの組み合わせでのみ
+`free`としてCatalogの旧レンタル期限をクリアする。無料Atomに掲載されていない場合は
+この併存状態から無料を確定できないため`unknown`とする。
 有効なticket rentalだけを根拠に無期限の`free`へ変更しない。
 Full Discoveryは通常のexternal state更新を行い、取得済みItemのstatus・履歴・Artifactは維持する。
 

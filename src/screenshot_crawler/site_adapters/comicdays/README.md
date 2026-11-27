@@ -47,7 +47,14 @@ before its addition to the official free feed:
 unavailability, and no expiry. Comic DAYS also emits such free
 rows with `is_support_ticket=true`, numeric `rental_price=0`, and integer
 `rental_term=72`; this metadata is supporting evidence and remains `free`,
-never `quota`. If the free feed retains an episode whose current access flags
+never `quota`. An episode in the free Atom may also retain an account's active
+ticket grant after becoming publicly free. Discovery classifies it as `free`
+and clears the Catalog grant expiry when `can_read`, `is_free`,
+`has_rented_via_ticket`, and `is_support_ticket` are true, ticket eligibility,
+ownership and unavailability flags are false, the rental price is numeric
+zero, the rental term and purchase price are null, and the timezone-aware
+expiry is in the future. This overlap requires free Atom membership.
+If the free feed retains an episode whose current access flags
 are non-free or unreadable, Discovery continues with a safe classification:
 `paid` only when both flags are false, all purchase/rental flags are false,
 `is_support_ticket=false`, all rental metadata is null, and `buy_price` is a

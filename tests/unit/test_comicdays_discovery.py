@@ -168,6 +168,40 @@ def test_access_observation_free_feed_does_not_override_native_ticket_state(acti
 
 
 @pytest.mark.parametrize(
+    "free_feed, expected",
+    [(True, ("free", None, True)), (False, ("unknown", None, False))],
+)
+def test_access_observation_free_with_existing_ticket_grant(free_feed, expected) -> None:
+    row = _row("6", free=True, grant=True, end="2026-10-04T00:00:00Z")
+    row["status"]["rental_term"] = None
+    assert comicdays_access_observation(
+        row, free=free_feed, now=datetime(2026, 10, 3, tzinfo=UTC)
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("is_support_ticket", False),
+        ("rental_price", True),
+        ("rental_price", 1),
+        ("rental_term", 72),
+        ("buy_price", 80),
+        ("rental_end_at", None),
+        ("rental_end_at", "bad"),
+        ("rental_end_at", "2026-10-04T00:00:00"),
+        ("rental_end_at", "2026-10-03T00:00:00Z"),
+    ],
+)
+def test_access_observation_rejects_contradictory_free_with_ticket_grant(field, value) -> None:
+    row = _row("6", free=True, grant=True, end="2026-10-04T00:00:00Z")
+    row["status"]["rental_term"] = None
+    row["status"][field] = value
+    with pytest.raises(DiscoveryIncompleteError):
+        comicdays_access_observation(row, free=True, now=datetime(2026, 10, 3, tzinfo=UTC))
+
+
+@pytest.mark.parametrize(
     "mutate",
     [
         lambda row: row["status"].update(rental_price=1),
@@ -878,7 +912,7 @@ async def test_discovery_rejects_late_access_contradiction_before_yield(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("expired_mode", ["paid", "unknown", "quota"])
+@pytest.mark.parametrize("expired_mode", ["paid", "unknown", "quota", "quota_with_grant"])
 @pytest.mark.parametrize("restored_in_free_feed", [False, True])
 async def test_full_refresh_after_free_period_preserves_completed_and_updates_batch(
     tmp_path, monkeypatch, comicdays_listing, expired_mode, restored_in_free_feed
@@ -913,13 +947,16 @@ async def test_full_refresh_after_free_period_preserves_completed_and_updates_ba
             rows[1]["status"]["buy_price"] = None
         elif expired_mode == "quota":
             rows[1] = _row("2", ticket=True)
+        elif expired_mode == "quota_with_grant":
+            rows[1] = _row("2", grant=True, end="2099-01-01T00:00:00Z")
         return rows
 
     monkeypatch.setattr(discovery_module, "fetch_comicdays_readable_products", changed_rows)
     refreshed = await service.discover(_FakePage(), target, "full")
     assert refreshed.complete is True and refreshed.observed_count == 3
     assert refreshed.new_count == 0 and refreshed.known_count == 3
-    assert catalog.get_source(sources["2"].id).access_mode == expired_mode
+    previous = catalog.get_source(sources["2"].id)
+    assert previous.access_mode == ("quota" if expired_mode == "quota_with_grant" else expired_mode)
     assert catalog.get_item(sources["2"].item_id).status == "pending"
     assert catalog.get_source(sources["1"].id).access_mode == "paid"
     assert catalog.get_item(completed.id).status == "completed"
@@ -934,13 +971,21 @@ async def test_full_refresh_after_free_period_preserves_completed_and_updates_ba
     if expired_mode == "quota":
         assert [candidate.source_id for candidate in candidates] == [sources["2"].id]
         assert candidates[0].access_strategy == "quota"
+    elif expired_mode == "quota_with_grant":
+        assert previous.access_granted_until is not None
+        assert [candidate.source_id for candidate in candidates] == [sources["2"].id]
+        assert candidates[0].access_strategy == "direct"
     else:
         assert not candidates
 
     # Returning to a coherent free state restores pending eligibility only.
     async def free_rows(*_args, **_kwargs):
-        pending_free = _row("2", free=True)
-        pending_free["status"].update(is_support_ticket=True, rental_price=0, rental_term=72)
+        if expired_mode == "quota_with_grant" and restored_in_free_feed:
+            pending_free = _row("2", free=True, grant=True, end="2099-01-01T00:00:00Z")
+            pending_free["status"]["rental_term"] = None
+        else:
+            pending_free = _row("2", free=True)
+            pending_free["status"].update(is_support_ticket=True, rental_price=0, rental_term=72)
         return [_row("3", paid=True), pending_free, _row("1", free=True)]
 
     if not restored_in_free_feed:
@@ -955,6 +1000,7 @@ async def test_full_refresh_after_free_period_preserves_completed_and_updates_ba
     assert (await service.discover(_FakePage(), target, "full")).complete is True
     restored = catalog.get_source(sources["2"].id)
     assert restored.access_mode == "free"
+    assert restored.access_granted_until is None
     candidates = planner.plan(site="comicdays").candidates
     assert [candidate.source_id for candidate in candidates] == [sources["2"].id]
     assert candidates[0].access_strategy == "direct"

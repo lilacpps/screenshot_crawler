@@ -37,7 +37,7 @@ class _BrowserPage:
 
 @pytest.mark.parametrize("incomplete,expired_mode", [
     (False, None), (True, None), (False, "paid"), (False, "unknown"), (False, "quota"),
-    (False, "restored_free"),
+    (False, "restored_free"), (False, "free_with_grant"),
 ])
 async def test_comicdays_preview_validates_dom_feeds_and_replays_without_http(browser_page, incomplete, expired_mode):
     requests = []
@@ -69,6 +69,9 @@ async def test_comicdays_preview_validates_dom_feeds_and_replays_without_http(br
             access_rows = [_row(i, free=True) for i in (ids[:-1] if incomplete else ids)]
             if expired_mode == "restored_free" and not incomplete:
                 access_rows[-1]["status"].update(is_support_ticket=True, rental_price=0, rental_term=72)
+            elif expired_mode == "free_with_grant" and not incomplete:
+                access_rows[-1] = _row("1", free=True, grant=True, end="2099-01-01T00:00:00Z")
+                access_rows[-1]["status"]["rental_term"] = None
             elif expired_mode and not incomplete:
                 access_rows[-1] = _row("1", paid=expired_mode != "quota", ticket=expired_mode == "quota")
                 if expired_mode == "unknown":
@@ -95,7 +98,7 @@ async def test_comicdays_preview_validates_dom_feeds_and_replays_without_http(br
     assert [row.external_id for row in preview.rows] == ids
     assert [row.site_position for row in preview.rows] == [4, 3, 2, 1]
     assert preview.listing_identity == "comicdays-series:42"
-    expected_mode = "free" if expired_mode == "restored_free" else expired_mode or "free"
+    expected_mode = "free" if expired_mode in {"restored_free", "free_with_grant"} else expired_mode or "free"
     assert preview.rows[-1].access_observation == expected_mode
     assert adapter.complete_listing_inventory is None
     await adapter.prepare_exclusion_preview(page, target)

@@ -242,8 +242,7 @@ def comicdays_access_observation(
     # A stale free-feed entry must not hide an explicit non-free ticket state.
     # Let the existing native ticket/grant checks below validate that state.
     # The free Atom can lag a newly free readable-product row. Accept the
-    # same strictly validated, non-rented free shape even before feed inclusion;
-    # active ticket rentals must still use their own grant classification.
+    # same strictly validated, non-rented free shape even before feed inclusion.
     current_free = can_read is True and is_free is True and has_rented is False
     if (free or current_free) and not (is_free is False and is_support_ticket is True):
         if can_read is False or is_free is False:
@@ -261,6 +260,20 @@ def comicdays_access_observation(
             ):
                 return "paid", None, True
             return "unknown", None, False
+        # On public release, the signed-in API can still report an existing
+        # ticket grant. The same rows were readable without a rental in a
+        # cookie-free request. Require public Atom membership and the observed
+        # grant metadata before classifying the episode as free.
+        if (
+            free and has_rented is True and rentable is False
+            and is_support_ticket is True
+            and _finite_number(status.get("rental_price"))
+            and float(status["rental_price"]) == 0
+            and status.get("rental_term") is None
+            and status.get("buy_price") is None
+            and _parse_observed_timestamp(rental_end, name="rental_end_at") > now.astimezone(UTC)
+        ):
+            return "free", None, True
         free_ticket_metadata = (
             is_support_ticket is True
             and _finite_number(status.get("rental_price"))
@@ -280,7 +293,9 @@ def comicdays_access_observation(
             or rental_end is not None or status.get("buy_price") is not None
             or not (plain_free_metadata or free_ticket_metadata)
         ):
-            raise DiscoveryIncompleteError("Comic DAYS free feed disagreed with readable-product state")
+            raise DiscoveryIncompleteError(
+                f"Comic DAYS free access metadata was contradictory for episode {product_id}"
+            )
         return "free", None, True
     if can_read is True and is_free is False and has_rented is True:
         if is_support_ticket is not True or rentable is True or rental_end is None:

@@ -445,9 +445,10 @@ Discovery accepts a currently coherent, non-rented free readable-product row
 even if the free-only Atom has not included it. `can_read=true`, `is_free=true`,
 no ownership/unavailability, no ticket rental or ticket eligibility, null
 purchase price/expiry, and the existing plain-free or zero-price integer
-72-hour ticket-support metadata checks all remain mandatory. An active rental
-alone never becomes unconditional free. Listing identity/count/order validation,
-paid/quota classification and malformed-state rejection are preserved.
+72-hour ticket-support metadata checks all remain mandatory for this
+free-before-Atom path. The public-free / active-grant overlap below requires
+free Atom membership. Listing identity/count/order validation, paid/quota
+classification and malformed-state rejection are preserved.
 
 Read-only shared-CDP observation for golden-drop found 149 full entries and 26
 free-feed entries. Episodes `14079602755536172113` (#29) and
@@ -868,13 +869,41 @@ observed latest-first order only after all invariants pass. Sources are mapped
 from first-party state to `free`, Work Ticket candidate `quota`, active Work
 Ticket grant `quota` with native `access_granted_until`, `paid`, or safe
 `unknown`. The Atom `updated` value is not copied to `published_at`.
-The current readable-product row establishes free access, including before
-free Atom inclusion, only with coherent, non-rented free state:
+The current readable-product row establishes free access before
+free Atom inclusion with coherent, non-rented free state:
 `can_read=true`, `is_free=true`, no ownership/unavailability, no ticket
 rental, and no expiry. The live Work5 listing also emits two free rows with
 `is_support_ticket=true`, numeric zero `rental_price`, and integer
-`rental_term=72`; this observed supporting metadata remains `free` and never
-becomes a quota candidate. A free-feed entry with false `can_read` or `is_free`
+`rental_term=72`; this observed supporting metadata remains `free`.
+
+For a newly public episode with an existing ticket grant, `free` requires both
+free Atom membership and current `can_read=true` / `is_free=true`. The overlap
+must have `has_rented_via_ticket=true`, `is_support_ticket=true`,
+`rentable_via_ticket=false`, no ownership, point rental or unavailability,
+numeric zero rental price, null rental term and purchase price, and a valid
+future timezone-aware rental expiry. A matching Full Discovery refresh clears
+the old Catalog grant expiry. With the free Atom entry absent, this overlap
+remains `unknown`.
+
+On 2026-11-27 the shared-CDP listing for
+`tsuihou-chito-fuyo-majutsushi` had 108 ordered entries and 107 in the free
+Atom. Three Sources previously recorded as `quota` had this overlap:
+`2550912965401934325`, `2550912964849502552`, and `2550912964849502549`.
+A cookie-free request to the same listing API independently reported
+`can_read=true` and `is_free=true` for all three with no ticket rental or
+expiry. Production Full Discovery in an isolated Catalog seeded with the
+three previous Sources completed with 108 observed, 105 new, and 3 known
+(`exhausted`, no warnings). The resulting inventory had 107 free and one
+paid. All three known Sources kept their Source and Item IDs, cleared their
+old grant expiries, and qualified for direct access with zero quota. The
+verification used only listing reads and wrote to the isolated Catalog.
+The affected Discovery, live-access, Batch, and policy Unit tests passed
+173 cases, and the local browser listing preview and replay tests passed
+7 cases, with zero skips. Refresh the target with
+`discover --key tsuihou-chito-fuyo-majutsushi --mode full` using the existing
+Catalog and Watchlist settings.
+
+A free-feed entry with false `can_read` or `is_free`
 instead uses the validated native ticket/grant classifier, the strictly observed
 `paid` shape, or safe `unknown` as described
 above. Other malformed or contradictory combinations fail closed before any
