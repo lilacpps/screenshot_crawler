@@ -56,12 +56,13 @@ Access classification is exact-row scoped:
   `eliIfIcon` markers, without competing signals. Partial, duplicate,
   conflicting or unfamiliar structures remain `unknown`.
 - An authenticated exact `eliRentStat` span, with two plain BR children and
-  no competing signals, recognizes `レンタル中 閲覧期限 D日+H時間` and
-  `レンタル中 閲覧期限 M分` as already acquired rentals. They stay `quota`.
+  no competing signals, recognizes `レンタル中 閲覧期限` followed by
+  `D日+H時間`, `H時間` or `M分` as an already acquired rental. It stays `quota`.
   Discovery records the scheduling bound `access_granted_until` as scan start
   plus the displayed duration minus one hour for rounding. Hours must be 0–23
-  and the total at most 15 days. Minute-only displays accept 0–59 minutes and
-  clear the scheduling grant because the conservative duration is nonpositive.
+  with or without days, and the total must be at most 15 days. Minute-only
+  displays accept 0–59 minutes and clear the scheduling grant because the
+  conservative duration is nonpositive.
   Fresh known free/quota/paid observations explicitly clear or replace grants.
   Unknown evidence preserves them.
 
@@ -204,6 +205,16 @@ Item/Source IDs, acquisition flags, Item status, and CrawlRun/Artifact counts.
 Discovery/Policy and Discovery/Batch Unit tests passed (169), and the
 Discovery browser Integration passed (23, including long and minute-only
 rentals in the same range). Live verification ended at candidate planning.
+
+On 2026-11-28, authenticated range 3 of the same Work showed
+`レンタル中 閲覧期限 22時間` for episode `99e21927cdea0` alongside the hidden
+public quota badge pair. The parser lacked the hours-only form, so mirror
+validation stopped the scan. The corrected CLI Full Discovery completed on
+the live site and wrote all 87 Sources (19 free, 66 quota, 2 paid) to an
+isolated Catalog. The affected Source stayed `quota` and received a finite
+scheduling grant. The browser regression covers a 21-hour scheduling bound
+for the `22時間` label and clearing the grant on a later complete observation
+of the quota badges.
 
 Historical read-only Inventory verification on 2026-11-23 confirmed quota 66,
 paid 2 and unknown 0. Inventory/Policy Unit and Qt-offscreen model validation

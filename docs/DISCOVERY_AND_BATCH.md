@@ -3,9 +3,9 @@
 ## HERO'S WEB manually acquired rentals (2026-11-24)
 
 Discovery recognizes the authenticated exact-row `eliRentStat` structure with
-`レンタル中 閲覧期限 D日+H時間` or `レンタル中 閲覧期限 M分`. It retains
-`access_mode=quota` and uses the scan start plus the displayed duration minus
-one hour for rounding as the scheduling bound in `access_granted_until`.
+the `レンタル中 閲覧期限` prefix and a duration of `D日+H時間`, `H時間` or `M分`.
+It retains `access_mode=quota` and uses the scan start plus the displayed
+duration minus one hour for rounding as the scheduling bound in `access_granted_until`.
 Hours must be 0–23, the day/hour duration is capped at 15 days, and the
 minute-only display accepts 0–59 minutes. A nonpositive conservative duration
 clears the scheduling grant, so minute-only rows supply no direct candidate.

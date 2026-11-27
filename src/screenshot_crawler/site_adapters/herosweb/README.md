@@ -58,12 +58,13 @@ are not implemented. Listing presence determines `available`; it does not
 invent a grant or expiry from presence alone.
 
 Authenticated `eliRentStat` rows with the observed exact span/two-BR tree and
-`レンタル中 閲覧期限 D日+H時間` or `レンタル中 閲覧期限 M分` retain
-`quota`. The scheduling bound is scan start plus the displayed duration
+the `レンタル中 閲覧期限` prefix followed by `D日+H時間`, `H時間` or `M分`
+retain `quota`. The scheduling bound is scan start plus the displayed duration
 minus one hour for rounding. Day/hour displays are bounded to 15 days and
-hours to 0–23. Minute-only displays accept 0–59 minutes and leave no active
-grant after the one-hour deduction. Known free/quota/paid observations
-explicitly clear or replace the old grant. Unknown evidence preserves it.
+the hours field accepts 0–23 with or without days. Minute-only displays accept
+0–59 minutes and leave no active grant after the one-hour deduction. Known
+free/quota/paid observations explicitly clear or replace the old grant.
+Unknown evidence preserves it.
 
 Only for this positively authenticated rental may the zero-area hidden public
 list retain the exact quota pair while the visible owner shows the rental.

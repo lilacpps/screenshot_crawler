@@ -44,9 +44,10 @@ RANGE_PATH = re.compile(
 EPISODE_PATH = re.compile(r"^/episodes/(?P<episode_id>[0-9a-f]{13})/?$")
 RANGE_LABEL = re.compile(r"^(?P<start>[1-9][0-9]*)-(?P<end>[1-9][0-9]*)$")
 POSITIVE_PRICE = re.compile(r"^[1-9][0-9]{0,15}$")
+# The authenticated listing can omit the day count and show only hours (e.g. 22時間).
 RENTAL_LABEL = re.compile(
     r"^レンタル中 閲覧期限 "
-    r"(?:(?P<days>[0-9]{1,2})日\+(?P<hours>[0-9]{1,2})時間|(?P<minutes>[0-5]?[0-9])分)$"
+    r"(?:(?:(?P<days>[0-9]{1,2})日\+)?(?P<hours>[0-9]{1,2})時間|(?P<minutes>[0-5]?[0-9])分)$"
 )
 DATE_FORMAT = "%Y/%m/%d"
 

@@ -223,7 +223,7 @@ def _page_html(*, base: bool, row_count: int, defer_rows: bool = False) -> str:
 
 
 def _authenticated_page_html(
-    *, base: bool, delay_auth_header_ms: int = 0, rented: bool = False,
+    *, base: bool, delay_auth_header_ms: int = 0, rental_duration: str | None = None,
 ) -> str:
     latest = f'<a class="series-sort-link mode-new" href="{BASE}/new">最新話から</a>'
     selected_href = f"{BASE}/1" if base else BASE
@@ -264,8 +264,8 @@ def _authenticated_page_html(
         'レンタル中<br>閲覧期限<br>2日+23時間</span></div></div>'
     )
     owner_html = row_html
-    if rented:
-        owner_html = row_html.replace(quota, rental, 1).replace(
+    if rental_duration is not None:
+        owner_html = row_html.replace(quota, rental.replace("2日+23時間", rental_duration), 1).replace(
             quota, rental.replace("2日+23時間", "57分"), 1
         )
     canonical = BASE if base else f"{BASE}/1"
@@ -696,11 +696,16 @@ async def test_herosweb_discovery_guard_blocks_real_local_redirect_before_target
         await server.wait_closed()
 
 
-@pytest.mark.parametrize("rented", [False, True])
+@pytest.mark.parametrize(
+    ("rental_duration", "conservative_hours"),
+    [(None, 0), ("2日+23時間", 70), ("22時間", 21)],
+    ids=["no-rental", "days-and-hours", "hours-only"],
+)
 async def test_herosweb_authenticated_listing_checks_session_and_classifies_observed_access(
     browser_page: Page,
     tmp_path,
-    rented: bool,
+    rental_duration: str | None,
+    conservative_hours: int,
 ) -> None:
     page = browser_page
     paths: list[str] = []
@@ -726,12 +731,14 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         elif path == f"/series/{WORK_ID}":
             await route.fulfill(
                 status=200, headers={"content-type": "text/html"},
-                body=_authenticated_page_html(base=True, rented=rented),
+                body=_authenticated_page_html(base=True, rental_duration=rental_duration),
             )
         elif path == f"/series/{WORK_ID}/1":
             await route.fulfill(
                 status=200, headers={"content-type": "text/html"},
-                body=_authenticated_page_html(base=False, delay_auth_header_ms=600, rented=rented),
+                body=_authenticated_page_html(
+                    base=False, delay_auth_header_ms=600, rental_duration=rental_duration,
+                ),
             )
         else:
             await route.fulfill(status=404, body="unexpected path")
@@ -762,9 +769,10 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         assert records[0].source.access_granted_until is None
         assert records[0].source.access_granted_until_observed
         source = records[2].source
-        if rented:
-            assert before + timedelta(hours=70) <= source.access_granted_until
-            assert source.access_granted_until <= datetime.now(discovery_module.JST) + timedelta(hours=70)
+        if conservative_hours:
+            grant_duration = timedelta(hours=conservative_hours)
+            assert before + grant_duration <= source.access_granted_until
+            assert source.access_granted_until <= datetime.now(discovery_module.JST) + grant_duration
         else:
             assert source.access_granted_until is None
         assert source.access_granted_until_observed
@@ -782,12 +790,12 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         assert result.complete is True
         saved = catalog.list_sources(site="herosweb")
         quota_source = next(s for s in saved if s.external_id.endswith("0000000000002"))
-        assert bool(quota_source.access_granted_until) is rented
+        assert bool(quota_source.access_granted_until) == bool(conservative_hours)
         near_expiry_source = next(s for s in saved if s.external_id.endswith("0000000000004"))
         assert near_expiry_source.access_granted_until is None
         item_id = quota_source.item_id
         catalog.mark_item_completed(item_id)
-        rented = False
+        rental_duration = None
         await service.discover(page, target, mode="incremental")
         refreshed = catalog.get_source(quota_source.id)
         assert refreshed.access_granted_until is None

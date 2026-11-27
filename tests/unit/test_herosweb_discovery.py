@@ -168,6 +168,9 @@ def _rental_row(label: str = "レンタル中 閲覧期限 2日+23時間") -> di
      ("レンタル中 閲覧期限 2日+23時間", 70),
      ("レンタル中 閲覧期限 0日+1時間", 0),
      ("レンタル中 閲覧期限 0日+0時間", 0),
+     ("レンタル中 閲覧期限 23時間", 22),
+     ("レンタル中 閲覧期限 22時間", 21),
+     ("レンタル中 閲覧期限 1時間", 0),
      ("レンタル中 閲覧期限 57分", 0),
      ("レンタル中 閲覧期限 0分", 0)],
 )
@@ -190,7 +193,8 @@ def test_authenticated_rental_uses_quota_and_finite_conservative_grant(label, ho
 
 
 @pytest.mark.parametrize(
-    "fault", ["marker", "class", "breaks", "extra", "quota", "paid", "hours", "days", "minutes"]
+    "fault",
+    ["marker", "class", "breaks", "extra", "quota", "paid", "hours", "hours_only", "days", "minutes"],
 )
 def test_rental_rejects_unobserved_or_conflicting_access_tree(fault):
     raw = deepcopy(_rental_row())
@@ -208,7 +212,9 @@ def test_rental_rejects_unobserved_or_conflicting_access_tree(fault):
     elif fault == "paid":
         raw["paidParents"] = ["series-eplist-item-access-paid"]
     else:
-        duration = {"hours": "2日+24時間", "days": "99日+0時間", "minutes": "60分"}[fault]
+        duration = {
+            "hours": "2日+24時間", "hours_only": "24時間", "days": "99日+0時間", "minutes": "60分",
+        }[fault]
         raw = _rental_row(f"レンタル中 閲覧期限 {duration}")
     assert _classify_access(raw, authenticated=True) == "unknown"
     assert _rental_remaining(raw, authenticated=True) is None
@@ -764,7 +770,7 @@ def _authenticated_snapshot(*roots: dict[str, object]) -> dict[str, object]:
 
 @pytest.mark.parametrize("rented", [False, True])
 def test_herosweb_authenticated_root_mirror_requires_exact_current_owner_and_records(rented) -> None:
-    row = _rental_row() if rented else _snapshot_row()
+    row = _rental_row("レンタル中 閲覧期限 22時間") if rented else _snapshot_row()
     public_row = {
         **_snapshot_row(), "accessText": "", "freeLabels": [],
         "accessChildren": _quota_access_children(),
