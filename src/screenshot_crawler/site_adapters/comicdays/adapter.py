@@ -59,6 +59,8 @@ def _supported_ticket_rental_term(row: dict[str, object]) -> bool:
 from screenshot_crawler.site_adapters.comicdays.native_capture import (
     COMICDAYS_CAPTURE_HOOK,
     MAX_ROWS,
+    TWO_FRONT_SERIES_LIKE_LAYOUT,
+    TWO_FRONT_SERIES_LIKE_MODE,
     VISIBLE_SPREAD_ELEMENT,
     reconstruct_jpeg,
     reconstruct_png,
@@ -68,12 +70,14 @@ from screenshot_crawler.site_adapters.comicdays.native_capture import (
 
 _FORBIDDEN = re.compile(r"(?:購入|ポイント|チケット|レンタル|ログイン|会員登録|purchase|point|ticket|rental|login)", re.IGNORECASE)
 _DUMMY_FRONT_FULL_BACK = "dummy-front-full-back"
+_STRICT_PREFIX_MODES = {_DUMMY_FRONT_FULL_BACK, TWO_FRONT_SERIES_LIKE_MODE}
 _FRONT_PREFIX_FIRST_SLIDER = {
     "dummy-single": 2,
     "two-front-double": 3,
     "dummy-front-double": 2,
     "dummy-two-front-single": 2,
     _DUMMY_FRONT_FULL_BACK: 2,
+    TWO_FRONT_SERIES_LIKE_MODE: 3,
 }
 
 
@@ -101,7 +105,7 @@ class ComicDaysAdapter(SiteAdapter):
         self._advance_from_slider: int | None = None
         self._known_tail_slider: int | None = None
         self._known_nonbody_passes = 0
-        self._normalized_dummy_front_full_back = False
+        self._normalized_strict_prefix_mode: str | None = None
         self._last_transition_observation: dict[str, Any] = {}
         self._last_slider: int | None = None
         self._capture_debug: dict[str, Any] = {}
@@ -305,7 +309,7 @@ class ComicDaysAdapter(SiteAdapter):
                     "observation_error": type(exc).__name__}
         if not isinstance(value, dict):
             return {"rows": [], "colophon": False, "reason": "capture_hook_missing_or_malformed"}
-        if self._normalized_dummy_front_full_back and value.get("frontPrefixMode") != _DUMMY_FRONT_FULL_BACK:
+        if self._normalized_strict_prefix_mode and value.get("frontPrefixMode") != self._normalized_strict_prefix_mode:
             return {"rows": [], "colophon": False, "reason": "normalized_viewer_layout_changed"}
         rows = value.get("rows")
         value["rows"] = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
@@ -376,7 +380,7 @@ class ComicDaysAdapter(SiteAdapter):
         self._advance_from_slider = None
         self._known_tail_slider = None
         self._known_nonbody_passes = 0
-        self._normalized_dummy_front_full_back = False
+        self._normalized_strict_prefix_mode = None
         self._selected_signature = None
         deadline = asyncio.get_running_loop().time() + self.page_change_timeout_ms / 1000
         try:
@@ -859,10 +863,10 @@ class ComicDaysAdapter(SiteAdapter):
                     raise PageChangeTimeoutError(
                         "Comic DAYS front-link prefix skipped the first body slider"
                     )
-                if front_prefix_mode == _DUMMY_FRONT_FULL_BACK:
+                if front_prefix_mode in _STRICT_PREFIX_MODES:
                     if after.get("frontPrefixMode") != front_prefix_mode or after_slider[1] != slider[1]:
                         raise PageChangeTimeoutError("Comic DAYS front-link prefix layout changed")
-                    # The slider can reach 2 before both first-spread canvases finish rendering.
+                    # The slider can reach the first spread before both canvases finish rendering.
                     if after.get("ready") is not True:
                         continue
                 if after.get("ready") is not True or not after.get("rows"):
@@ -918,7 +922,7 @@ class ComicDaysAdapter(SiteAdapter):
                     raise PageChangeTimeoutError("Comic DAYS first spread exposed an invalid slider")
                 mode = state.get("frontPrefixMode")
                 if current == 1 or (front_prefix_advanced and _FRONT_PREFIX_FIRST_SLIDER.get(mode) == current):
-                    self._normalized_dummy_front_full_back = mode == _DUMMY_FRONT_FULL_BACK
+                    self._normalized_strict_prefix_mode = mode if mode in _STRICT_PREFIX_MODES else None
                     return
                 await self._rewind_to_first(page, deadline=deadline)
                 continue
@@ -1339,6 +1343,11 @@ class ComicDaysAdapter(SiteAdapter):
             [...area.children].some(isLegacyBack) || [...area.children].some(isBackFull) ||
             [...area.children].some(isBackHalf) || isSeriesLikeArea(area) || [...area.children].some(isAd) || isColophon(area));
           const colophonIndex = areas.findIndex(isColophon);
+          const twoFrontSeriesLike = (${TWO_FRONT_SERIES_LIKE_LAYOUT})(areas, sliderLast, colophonIndex, {
+            front: area => isFrontLink(area.children[0]), body: isBodyAreaShell,
+            backFull: area => isBackFull(area.children[0]), backHalf: area => isBackHalf(area.children[0]),
+            seriesLike: isSeriesLikeArea, ad: area => isAd(area.children[0]),
+          });
           const twoFrontBodyEnd = colophonIndex - 4;
           const twoFrontBodyShell = twoFrontBodyEnd >= 2 &&
             areas.slice(2, twoFrontBodyEnd + 1).every(isBodyAreaShell);
@@ -1400,15 +1409,30 @@ class ComicDaysAdapter(SiteAdapter):
               [...back.children].filter(isLegacyBack).length === 1 &&
               [...ad.children].filter(isAd).length === 1 && isColophon(colophon);
           };
-          const layout = layouts.find(layoutFor) || null;
+          const layout = twoFrontSeriesLike || layouts.find(layoutFor) || null;
           // Neighboring tail pages can intersect the viewport while clipped outside the spread.
-          useSpreadVisibility = dummyFrontFullBack && layout?.name === 'front-prefix-tail';
-          const backArea = layout && layout.name !== 'front-prefix-tail' ? areas[layout.back] : null;
-          const seriesLikeArea = layout?.name === 'series-like-tail' ? areas[layout.seriesLike] : null;
-          const backFullArea = layout?.name === 'front-prefix-tail' ? areas[layout.backFull] : null;
-          const backHalfArea = layout?.name === 'front-prefix-tail' ? areas[layout.backHalf] : null;
+          useSpreadVisibility = !!twoFrontSeriesLike || (dummyFrontFullBack && layout?.name === 'front-prefix-tail');
+          const tailVisibility = twoFrontSeriesLike ? visibleSpreadElement : visibleOnScreen;
+          const backArea = areas[layout?.back];
+          const seriesLikeArea = areas[layout?.seriesLike];
+          const backFullArea = areas[layout?.backFull];
+          const backHalfArea = areas[layout?.backHalf];
           const adArea = layout ? areas[layout.ad] : null;
           const colophonArea = layout ? areas[layout.colophon] : null;
+          let tailSpreadMatches = false;
+          if (twoFrontSeriesLike) {
+            const expectedVisible = {
+              [sliderLast - 4]: [layout.backFull, layout.backHalf],
+              [sliderLast - 2]: [layout.seriesLike, layout.ad],
+              [sliderLast]: [layout.colophon],
+            }[sliderNow];
+            if (expectedVisible) {
+              const visibleIndices = areas.flatMap((area, index) => tailVisibility(area) ? [index] : []);
+              tailSpreadMatches = visibleIndices.length === expectedVisible.length &&
+                expectedVisible.every((index, i) => visibleIndices[i] === index &&
+                  (index === layout.colophon || tailVisibility(areas[index].children[0])));
+            }
+          }
           const pageChildren = areas.flatMap((area) => [...area.children]
             .filter((element) => element.classList.contains('page') && element.classList.contains('js-page'))
             .map((element) => ({element, areaIndex: areas.indexOf(area)})));
@@ -1419,25 +1443,22 @@ class ComicDaysAdapter(SiteAdapter):
           const knownArea = (area, index) => {
             if (!layout) return false;
             if (index === layout.body) return area.querySelectorAll('canvas.page-image.js-page-image').length > 0;
-            if (layout.name === 'front-prefix-tail' && index === layout.backFull) return [...area.children].filter(isBackFull).length === 1;
-            if (layout.name === 'front-prefix-tail' && index === layout.backHalf) return [...area.children].filter(isBackHalf).length === 1;
-            if (layout.name === 'series-like-tail' && index === layout.seriesLike) return isSeriesLikeArea(area);
+            if (index === layout.backFull) return [...area.children].filter(isBackFull).length === 1;
+            if (index === layout.backHalf) return [...area.children].filter(isBackHalf).length === 1;
+            if (index === layout.seriesLike) return isSeriesLikeArea(area);
             if (index === layout.back) return [...area.children].filter(isBack).length === 1;
             if (index === layout.ad) return [...area.children].filter(isAd).length === 1;
             if (index === layout.colophon) return isColophon(area);
             return false;
           };
-          const expectedTailIndices = layout
-            ? new Set(layout.name === 'front-prefix-tail'
-              ? [layout.body, layout.backFull, layout.backHalf, layout.ad, layout.colophon]
-              : layout.name === 'series-like-tail'
-              ? [layout.body, layout.back, layout.seriesLike, layout.ad, layout.colophon]
-              : [layout.body, layout.back, layout.ad, layout.colophon]) : new Set();
+          const expectedTailIndices = new Set(layout
+            ? [layout.body, layout.back, layout.backFull, layout.backHalf, layout.seriesLike, layout.ad, layout.colophon]
+            : []);
           const unknownOnScreenAreas = areas.filter((area, index) =>
-            visibleOnScreen(area) && (!expectedTailIndices.has(index) || !knownArea(area, index))
+            tailVisibility(area) && (!expectedTailIndices.has(index) || !knownArea(area, index))
           ).map((area) => ({...summary(area), areaIndex: areas.indexOf(area)}));
           const otherOnScreen = [...pageChildren, ...directPageChildren]
-            .filter(({element}) => visibleOnScreen(element) && !knownPage(element));
+            .filter(({element}) => tailVisibility(element) && !knownPage(element));
           const back = backArea ? [...backArea.children].filter(isLegacyBack).map((element) => ({...summary(element), areaIndex: areas.indexOf(backArea)})) : [];
           const backFull = backFullArea ? [...backFullArea.children].filter(isBackFull).map((element) => ({...summary(element), areaIndex: areas.indexOf(backFullArea)})) : [];
           const backHalf = backHalfArea ? [...backHalfArea.children].filter(isBackHalf).map((element) => ({...summary(element), areaIndex: areas.indexOf(backHalfArea)})) : [];
@@ -1456,17 +1477,22 @@ class ComicDaysAdapter(SiteAdapter):
               onScreen: visibleOnScreen(element),
               children: [...element.children].slice(0, 8).map(summary),
             })),
-             tailVariant: layout?.name || null, frontPrefixMode: layout?.name === 'front-prefix-tail' ? frontPrefixMode : null, colophonVariant: colophonArea ? colophonVariant(colophonArea) : null, colophonShape: colophonArea ? colophonShape(colophonArea) : null, tailIndices: layout ? (layout.name === 'front-prefix-tail'
+             tailVariant: layout?.name || null, tailSpreadMatches,
+             frontPrefixMode: twoFrontSeriesLike?.name || (layout?.name === 'front-prefix-tail' ? frontPrefixMode : null),
+             colophonVariant: colophonArea ? colophonVariant(colophonArea) : null, colophonShape: colophonArea ? colophonShape(colophonArea) : null, tailIndices: layout ? (twoFrontSeriesLike ||
+              (layout.name === 'front-prefix-tail'
               ? {body: layout.body, backFull: layout.backFull, backHalf: layout.backHalf, ad: layout.ad, colophon: layout.colophon}
               : layout.name === 'series-like-tail'
               ? {body: layout.body, back: layout.back, seriesLike: layout.seriesLike, ad: layout.ad, colophon: layout.colophon}
-              : {body: layout.body, back: layout.back, ad: layout.ad, colophon: layout.colophon}) : null,
+              : {body: layout.body, back: layout.back, ad: layout.ad, colophon: layout.colophon})) : null,
             back, backFull, backHalf, seriesLike, ads,
             otherOnScreen: otherOnScreen.map(({element, areaIndex}) => ({...summary(element), areaIndex})),
             unknownOnScreenAreas, colophon,
           };
         }
-        """.replace("${VISIBLE_SPREAD_ELEMENT}", VISIBLE_SPREAD_ELEMENT)
+        """.replace("${VISIBLE_SPREAD_ELEMENT}", VISIBLE_SPREAD_ELEMENT).replace(
+            "${TWO_FRONT_SERIES_LIKE_LAYOUT}", TWO_FRONT_SERIES_LIKE_LAYOUT
+        )
         try:
             value = await asyncio.wait_for(
                 page.evaluate(script, (f"https://comic-days.com/episode/{self._episode_id}.json" if self._episode_id else None)),
@@ -1490,6 +1516,15 @@ class ComicDaysAdapter(SiteAdapter):
         if observation.get("scopeValid") is not True:
             return False
         variant = observation.get("tailVariant")
+        if variant == TWO_FRONT_SERIES_LIKE_MODE:
+            last = observation.get("sliderLast")
+            return (
+                isinstance(last, int)
+                and observation.get("sliderNow") in {last - 4, last - 2}
+                and observation.get("tailSpreadMatches") is True
+                and observation.get("unknownOnScreenAreas") == []
+                and observation.get("otherOnScreen") == []
+            )
         if variant == "series-like-tail":
             back, series_like, ads = (
                 observation.get("back"),
@@ -1657,7 +1692,15 @@ class ComicDaysAdapter(SiteAdapter):
         if not isinstance(colophon, dict) or observation.get("scopeValid") is not True:
             return False
         variant = observation.get("tailVariant")
-        if variant == "front-prefix-tail":
+        if variant == TWO_FRONT_SERIES_LIKE_MODE:
+            last = observation.get("sliderLast")
+            resources_valid = (
+                isinstance(last, int)
+                and observation.get("sliderNow") == last
+                and observation.get("tailSpreadMatches") is True
+            )
+            expected_colophon = last - 1 if isinstance(last, int) else None
+        elif variant == "front-prefix-tail":
             full = observation.get("backFull")
             half = observation.get("backHalf")
             ads = observation.get("ads")
@@ -1768,6 +1811,7 @@ class ComicDaysAdapter(SiteAdapter):
         return (
             state.get("sliderNow"), state.get("sliderLast"), state.get("colophon"),
             observation.get("sliderNow"), observation.get("sliderLast"),
+            observation.get("tailSpreadMatches"),
             tuple(marker(item) for item in observation.get("back", []) if isinstance(item, dict)),
             tuple(marker(item) for item in observation.get("backFull", []) if isinstance(item, dict)),
             tuple(marker(item) for item in observation.get("backHalf", []) if isinstance(item, dict)),
@@ -1905,16 +1949,16 @@ class ComicDaysAdapter(SiteAdapter):
                 if current < advance_from or current > last:
                     raise PageChangeTimeoutError("Comic DAYS viewer slider did not advance monotonically")
                 if current > advance_from:
-                    # After slider 2, body, ad, and colophon each advance exactly two positions.
-                    if self._normalized_dummy_front_full_back and current != advance_from + 2:
+                    # These layouts advance exactly two positions after entering the body.
+                    if self._normalized_strict_prefix_mode and current != advance_from + 2:
                         raise PageChangeTimeoutError("Comic DAYS viewer skipped a spread")
                     if state.get("rows"):
                         observation = None
                     else:
                         observation = await self._nonbody_observation(page, timeout_ms=min(500, self._remaining_ms(deadline)))
                         if not self._observation_matches_slider(observation, slider_state) or (
-                            self._normalized_dummy_front_full_back
-                            and observation.get("frontPrefixMode") != _DUMMY_FRONT_FULL_BACK
+                            self._normalized_strict_prefix_mode
+                            and observation.get("frontPrefixMode") != self._normalized_strict_prefix_mode
                         ):
                             nonbody_stable, nonbody_previous = 0, None
                             observation = None
@@ -1929,6 +1973,7 @@ class ComicDaysAdapter(SiteAdapter):
                     tail_from, colophon_from = {
                         "single-front-body": (last - 5, last - 3),
                         _DUMMY_FRONT_FULL_BACK: (last - 4, last - 2),
+                        TWO_FRONT_SERIES_LIKE_MODE: (current - 2, last - 2),
                     }.get(mode, (None, None))
                     new_tail_transition = (
                         isinstance(observation, dict)
@@ -1968,6 +2013,7 @@ class ComicDaysAdapter(SiteAdapter):
                         and (tail_from is None or advance_from == tail_from)
                         and (
                             current in {last - 2, last - 1}
+                            or (mode == TWO_FRONT_SERIES_LIKE_MODE and current == last - 4)
                             or (
                                 isinstance(observation, dict)
                                 and observation.get("tailVariant") == "series-like-tail"
@@ -1977,7 +2023,10 @@ class ComicDaysAdapter(SiteAdapter):
                         )
                         and self._is_observed_tail(observation)
                     ):
-                        if self._known_tail_slider is not None or self._known_nonbody_passes >= 1:
+                        # The two-front series-like layout must confirm both tail
+                        # spreads in order before accepting the Colophon as END.
+                        previous_tail = last - 4 if mode == TWO_FRONT_SERIES_LIKE_MODE and current == last - 2 else None
+                        if self._known_tail_slider != previous_tail or self._known_nonbody_passes >= (2 if previous_tail is not None else 1):
                             raise PageChangeTimeoutError("Comic DAYS repeated known tail transition")
                         self._known_tail_slider = current
                         self._known_nonbody_passes += 1

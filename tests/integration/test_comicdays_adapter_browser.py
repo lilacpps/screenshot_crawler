@@ -361,6 +361,52 @@ SERIES_LIKE_RECOMMENDATION_TAIL_HTML = SERIES_LIKE_TAIL_HTML.replace(
     _recommendation_colophon_html(),
 )
 
+TWO_FRONT_SERIES_LIKE_TAIL_HTML = (
+    FRONT_PREFIX_DOUBLE_TAIL_HTML.split("<script>", 1)[0]
+    .replace(
+        '      <div class="page-area js-page-area" id="tail-ad"',
+        next(line for line in SERIES_LIKE_TAIL_HTML.splitlines() if 'id="series-like"' in line)
+        + '\n      <div class="page-area js-page-area" id="tail-ad"',
+    )
+    .replace(
+        next(line for line in FRONT_PREFIX_DOUBLE_TAIL_HTML.splitlines() if 'id="viewer-colophon"' in line),
+        _recommendation_colophon_html(recommendation_count=10),
+    )
+    .replace('js-viewer-slider-pagenum-last">10', 'js-viewer-slider-pagenum-last">11')
+    + """
+<script>
+  const now = document.querySelector('.js-viewer-slider-pagenum-now');
+  const backward = document.querySelector('.js-slide-backward');
+  const areas = [...document.querySelectorAll('.page-area.js-page-area')];
+  const spreads = {
+    1: ['front-one','front-two'], 3: ['body-one','body-two'], 5: ['body-three','body-four'],
+    7: ['back-full','back-half'], 9: ['series-like','tail-ad'], 11: ['viewer-colophon'],
+  };
+  function show(slider) {
+    now.textContent = slider;
+    backward.disabled = slider === 1;
+    for (const area of areas) {
+      const index = spreads[slider].indexOf(area.id);
+      Object.assign(area.style, {
+        display: index < 0 ? 'none' : 'block', position: 'absolute',
+        left: ((spreads[slider].length - 1 - index) * 310) + 'px',
+        top: '40px', width: '300px', height: '400px',
+      });
+      Object.assign(area.firstElementChild.style, {width: '300px', height: '400px'});
+    }
+  }
+  window.visitedSliders = [];
+  document.querySelector('.js-slide-forward').onclick = () => {
+    const current = Number(now.textContent);
+    show(current + 2);
+    window.visitedSliders.push(current + 2);
+  };
+  backward.onclick = () => show(Number(now.textContent) - 2);
+  show(1);
+</script>
+"""
+)
+
 
 OFFSET_TAIL_HTML = (
     TAIL_HTML.replace(
@@ -1290,6 +1336,61 @@ async def test_comicdays_two_front_double_prefix_normalizes_to_first_spread(
     await adapter.wait_for_change(browser_page, previous)
     assert await adapter.detect_state(browser_page) is PageState.END
     assert await browser_page.evaluate("window.__frontLinkClicks") == 0
+
+
+@pytest.mark.parametrize("missing_ad", [False, True])
+async def test_comicdays_two_front_series_like_requires_both_tail_spreads(
+    browser_page, monkeypatch: pytest.MonkeyPatch, missing_ad: bool
+) -> None:
+    monkeypatch.setattr(adapter_module, "parse_comicdays_episode_url", lambda _url: "1")
+    monkeypatch.setattr(adapter_module, "canonical_comicdays_episode_url", lambda _url: "https://comic-days.com/episode/1")
+    monkeypatch.setattr(adapter_module, "_series_id_from_page", lambda _page: _completed("series"))
+    await browser_page.goto("data:text/html,<html></html>")
+    adapter = ComicDaysAdapter()
+    await adapter.prepare_page(browser_page)
+    await browser_page.reload()
+    await browser_page.set_content(TWO_FRONT_SERIES_LIKE_TAIL_HTML)
+    await _paint_sources(browser_page, "canvas.page-image")
+    await browser_page.evaluate(
+        """() => {
+          window.nonbodyClicks = 0;
+          for (const element of document.querySelectorAll('.image-container a, .image-container button')) {
+            element.addEventListener('click', () => window.nonbodyClicks++);
+          }
+        }"""
+    )
+    await adapter.initialize(browser_page)
+    identity = await adapter.get_content_identity(browser_page)
+    assert identity.page_number == 3 and identity.page_id == "2,3"
+    await adapter.go_next(browser_page)
+    await adapter.wait_for_change(browser_page, identity)
+    identity = await adapter.get_content_identity(browser_page)
+    assert identity.page_number == 5 and identity.page_id == "4,5"
+
+    await adapter.go_next(browser_page)
+    await adapter.wait_for_change(browser_page, identity)
+    assert await adapter.detect_state(browser_page) is PageState.AD
+    if missing_ad:
+        await browser_page.evaluate(
+            """() => document.querySelector('.js-slide-forward').addEventListener('click', () => {
+              document.querySelector('#tail-ad').style.display = 'none';
+            }, {once: true})"""
+        )
+        adapter.page_change_timeout_ms = 500
+        await adapter.go_next(browser_page)
+        with pytest.raises(PageChangeTimeoutError):
+            await adapter.wait_for_change(browser_page, identity)
+        assert await adapter.detect_state(browser_page) is PageState.LOADING
+        assert await browser_page.evaluate("window.visitedSliders") == [3, 5, 7, 9]
+    else:
+        await adapter.go_next(browser_page)
+        await adapter.wait_for_change(browser_page, identity)
+        assert await adapter.detect_state(browser_page) is PageState.AD
+        await adapter.go_next(browser_page)
+        await adapter.wait_for_change(browser_page, identity)
+        assert await adapter.detect_state(browser_page) is PageState.END
+        assert await browser_page.evaluate("window.visitedSliders") == [3, 5, 7, 9, 11]
+    assert await browser_page.evaluate("window.nonbodyClicks") == 0
 
 
 async def test_comicdays_long_two_front_prefix_survives_lazy_unmount_and_reaches_end(

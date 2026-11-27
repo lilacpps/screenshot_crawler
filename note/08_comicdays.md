@@ -338,6 +338,49 @@ Shared grant-only entry uses Core `entry_only`: it creates no page Manifest or
 Progress state, ZIP, or completed Item; failure diagnostics are metadata-only.
 The normal capture path and its output are unchanged (see `note/00_core.md`).
 
+## Two front links with a series-like tail (2026-11-28)
+
+Direct Batch for item `58443`, source `58750`, episode `12207421983796398451`
+(第99話) failed before saving any pages. Four failure snapshots from two runs
+showed slider 1/49 at two full front links; the reported metrics run
+`6efea45ac28b4ae3bf2c208c241a7a30` exhausted both attempts with no HTTP
+403/429/5xx. Shared Chrome reproduced the failure in 11.07 seconds with
+`access_mode=free` and native capture state `unknown_body_layout`.
+
+The viewer has 49 areas: front links 0/1, body 2..43, full/half back links
+44/45, the series-like page and ad 46/47, and recommendation Colophon 48.
+The earlier two-front check expected the ad immediately after the back-link
+pair, so the inserted series-like area prevented recognition of the first
+spread. The normal viewer control confirmed sliders 3..43 (odd, two body
+areas each), 45 (back-link pair), 47 (series-like/ad pair) and 49 (Colophon).
+
+The active-body hook and tail observer share a structural check for this
+layout. It requires an even contiguous body run, exact front/tail page
+structures, matching area/slider counts, and Colophon at the last area.
+Initialization advances once at slider 1, waits for both first body canvases
+at slider 3, and pins that layout for traversal. Each later transition must
+advance by two. The back-link pair and the series-like/ad pair are separate,
+ordered AD states; END requires both followed by the visible validated
+Colophon. The crawler uses the normal forward control through both AD
+states. Timeout, access, capture provenance, output and CLI contracts retain
+their existing settings.
+
+Post-fix shared-Chrome verification used the production direct Runner with
+the normal one-second body-page pacing, `max_pages=42` and the default
+same-content guard. It saved 42 reconstructed JPEGs in reading order, with
+identity pairs `2,3` through `42,43`, and returned END. The isolated ZIP has
+42 entries and passed CRC, Manifest SHA-256 and image-dimension checks.
+`resource_consumed=false`. Evidence is in
+`.tmp/comicdays-58443-4wunl8ww/report.json`. Verification used a dedicated
+Page and isolated output; the operational Catalog and archive were untouched.
+
+The artificial Viewer test covers the full transition sequence and a
+missing visible ad that prevents the second AD state and END. The affected
+Comic DAYS Unit and browser Integration selection passed 467 tests with no
+skips. Changed-file Ruff and `git diff --check` passed. Repository-wide Ruff
+reported two existing ComicFUZ `DTZ001` violations. Full pytest and Research
+were outside the scope of this site-local implementation change.
+
 ## Odd body count after dummy/two-front prefix (2026-11-20)
 
 Item/source `22377`, episode `2551460909617418619` (あくまでクジャクの話です。

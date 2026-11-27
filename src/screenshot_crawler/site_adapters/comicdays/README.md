@@ -164,6 +164,15 @@ questionnaire/premium blocks, blank areas, dummy/front-link areas, and the
   the final structural body area may be a single content row before the
   full/half back-link pair; this exception does not relax ordinary spread
   validation.
+When two full front links are followed by a contiguous, even body run and
+then full/half back links, a series-like page, an ad, and a validated
+Colophon, the dedicated prefix starts at slider 1. The area count must match
+the final slider, with the Colophon at the last area. One validated forward
+action reaches slider 3 with the first two ready body canvases. Each later
+body spread advances by two slider positions and selects the exact pair at
+`now-1, now`. At the tail, the back-link pair and then the series-like/ad
+pair must each be visible on their expected spread before the Colophon can
+produce END. Both non-body spreads use the normal forward control.
 In the `single-front-body` form, one full front-link area shares slider 1 with
 the first body canvas at area 1. Initialization waits for that canvas at slider
 1. Later odd sliders select the two body areas at `now-1` and `now` and require
