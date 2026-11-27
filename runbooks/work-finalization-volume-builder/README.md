@@ -1,8 +1,8 @@
 # Work終了処理 — 巻統合・完成品生成 Runbook
 
-> Status: **PLANNED / NOT YET IMPLEMENTED — 2026-11-27**
+> Status: **実装済み。検証範囲は [PROGRESS.md](PROGRESS.md) を参照 — 2026-11-27**
 > 対象: Windows / PySide6、既存 Catalog・Watchlist・renumber、Piccomaの公開作品メタデータ。
-> このRunbookの追加は計画のみ。進捗・証拠・レビューは [PROGRESS.md](PROGRESS.md) に記録する。
+> 実装と検証の進捗・証拠・レビューは [PROGRESS.md](PROGRESS.md) に記録する。
 
 ## 0. 目的と範囲
 

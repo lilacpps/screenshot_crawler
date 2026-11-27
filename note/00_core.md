@@ -1,3 +1,35 @@
+## 作品の終了処理と入力ZIPの確認（2026-11-27）
+
+巻統合の入力確認は Catalog と Watchlist を読み取り専用で開き、選択した
+`work_key` の取得担当 Source を既存の archive_order / archive_segments、
+または一つの key の表示位置順に並べる。通し番号は巻番号ではない。
+ZIPは最新の該当成功Runの一意な現役Artifactに限定し、実パス・通し採番・
+サイズ・SHA-256を照合する。未取得、外部所蔵の参照不明、入力不正、
+担当外を区別する。ZIPのページ数表示はセントラルディレクトリに基づく。
+実ページのCRC・順序・ハッシュは完成品生成段階で検証する。
+
+作品行の「作品の終了処理」で取得順一覧を表示し、実巻番号付き開始話、
+最終収録話、種別不明ZIPの分類と明示除外を編集する。境界間の番外編は
+手前の巻に入る。設定は `output/management/volume_mapping/` の管理JSON。
+Workの同一性や取得順序が変わると古い境界は失効する。
+
+手動確認から既定の `output/Books-finalized/<ジャンル>/<作品>/` に公開する。
+設定は画面で出力ルートを変更できる。巻ZIPは全バイトを保持し、話ZIPは
+ページ順・画像のハッシュとCRCを検証して統合する。既存品の再生成は
+所有確認と明示承認後に旧フォルダを退避する。生成記録と復旧journalは
+`output/management/finalization/` に置く。生成後も作品のアーカイブ状態は従来の操作で管理する。
+
+Piccomaの自動探索は保存URL、Watchlistの同じWorkの登録済みURL、公開トップの
+作品名検索の順。検索結果から版と著者を確認し、候補選択を提供する。
+公開巻区間と取得済みSourceの照合は、同じproductの外部IDまたは保守的な
+話番号・分割・前後関係を使う。採用できない境界はプレビューに残り、手動
+確定まで公開を止める。別サイトの最終収録話は手動指定。詳細な検証結果は
+[終了処理Runbookの進捗](../runbooks/work-finalization-volume-builder/PROGRESS.md)。
+
+Piccomaで別冊と確認できた話は、番号付き本編の照合範囲と区別して保存する。
+対象の同一productのSourceが取得一覧にある場合は「別冊」と表示し、
+本編の生成には明示除外が必要。旧設定JSONの再読込と旧生成記録のダイジェストは互換。
+
 ## Forward-click timeout recovery (2026-11-23)
 
 Magapoke, Comic DAYS and Jump+ page-forward controls use Playwright's ordinary

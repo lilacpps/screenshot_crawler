@@ -2128,3 +2128,24 @@ to 18,055,076 bytes (-30.98%), and 28606 measured 11,187,021 to 7,300,976
 run; this is not a general size guarantee. Downstream WebP reader compatibility
 outside the tested browser/Pillow/ZIP path was not separately verified. No image
 bytes, signed URLs, or credentials are recorded in Git.
+## 作品終了処理向けの公開話・巻一覧（2026-11-27）
+
+共有Crawler Chromeの専用Pageで同一productの全話一覧と全巻一覧を読む。
+公開話行の `PCM-epList_thum_volumeFirst` / `PCM-epList_thum_volumeLast`
+で区間を検証し、番号を1から連続確認できる全巻一覧と照合する。
+表紙URLはハッシュ化して欠落・重複・矛盾確認に使う。巻ラベルは正の
+ゼロ埋め番号と、対象product・作品名を限定した読み仮名・英題・副題の
+表記を読む。版や巻番号の証拠不足、一覧不完全の場合はGUIで手動設定する。
+
+モンキーターン（6913）は全385話・30巻、巻内の `TURN1` 起点の連番、
+最終行の `FINAL TURN`、検証済みの境界話と巻カードのメタデータの
+ダイジェストをすべて照合する。公開サムネイルの表紙対応は調査時に確認し、
+通常操作の照合は公開DOMのメタデータを利用する。
+がっこうぐらし！（15876）は本編1〜12巻に続く別冊『おたより』の区間を、
+名前付きで表示する。本編の生成では同一productの別冊に当たる入力の明示除外が必要。
+対応6作品の結果は[終了処理Runbookの進捗](../runbooks/work-finalization-volume-builder/PROGRESS.md)。
+
+検索は公開トップの通常フォームから実行し、推薦カードを除外する。
+同一作品名と確認できた著者一致を自動特定に使い、特装版は別候補として扱う。
+暁のヨナの標準シリーズでは番号に付く明示的な「【通常版】」を確認済み。
+作品終了処理の管理JSONへ公開メタデータを保存する。

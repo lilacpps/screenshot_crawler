@@ -154,6 +154,22 @@ explicitly selected in Archived/All. Existing Watchlist editors retain all Works
 for maintenance. Existing queued jobs retain whole-file configuration checks.
 No Catalog schema migration is required.
 
+## 作品の終了処理と完成品の生成
+
+作品行から正確な `work_key` を選び、取得担当の話ZIPを実巻番号ごとの
+連続区間に統合する。巻ZIPはファイル全体をコピーする。Catalog、Watchlist、
+入力ライブラリは読み取り専用で使用する。取得順は archive_order /
+archive_segments または単一keyの表示位置と現役ZIPの採番から確認する。
+
+GUIで開始話、最終収録話、分類未確定の入力、意図的な除外を確認する。
+Piccomaの参照は公開話・巻一覧の実巻番号と区間標識に基づく。別サイトの
+照合は確実な巻開始だけを採用し、不明な開始話や最終収録話は手動で確定する。
+区間内の番外編は手前の巻へ入れる。
+
+既定の出力先は `output/Books-finalized/<genre>/<title>/`。検証済みの全巻を
+作品フォルダとして公開し、独立した管理JSONに出力証跡と復旧状態を保存する。
+作品のアーカイブ状態は既存のWorkアーカイブ操作で管理する。
+
 ## 3. Browser Session Model
 
 Real-site automationの標準は、**1つの専用Crawler ChromeへCDP接続し、そのChromeをPlaywrightで操作する方式**とする。
