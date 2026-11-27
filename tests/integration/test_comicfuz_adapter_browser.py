@@ -38,9 +38,11 @@ from screenshot_crawler.site_adapters.comicfuz import (
     ComicFuzAdapter,
     ComicFuzDiscoveryAdapter,
 )
+from screenshot_crawler.site_adapters.comicfuz import work_ticket as work_ticket_module
 from screenshot_crawler.site_adapters.comicfuz.adapter import _TicketReaderBinding
 from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
     ComicFuzTicketEntry,
+    ComicFuzTicketNotAttemptedError,
     TicketEntryProof,
 )
 from screenshot_crawler.site_adapters.registry import AdapterRegistry
@@ -1002,17 +1004,19 @@ async def _comicfuz_batch_fixture(
 
 
 @pytest.mark.parametrize(
-    ("grant_only", "relative_rental", "ticket_query", "body_count", "no_extra_tail"),
+    ("grant_only", "relative_rental", "ticket_query", "body_count", "no_extra_tail", "viewer_404"),
     [
-        (False, False, False, 2, False),
-        (False, False, True, 2, False),
-        (False, True, False, 2, False),
-        (False, True, True, 2, False),
-        (True, False, False, 2, False),
-        (True, False, True, 2, False),
-        (True, True, False, 2, False),
-        (True, True, True, 2, False),
-        (False, True, False, 11, True),
+        (False, False, False, 2, False, None),
+        (False, False, True, 2, False, None),
+        (False, True, False, 2, False, None),
+        (False, True, True, 2, False, None),
+        (True, False, False, 2, False, None),
+        (True, False, True, 2, False, None),
+        (True, True, False, 2, False, None),
+        (True, True, True, 2, False, None),
+        (False, True, False, 11, True, None),
+        (True, False, False, 2, False, "before_request"),
+        (True, False, False, 2, False, "after_request"),
     ],
     ids=[
         "normal_absolute_canonical",
@@ -1024,18 +1028,22 @@ async def _comicfuz_batch_fixture(
         "grant_only_relative_canonical",
         "grant_only_relative_ticket_query",
         "normal_relative_empty_ssr_no_extra_11_body_blank_first",
+        "grant_only_canonical_viewer_document_404",
+        "grant_only_canonical_viewer_document_404_after_request",
     ],
 )
 async def test_comicfuz_work_ticket_batch_entry_and_capture(
     browser_page,
     browser_context,
     tmp_path: Path,
+    monkeypatch,
     sync_legacy_unscoped_work,
     grant_only: bool,
     relative_rental: bool,
     ticket_query: bool,
     body_count: int,
     no_extra_tail: bool,
+    viewer_404: str | None,
 ) -> None:
     work_id, chapter_id = "3667", "76630"
     work_url = f"{BASE}/manga/{work_id}"
@@ -1070,16 +1078,20 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
         ticket_query=ticket_query,
     )
     viewer_html_js = json.dumps(viewer_html).replace("</", "<\\/")
+    on_viewer_api_error = "location.reload()" if viewer_404 == "after_request" else ""
     viewer_bootstrap_html = f'''<!doctype html><html><head><title>ComicFUZ viewer bootstrap</title></head>
       <body><script>(()=>{{
         const body=new Uint8Array({json.dumps(list(request_body))});
         fetch('https://api.comic-fuz.com/v1/web_manga_viewer_2',{{method:'POST',
           headers:{{'content-type':'text/plain'}},body}})
           .then(()=>{{document.open();document.write({viewer_html_js});document.close();}})
-          .catch(()=>{{}});
+          .catch(()=>{{{on_viewer_api_error}}});
       }})();</script></body></html>'''
     api_requests: list[bytes] = []
     work_page_visits: list[str] = []
+    viewer_document_visits: list[str] = []
+    if viewer_404:
+        monkeypatch.setattr(work_ticket_module, "ACTION_TIMEOUT_MS", 2_000)
 
     async def comicfuz_route(route) -> None:
         path = route.request.url.split("?", 1)[0]
@@ -1091,11 +1103,21 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
                 body=listing_html,
             )
         elif path == f"{BASE}/manga/viewer/{chapter_id}":
-            await route.fulfill(
-                status=200,
-                content_type="text/html; charset=utf-8",
-                body=viewer_bootstrap_html,
-            )
+            viewer_document_visits.append(path)
+            if viewer_404 == "before_request" or (
+                viewer_404 == "after_request" and len(viewer_document_visits) == 2
+            ):
+                await route.fulfill(
+                    status=404, content_type="text/html; charset=utf-8",
+                    body='<script>location.replace("/")</script>',
+                )
+            else:
+                await route.fulfill(
+                    status=200, content_type="text/html; charset=utf-8",
+                    body=viewer_bootstrap_html,
+                )
+        elif path == f"{BASE}/":
+            await route.fulfill(status=200, body="ComicFUZ home")
         elif path in {
             f"{BASE}/assets/manga_detail/charged.svg",
             f"{BASE}/assets/manga_detail/charge.svg",
@@ -1110,6 +1132,9 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
 
     async def api_route(route) -> None:
         api_requests.append(route.request.post_data_buffer or b"")
+        if viewer_404 == "after_request":
+            await route.abort("failed")
+            return
         await route.fulfill(
             status=200,
             content_type="application/octet-stream",
@@ -1164,6 +1189,39 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
         watchlist=watchlist,
         access_attempt_sink=attempt_observations.append,
     )
+    if viewer_404:
+        before_request = viewer_404 == "before_request"
+        error_type = ComicFuzTicketNotAttemptedError if before_request else CandidateExecutionError
+        reason = "ticket_viewer_document_404" if before_request else "ticket_request_or_response_missing"
+        with pytest.raises(error_type, match=reason) as caught:
+            await executor.execute_grant_only_candidate(
+                browser_page, candidate, output_root=tmp_path / "grant-only-output", now=now,
+            )
+        await browser_page.wait_for_url(f"{BASE}/", timeout=2_000)
+        viewer_url = f"{BASE}/manga/viewer/{chapter_id}"
+        assert viewer_document_visits == [viewer_url] * (1 if before_request else 2)
+        assert attempt_observations[-1].reason == reason
+        assert [observation.status for observation in attempt_observations] == [
+            "attempting", "not_attempted" if before_request else "unknown",
+        ]
+        run, = catalog.list_crawl_runs(source_id=candidate.source_id)
+        if before_request:
+            assert caught.value.stop_resource_pass is False
+            assert run.stop_reason == "comicfuz_work_ticket_not_attempted"
+        else:
+            assert run.error_type == "UnknownPageStateError"
+        replanned = BatchPlanner(catalog, policies, watchlist=watchlist).plan(
+            site="comicfuz", now=datetime.now(JST),
+        )
+        assert any(row.source_id == candidate.source_id for row in replanned.candidates)
+        assert catalog.get_item(candidate.item_id).status == "pending"
+        assert catalog.list_artifacts(item_id=candidate.item_id) == []
+        source = catalog.get_source(candidate.source_id)
+        assert source.quota_started_at is None
+        assert source.access_granted_until is None
+        assert adapter.get_access_consumption().consumed is False
+        assert api_requests == ([] if before_request else [request_body])
+        return
     if grant_only:
         result = await executor.execute_grant_only_candidate(
             browser_page,
@@ -2210,12 +2268,15 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     assert len(work_visits) == 2
 
 
+@pytest.mark.parametrize("entry", ["direct_rental", "grant_unavailable", "grant_unconfirmed"])
 async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
     browser_page,
     browser_context,
     tmp_path: Path,
     sync_legacy_unscoped_work,
+    entry: str,
 ) -> None:
+    grant_only = entry != "direct_rental"
     work_data = [
         ("3667", "76630", "Unavailable target", False),
         ("3152", "49007", "Available target", True),
@@ -2305,21 +2366,47 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
         assert discovered.complete is True
         watchlist = sync_legacy_unscoped_work(catalog, target)
     assert watchlist is not None
-    catalog.record_quota_access(
-        catalog.get_source_by_external_id("comicfuz", "3667:76630").id,
-        quota_started_at=now - timedelta(days=2),
-        access_granted_until=None,
-    )
+    if not grant_only:
+        catalog.record_quota_access(
+            catalog.get_source_by_external_id("comicfuz", "3667:76630").id,
+            quota_started_at=now - timedelta(days=2),
+            access_granted_until=None,
+        )
+    if entry == "grant_unconfirmed":
+        path = f"{BASE}/manga/3667"
+        original = listings[path]
+        listings[path] = original.replace("{amount:30}", "{amount:31}")
+        assert listings[path] != original
 
     policies = SitePolicyRegistry()
     policies.register("comicfuz", ComicFuzSitePolicy)
-    plan = BatchPlanner(catalog, policies, watchlist=watchlist).plan(
-        site="comicfuz", now=now
+    planner = BatchPlanner(catalog, policies, watchlist=watchlist)
+    plan_options = (
+        {"quota_resource": "work_ticket", "output_mode": "grant_only"} if grant_only else {}
     )
+    prior_runs = []
+    if grant_only:
+        for candidate in planner.plan(site="comicfuz", now=now, **plan_options).candidates:
+            prior = catalog.create_crawl_run(
+                item_id=candidate.item_id,
+                source_id=candidate.source_id,
+                target_id=candidate.target_id,
+                access_strategy="quota",
+                started_at=now - timedelta(seconds=10),
+            )
+            catalog.mark_crawl_run_failed(
+                prior.id,
+                error_type="PageChangeTimeoutError",
+                error_message="Adapter operation timed out: initialize_entry_only",
+                finished_at=now - timedelta(seconds=5),
+            )
+            prior_runs.append(catalog.get_crawl_run(prior.id))
+        assert len(prior_runs) == 2
+    plan = planner.plan(site="comicfuz", now=now, **plan_options)
     candidates = sorted(plan.candidates, key=lambda candidate: candidate.work_id or 0)
     assert [candidate.external_id for candidate in candidates] == ["3667:76630", "3152:49007"]
     assert [(candidate.access_strategy, candidate.quota_resource) for candidate in candidates] == [
-        ("direct", "work_ticket"),
+        ("quota" if grant_only else "direct", "work_ticket"),
         ("quota", "work_ticket"),
     ]
     attempts = []
@@ -2357,21 +2444,30 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
         candidates,
         phase="ComicFUZ ticket no-action fixture",
         inter_candidate_delay_ms=0,
+        grant_only=grant_only,
     ) == (2, True)
 
-    runs = catalog.list_crawl_runs()
+    assert [catalog.get_crawl_run(prior.id) for prior in prior_runs] == prior_runs
+    runs = [run for run in catalog.list_crawl_runs() if run not in prior_runs]
     unavailable_run = next(run for run in runs if run.external_id_snapshot == "3667:76630")
     successful_run = next(run for run in runs if run.external_id_snapshot == "3152:49007")
     assert unavailable_run.status == "failed" and unavailable_run.page_count is None
     assert unavailable_run.stop_reason == "comicfuz_work_ticket_not_attempted"
     assert unavailable_run.error_type == "ComicFuzTicketNotAttemptedError"
-    assert successful_run.status == "succeeded" and successful_run.page_count == 2
+    assert successful_run.status == "succeeded"
+    assert successful_run.page_count == (0 if grant_only else 2)
     assert [observation.status for observation in attempts] == [
         "not_attempted",
         "attempting",
         "confirmed",
     ]
     assert len(api_requests) == 1 and api_requests[0] == _ticket_request(49007)
+    if grant_only:
+        assert attempts[0].reason == (
+            "ticket_preflight_state_unconfirmed"
+            if entry == "grant_unconfirmed" else "work_ticket_unavailable"
+        )
+        assert catalog.get_source(candidates[0].source_id).quota_started_at is None
     assert viewer_navigations == []
     assert set(work_page_visits) == {target.url for target in targets}
     replanned = BatchPlanner(catalog, policies, watchlist=watchlist).plan(

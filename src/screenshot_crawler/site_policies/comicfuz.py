@@ -108,8 +108,9 @@ class ComicFuzSitePolicy(SitePolicy):
                 continue
             started = _parse_aware(getattr(run, "started_at", None))
             finished = _parse_aware(getattr(run, "finished_at", None))
+            status = getattr(run, "status", None)
             if (
-                getattr(run, "status", None) not in {"succeeded", "failed"}
+                status not in {"succeeded", "failed"}
                 or started is None
                 or finished is None
                 or finished < started
@@ -119,11 +120,13 @@ class ComicFuzSitePolicy(SitePolicy):
                 blocked.add(work_id)
                 continue
 
-            marker = _parse_consumption_marker(getattr(run, "stop_reason", None))
+            stop_reason = getattr(run, "stop_reason", None)
+            error_type = getattr(run, "error_type", None)
+            marker = _parse_consumption_marker(stop_reason)
             if (
-                getattr(run, "status", None) == "failed"
-                and getattr(run, "error_type", None) == "ComicFuzTicketNotAttemptedError"
-                and getattr(run, "stop_reason", None) == "comicfuz_work_ticket_not_attempted"
+                status == "failed"
+                and error_type == "ComicFuzTicketNotAttemptedError"
+                and stop_reason == "comicfuz_work_ticket_not_attempted"
                 and (
                     getattr(run, "page_count", None) is None
                     or (
@@ -134,10 +137,21 @@ class ComicFuzSitePolicy(SitePolicy):
                 and getattr(run, "error_message", None)
             ):
                 continue
+            if (
+                status == "failed"
+                and marker is None
+                and (stop_reason is None or isinstance(stop_reason, str))
+                and stop_reason != "comicfuz_work_ticket_not_attempted"
+                and isinstance(error_type, str)
+                and error_type.strip()
+                and error_type != "ComicFuzTicketNotAttemptedError"
+            ):
+                # Preserve the unknown outcome. A later attempt checks live Work availability.
+                continue
             if not isinstance(marker, datetime) or not started <= marker <= finished:
                 blocked.add(work_id)
                 continue
-            if getattr(run, "status", None) == "succeeded":
+            if status == "succeeded":
                 original_reason = _original_stop_reason(getattr(run, "stop_reason", None))
                 page_count = getattr(run, "page_count", None)
                 no_error = (

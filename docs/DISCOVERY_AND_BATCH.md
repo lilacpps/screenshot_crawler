@@ -595,13 +595,20 @@ skipping, without opening a viewer or starting a ticket attempt.
 Site Policies may opt into a separate Work-scoped unresolved-quota-history
 hook when a possible debit on one episode must block other episodes in that
 Work. The default hook blocks nothing. Planner uses its blocked Work IDs to
-remove all matching quota candidates. The CLI calls the Executor's local gate
-before creating a Page for normal and grant-only runs; the Executor also
-rechecks history internally before entry. A site can resolve a failed run
-only from an immutable, identity-bound proof of persisted consumption; a
-markerless or malformed attempt remains blocked across dates. The proof uses
-the existing CrawlRun record and does not require a Catalog schema change.
-ComicFUZ uses this opt-in; Piccoma's existing same-Source guard is unchanged.
+remove matching consuming candidates. The CLI calls the Executor's local gate
+before creating a Page for normal and grant-only runs, and the Executor
+rechecks history before entry. The hook evaluates existing CrawlRun records.
+
+ComicFUZ holds running attempts and untrustworthy history, including invalid
+identity, invalid timing, and malformed proofs. A well-formed terminal failure
+with unknown consumption remains in CrawlRun history and is eligible for a
+fresh Work-page preflight on a later invocation, including the same JST day.
+The existing site read checks the selected episode and Work charge before the
+single CTA action. A current rental, unavailable charge, or unconfirmed entry
+state yields a pre-action skip for that Work. An unknown outcome after a
+possible debit still ends the current attempt. Normal Batch and grant-only
+share this policy, and a confirmed consumption still drives the site's daily
+cooldown. Piccoma retains its separate same-Source history guard.
 
 `PolicyDecision.pending_quota` is an inventory/display signal; it does not by
 itself authorize execution. Piccoma's policy separately admits available quota

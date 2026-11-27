@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Never
 
 from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -27,6 +27,7 @@ from screenshot_crawler.core.errors import (
 )
 from screenshot_crawler.core.models import AccessStrategy, ContentContext, ContentIdentity
 from screenshot_crawler.core.state import PageState
+from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.site_adapters.base import (
     AccessAttemptObservation,
     AccessConsumption,
@@ -64,6 +65,7 @@ _COMPOSITE_ID = re.compile(r"^(?P<work>[0-9]+):(?P<chapter>[0-9]+)$")
 _PAGE_LABEL = re.compile(r"^page_(?P<number>[0-9]+)$")
 _BLOB_PREFIX = "blob:https://comic-fuz.com/"
 _PUBLIC_FREE_404_REDIRECT_TIMEOUT_MS = 1_000
+_TICKET_PREFLIGHT_UNCONFIRMED = "ticket_preflight_state_unconfirmed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,7 +434,9 @@ class ComicFuzAdapter(SiteAdapter):
         self._empty_ssr_reader_identity = None
         self._access_consumption = AccessConsumption()
 
-    def _ticket_not_attempted(self, reason: str) -> None:
+    def _ticket_not_attempted(
+        self, reason: str, *, cause: Exception | None = None
+    ) -> Never:
         if self._work_id is None or self._chapter_id is None:
             raise UnknownPageStateError("ComicFUZ ticket target identity is unavailable")
         self.report_access_attempt(
@@ -446,7 +450,7 @@ class ComicFuzAdapter(SiteAdapter):
                 reason=reason,
             )
         )
-        raise ComicFuzTicketNotAttemptedError(reason)
+        raise ComicFuzTicketNotAttemptedError(reason) from cause
 
     async def _initialize_work_ticket_entry(self, page: Page) -> str:
         """Open one Catalog-selected row and confirm exactly its ticket entry."""
@@ -464,36 +468,45 @@ class ComicFuzAdapter(SiteAdapter):
         if work_parts is None or work_parts.work_id != self._work_id:
             raise UnknownPageStateError("ComicFUZ ticket entry did not start on its work page")
         discovery = ComicFuzDiscoveryAdapter()
-        await discovery.wait_for_target_row_hydration(
-            page,
-            work_id=self._work_id,
-            chapter_id=self._chapter_id,
-        )
-        row = await discovery.observe_target_row(
-            page,
-            work_id=self._work_id,
-            chapter_id=self._chapter_id,
-        )
+        try:
+            await discovery.wait_for_target_row_hydration(
+                page,
+                work_id=self._work_id,
+                chapter_id=self._chapter_id,
+            )
+            row = await discovery.observe_target_row(
+                page,
+                work_id=self._work_id,
+                chapter_id=self._chapter_id,
+            )
+        except DiscoveryIncompleteError as exc:
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED, cause=exc)
         if row.access_mode in {"free", "paid"}:
             self._ticket_not_attempted(f"target_access_{row.access_mode}")
         if row.access_mode != "quota":
-            raise UnknownPageStateError("ComicFUZ selected ticket row is not classified")
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED)
 
-        native = await read_native_ticket_snapshot(
-            page,
-            work_id=self._work_id,
-            chapter_id=self._chapter_id,
-            page_mode="listing",
-        )
+        try:
+            native = await read_native_ticket_snapshot(
+                page,
+                work_id=self._work_id,
+                chapter_id=self._chapter_id,
+                page_mode="listing",
+            )
+        except UnknownPageStateError as exc:
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED, cause=exc)
         if " ".join(native.chapter_label.split()) != row.label:
-            raise UnknownPageStateError("ComicFUZ native target label differs from its listing row")
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED)
         now = datetime.now(UTC)
         if native.rental_value:
             if not native.rental_present:
-                raise UnknownPageStateError("ComicFUZ target rental lacks native field presence")
-            expiry = parse_rental_expiry(native.rental_value)
+                self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED)
+            try:
+                expiry = parse_rental_expiry(native.rental_value)
+            except UnknownPageStateError as exc:
+                self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED, cause=exc)
             if expiry is None:
-                raise UnknownPageStateError("ComicFUZ target rental expiry is unavailable")
+                self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED)
             if expiry > now:
                 self.report_confirmed_access_grant(
                     ConfirmedAccessGrant(
@@ -524,7 +537,7 @@ class ComicFuzAdapter(SiteAdapter):
             or not await heading.is_visible()
             or " ".join((await heading.inner_text()).split()) != row.label
         ):
-            raise UnknownPageStateError("ComicFUZ selected row position changed before modal open")
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED)
         original_url = page.url
         blocked_selection_requests: list[bool] = []
 
@@ -544,14 +557,19 @@ class ComicFuzAdapter(SiteAdapter):
             raise UnknownPageStateError(
                 "ComicFUZ row selection changed route or requested the viewer API unexpectedly"
             )
-        after_modal = await read_native_ticket_snapshot(
-            page,
-            work_id=self._work_id,
-            chapter_id=self._chapter_id,
-            page_mode="listing",
-        )
+        try:
+            after_modal = await read_native_ticket_snapshot(
+                page,
+                work_id=self._work_id,
+                chapter_id=self._chapter_id,
+                page_mode="listing",
+            )
+        except UnknownPageStateError as exc:
+            if page.url != original_url:
+                raise
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED, cause=exc)
         if after_modal != native:
-            raise UnknownPageStateError("ComicFUZ native ticket state changed before the CTA")
+            self._ticket_not_attempted(_TICKET_PREFLIGHT_UNCONFIRMED)
 
         async def click_charge_cta() -> None:
             cta = await find_ticket_modal_cta(page, chapter_label=row.label)

@@ -423,7 +423,7 @@ def test_comicfuz_confirmation_marker_requires_native_identity_and_both_ledgers(
 
 
 @pytest.mark.asyncio
-async def test_comicfuz_daily_and_unknown_work_skips_do_not_create_crawl_runs(
+async def test_comicfuz_daily_and_running_work_skips_do_not_create_crawl_runs(
     tmp_path: Path,
 ) -> None:
     service = CatalogService(tmp_path / "catalog.sqlite")
@@ -495,18 +495,12 @@ async def test_comicfuz_daily_and_unknown_work_skips_do_not_create_crawl_runs(
     ) is None
 
     started = NOW + timedelta(minutes=1)
-    failed = service.create_crawl_run(
+    prior = service.create_crawl_run(
         item_id=candidate.item_id,
         source_id=candidate.source_id,
         target_id=candidate.target_id,
         access_strategy="quota",
         started_at=started,
-    )
-    service.mark_crawl_run_failed(
-        failed.id,
-        error_type="RuntimeError",
-        error_message="entry outcome unknown",
-        finished_at=started + timedelta(minutes=1),
     )
     after_reset = datetime(2026, 10, 14, 0, tzinfo=JST)
     for operation in (
@@ -515,7 +509,19 @@ async def test_comicfuz_daily_and_unknown_work_skips_do_not_create_crawl_runs(
     ):
         with pytest.raises(AccessResourceUnavailableError, match="prior_quota_attempt_unresolved"):
             await operation(None, candidate, now=after_reset)  # type: ignore[arg-type]
-    assert service.list_crawl_runs() == [service.get_crawl_run(failed.id)]
+    assert service.list_crawl_runs() == [prior]
+
+    failed = service.mark_crawl_run_failed(
+        prior.id,
+        error_type="RuntimeError",
+        error_message="entry outcome unknown",
+        finished_at=started + timedelta(minutes=1),
+    )
+    assert executor.resource_state_skip_reason(
+        candidate, now=started + timedelta(minutes=2)
+    ) == "work_ticket_daily_reset"
+    assert executor.resource_state_skip_reason(candidate, now=after_reset) is None
+    assert service.list_crawl_runs() == [failed]
 
 
 def _seed_proven_stale_status(

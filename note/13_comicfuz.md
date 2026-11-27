@@ -127,12 +127,17 @@ Discovery, inspect another episode, or invent a ticket deep link. A confirmed
 grant is read directly on the canonical viewer route. Premium Ticket, coin,
 medal, and paid paths remain unsupported.
 
-Shared Planner and Executor use an opt-in, site-neutral unresolved-quota-history
-hook. Markerless or malformed quota attempts block another episode in the same
-Work across runs and dates. Only a confirmed persisted consumption with exact
+Shared Planner and Executor call the site-owned unresolved-quota-history hook.
+Running attempts and untrustworthy quota history hold that Work. A well-formed
+failed quota run with unknown consumption stays in history and allows a later
+invocation, even on the same JST day, to run the ordinary live preflight. The
+adapter skips the Work before the CTA if the target is already usable, the
+charge is unavailable, or the live listing and ticket state cannot be confirmed
+(`ticket_preflight_state_unconfirmed`). A possible debit still stops the
+current attempt when its result is unknown. Confirmed consumption with exact
 candidate/source/work/target binding writes a versioned confirmation marker to
-the existing CrawlRun `stop_reason`; a later capture failure remains resolved.
-This avoids a new Catalog table/schema migration. Retry timestamps in inventory
+the existing CrawlRun `stop_reason` and drives the daily cooldown. A later
+capture failure retains that proof. Retry timestamps in inventory
 are shown only while strictly in the future. Phase 02 tests and live evidence
 passed independent review with BLOCKING=0. Gate03 also passed independent
 synthetic review with BLOCKING=0. Phase 04's first isolated preflight found that
@@ -246,17 +251,19 @@ request start time is the observed `consumed_at`; no server consumed timestamp
 was found. A future aware expiry is stored only if the response and fresh React
 projection agree. If consumption is proven but route/readiness/expiry later
 fails, the consumed resource is retained with unknown expiry and cannot be
-retried. Missing or ambiguous response proof remains an unknown work attempt.
-No fixed 72-hour expiry is used.
+retried. A Work attempt stays unknown when the controller has neither
+consumption proof nor a conclusive no-action result. No fixed 72-hour expiry
+is used.
 
 The endpoint route is limited to the known API host/path and rejects noncanonical
 scheme, port, credentials, query, fragment, path, or method before forwarding.
 The bounded response read validates declared Content-Length and uses the
 remaining action deadline, with a two-megabyte post-read cap. Once the operation
 is terminal, both in-flight handlers and later same-Page ticket POSTs abort
-before forwarding. A typed no-action before the ticket click remains eligible
-for Batch replanning; its strict CrawlRun evidence accepts the executor's
-pre-initialization `page_count=None` or exact zero pages. `configure_run()`
+before forwarding. A typed no-action result, including the exact viewer 404
+with no ticket request forwarded, remains eligible for Batch replanning. Its
+strict CrawlRun evidence accepts the executor's pre-initialization
+`page_count=None` or exact zero pages. `configure_run()`
 resets the previous entry proof while retaining the new target identity,
 existing-grant context and observers. Fresh expiry is checked again immediately
 before grant commit; if it expired while waiting for viewer state, consumption
@@ -357,6 +364,14 @@ Normal Batch metrics for Work409/chapter2917 (item 57019, source 57326) recorded
 After the existing fresh public-free listing check, the adapter reads the exact viewer document response at commit. On its first HTTP 404 it allows up to one second to observe the same site's exact home URL. That observed redirect permits one navigation retry to the same target within initialization. A static 404 or a second 404 yields the candidate skip reason `comicfuz_public_free_viewer_404`. The candidate remains pending for a later Batch. Other status or target mismatches fail closed. A successful navigation waits for DOM readiness and verifies the canonical route before reader metadata validation. The browser fixture verifies recovery, the bounded skip cases, and failure on unexpected redirects or HTTP status.
 
 The isolated post-fix live Runner received HTTP 200 with populated SSR and packaged exactly 13 JPEG body pages through positive END. The ZIP order, hashes, and CRC matched the captured manifest, and ticket consumption was zero. The 404 recovery and skip branches were exercised with the browser fixture.
+
+### Work Ticket viewer HTTP 404 during entry (2026-11-28)
+
+The grant-only Batch for Work474/chapter2621 (item 57623, source 57930) logged `attempting`, then an HTTP 404 on the exact canonical viewer document and HTTP 200 on the site home about 0.2 seconds later. No viewer API response was recorded after `attempting`. The entry controller waited for the ticket response until the Runner interrupted `initialize_entry_only`. Catalog CrawlRun 31093 remains a failed attempt with unknown consumption, the Item pending, and no quota start or grant expiry on the source. The finished failure now permits a fresh live preflight in a subsequent invocation.
+
+Normal quota Batch and `--grant-only work_ticket` (including the Work Ticket pass in `--grant-only all`) share this entry controller. After the trusted CTA click, an HTTP 404 on the direct, canonical main-frame GET document can end entry if the route guard has admitted no consuming request and has seen no route failure. The response must be from outside a service worker. The controller closes the forwarding gate and records `not_attempted` with reason `ticket_viewer_document_404`. Batch skips the candidate and can continue the resource pass. The single-click latch and route guard stay in place on that Page. The skip writes no access grant, quota consumption, or Artifact, and the Item remains pending. A missing API result after possible forwarding is recorded as unknown and ends that attempt. The 404 alone does not determine whether ComicFUZ will serve the chapter on a later request.
+
+The local Chromium Batch fixtures verify the 404 and home redirect with zero forwarded requests and preserve the unknown result after a forwarded request. A later invocation checks the current site state even after a same-day failure. Browser fixtures exercise unavailable, unconfirmed, and available preflight states, including continuation to another Work. A read-only live listing check found work 474 currently charged and chapter 2621 without a rental marker. A copy of the user's Catalog retaining run 31093 selected `474:2621` for grant-only and passed the Executor's local gate. Consuming live verification has not been run, and the historical Catalog entry is preserved.
 
 ### Existing rental with an even blank-first body prefix (2026-11-26)
 

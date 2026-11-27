@@ -294,7 +294,7 @@ def test_comicfuz_ticket_reset_rejects_naive_state_and_future_state_blocks_safel
     ) == "work_ticket_daily_reset"
 
 
-def test_comicfuz_quota_history_blocks_unknown_and_resolves_confirmed_failure() -> None:
+def test_comicfuz_quota_history_rechecks_finished_unknown_and_blocks_untrusted_runs() -> None:
     policy = ComicFuzSitePolicy()
     started = "2026-11-23T23:00:00+09:00"
     finished = "2026-11-23T23:10:00+09:00"
@@ -336,7 +336,19 @@ def test_comicfuz_quota_history_blocks_unknown_and_resolves_confirmed_failure() 
         },
         "now": datetime(2026, 11, 24, 0, tzinfo=JST),
     }
-    assert policy.unresolved_quota_attempt_work_ids([unknown], **args) == frozenset({100})
+    assert policy.unresolved_quota_attempt_work_ids([unknown], **args) == frozenset()
+    same_day = {**args, "now": datetime(2026, 11, 23, 23, 11, tzinfo=JST)}
+    assert policy.unresolved_quota_attempt_work_ids([unknown], **same_day) == frozenset()
+    unknown_with_malformed_marker = SimpleNamespace(
+        **{**unknown.__dict__, "stop_reason": "access_consumption_confirmed:v1:invalid"}
+    )
+    assert policy.unresolved_quota_attempt_work_ids(
+        [unknown_with_malformed_marker], **args
+    ) == frozenset({100})
+    invalid_finished_time = SimpleNamespace(**{**unknown.__dict__, "finished_at": None})
+    assert policy.unresolved_quota_attempt_work_ids(
+        [invalid_finished_time], **args
+    ) == frozenset({100})
     not_attempted = SimpleNamespace(
         **{
             **unknown.__dict__,

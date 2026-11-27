@@ -43,8 +43,12 @@ S/G coin/medal marks as `paid`, and a fully hydrated row with a confirmed blank
 price slot as `quota`; any hidden, missing, conflicting, or unfamiliar access
 marker remains `unknown`. The Site Policy admits only `work_ticket` for quota,
 scoped to one attempt per Work, and uses the next 00:00 JST boundary rather
-than a 23-hour duration. Planner and Executor block unresolved quota attempts
-for every episode in that Work. Normal Batch and explicit grant-only selection
+than a 23-hour duration. Planner and Executor hold a Work with running or
+untrustworthy quota history. A well-formed finished failure with unknown
+consumption is preserved and a later invocation rechecks the site's current
+rental and charge state. An already usable target, unavailable charge, or
+unconfirmed preflight skips that Work before ticket use. Normal Batch and
+explicit grant-only selection
 are implemented for normal Batch and grant-only through a site-local,
 same-Page controller. A quota attempt validates the one Catalog-selected row,
 clicks only the exact visible `チャージで読む` control once, and decodes the

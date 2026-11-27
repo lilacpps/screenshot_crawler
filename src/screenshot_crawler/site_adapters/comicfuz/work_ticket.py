@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlparse
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Locator, Page
+from playwright.async_api import Locator, Page, Response
 
 from screenshot_crawler.catalog.service import JST
 from screenshot_crawler.core.errors import AccessResourceUnavailableError, UnknownPageStateError
@@ -1904,7 +1904,9 @@ class ComicFuzTicketEntry:
         api_requests = 0
         consuming_requests = 0
         expected_request = None
-        response_future = asyncio.get_running_loop().create_future()
+        response_future: asyncio.Future[Response | None] = (
+            asyncio.get_running_loop().create_future()
+        )
         request_started_at: datetime | None = None
         click_started_at: datetime | None = None
         click_event_at: datetime | None = None
@@ -2043,14 +2045,37 @@ class ComicFuzTicketEntry:
                 fail_route("viewer_request_not_allowlisted")
                 await route.abort("blockedbyclient")
 
-        def record_response(response) -> None:
-            if response_future.done() or expected_request is None:
+        def record_response(response: Response) -> None:
+            nonlocal operation_active
+            if response_future.done():
                 return
             try:
-                if same_request(response.request, expected_request) and same_frame(
-                    response.request.frame, page.main_frame
+                request = response.request
+                if expected_request is not None:
+                    if same_request(request, expected_request) and same_frame(
+                        request.frame, page.main_frame
+                    ):
+                        response_future.set_result(response)
+                elif (
+                    operation_active
+                    and route_failure is None
+                    and consuming_requests == 0
+                    and click_event_count == 1
+                    and click_started_at is not None
+                    and click_event_at is not None
+                    and click_event_at >= click_started_at
+                    and response.status == 404
+                    and not response.from_service_worker
+                    and is_canonical_viewer_url(response.url, chapter_id=self.chapter_id)
+                    and request.method == "GET"
+                    and request.is_navigation_request()
+                    and request.resource_type == "document"
+                    and request.redirected_from is None
+                    and same_frame(request.frame, page.main_frame)
                 ):
-                    response_future.set_result(response)
+                    # Seal the forwarding gate before handing off the no-action result.
+                    operation_active = False
+                    response_future.set_result(None)
             except (AttributeError, PlaywrightError):
                 return
 
@@ -2121,6 +2146,8 @@ class ComicFuzTicketEntry:
                     route_failure or "ticket_request_or_response_missing",
                     cause=exc,
                 )
+            if response is None:
+                await self._mark_no_action(attempt_reporter, "ticket_viewer_document_404")
             if (
                 consuming_requests != 1
                 or response.status != 200
