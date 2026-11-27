@@ -632,17 +632,21 @@ https://pypi.org/project/pykakasi/2.3.0/ (checked 2026-11-02).
 
 Read-only registration/resolver.py injects the existing Discovery registry;
 site-owned optional hooks accept the supported Discovery entry forms, including
-ebookjapan's full-list URL and Yanmaga's literal work URL. Yanmaga accepts
-`https://yanmaga.jp/comics/<work-slug>` using the existing site parser, publishes
-`yanmaga-work:<decoded-slug>` identity and saves the literal work URL. The GUI's
-normal paste, human title/Work/ID confirmation, final preview and atomic save
-path applies; the optional metadata checkbox triggers no network for this site.
-No title observation or complete-list detail capability is added. The common
-escape guard continues to reject percent-encoded input; paste Japanese names
-literally as in Watchlist. Episode/viewer, continuation, query and trailing-slash
-forms remain blocked. Artificial Qt tests cover both metadata-checkbox states
-through saved isolated YAML and the existing Full-request signal, leaving the
-Catalog unchanged. No live verification was needed for this pure URL hook.
+ebookjapan's full-list URL and Yanmaga's work URL. A site can opt in to
+percent-encoded non-ASCII path bytes via
+`registration_allows_encoded_path`. The resolver rejects escaped ASCII,
+malformed escapes, escaped authority/query components, and escapes in saved
+URLs. The opt-in site parser proves UTF-8, the accepted path and canonical URL.
+Yanmaga accepts `https://yanmaga.jp/comics/<work-slug>` in literal or encoded
+form and returns the same `yanmaga-work:<decoded-slug>` identity and literal
+Watchlist URL. The GUI groups the two forms into one candidate, retains both
+original inputs, and uses the existing title/Work/ID confirmation, preview and
+atomic save. The metadata checkbox triggers no network on Yanmaga. Episode,
+viewer, continuation, query and trailing-slash forms remain blocked.
+Artificial Qt tests cover both paste orders and checkbox states through saved
+isolated YAML and the existing Full-request signal, leaving Catalog unchanged.
+The affected registration, GUI, Yanmaga Discovery and local browser integration
+selection passed 629 tests with zero skips.
 Common strict HTTPS/authority/length/escape guards precede the existing parsers.
 Unsupported query/fragment/paths remain blocked. URL validity does not imply a
 ready registration. Unknown native work identity/title remain unknown.

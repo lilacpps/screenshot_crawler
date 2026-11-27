@@ -576,13 +576,16 @@ Watchlistの `https://yanmaga.jp/comics/双星のアポクリファ` と同じ�
 登録解析はnetwork、Discovery、話/viewerへのアクセスを行わず、metadata取得checkboxを
 有効にしてもこのsiteではブラウザを開かない。通常のDiscovery・Capture・Batchは変更しない。
 
-共通URL guardは従来どおりpercent escapeを拒否するため、日本語は `%E3...` 形式ではなく
-Watchlist同様にそのまま貼り付ける。話URL、viewer、`/episodes`、末尾slash、query、
-fragmentは登録対象外。完全一覧previewや複数keyの詳細編集能力は追加していない。
+ブラウザがコピーした `%E3...` 形式も登録できる。作品slugを既存パーサーで1回だけ
+UTF-8デコードし、表示可能な文字で構成されることを要求する。日本語のままのURLと
+同じ作品identityになり、両方を貼ったときは元の2行を保持した1候補になる。無効な
+UTF-8・エスケープ、エンコードされたASCII区切り文字や制御文字は拒否する。
+話URL、viewer、`/episodes`、末尾slash、query、fragmentは登録対象外。
 テストは `test_registration_resolver.py` と `test_gui_url_registration.py` で、公式URL・
-不正URL拒否、保存前の再検証、metadata checkbox両状態のGUI解析→確認→preview→保存、
-Catalog非変更・Full要求signalを隔離Watchlist/Catalogで検証する。今回の変更の実サイト
-確認は未実施（URL解析のみの追加で、DOMや実サイトアクセス挙動は変更しない）。
+不正URL拒否、保存前の再検証、metadata checkbox両状態で2形式を貼り付けた場合の
+GUI解析→確認→preview→保存、Catalog非変更・Full要求signalを隔離Watchlist/Catalogで
+検証する。実サイト確認では共有Chromeで「それでも明日も彼氏がいい」のエンコード済み
+作品URLを1件取得し、ページの公式canonicalと変換後の作品identityの一致を確認した。
 
 ## Terminal-only reader position (odd/even; 2026-11-17, updated 2026-11-18)
 

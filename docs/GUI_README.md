@@ -652,10 +652,11 @@ Full未実行・Catalog未同期と表示します。「はい」なら既存の
 | マンガワン | `/manga/id/chapter/id` |
 | ピッコマ | `/web/viewer/product/episode`、`/web/product/id/episodes`（末尾の `?etype=E` も可。一覧では安全なURL変換を有効にしてください） |
 | ヤングアニマル | `/series/id` |
+| ヤンマガWeb | `/comics/作品名`（ブラウザからコピーした `%E3...` 形式も可。保存時は日本語の作品URLに統一） |
 | ゼブラック | `/title/id/chapter/list`、数値`/title/id`やviewer URLは同作品のlistへ変換 |
 
 各サイトの既存許可query以外の任意query、fragment、短縮URL、別形式の作品/書籍URL、
-percent escapeなどは未対応でブロックします。作品名の自動取得は現在11サイトすべてに
+上記の許可範囲外のpercent escapeはブロックします。作品名の自動取得は現在11サイトに
 対応しますが、取得できるのは確認済みのページ構造・metadata形式の場合です。
 マガポケ・マンガワン・Comic DAYS・Jump+・花とゆめも、話URLから作品名を取得します。
 話名・著者名・巻数は作品名へ混ぜず、カドコミは内部の正式作品名を優先します。

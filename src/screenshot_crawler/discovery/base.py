@@ -28,6 +28,7 @@ class DiscoveryAdapter(ABC):
     supports_incremental_discovery: ClassVar[bool] = True
     supports_bounded_discovery: ClassVar[bool] = False
     registration_hosts: ClassVar[tuple[str, ...]] = ()
+    registration_allows_encoded_path: ClassVar[bool] = False
 
     def resolve_registration_url(self, url: str):
         """Optional pure registration hook; existing Discovery remains unchanged."""

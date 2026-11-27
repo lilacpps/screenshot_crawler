@@ -3156,9 +3156,13 @@ URL and Yanmaga's `https://yanmaga.jp/comics/<work-slug>` work URL.
 Yanmaga uses its existing work parser and the decoded slug as same-site work
 identity, saving the literal work URL in the same form as Watchlist. Its title
 remains unknown until human confirmation; registration makes no browser request.
-The common escape guard still rejects percent-encoded input, so Japanese work
-names must be pasted literally. Episode/viewer, continuation, query and trailing-
-slash forms remain unsupported. This adds no complete-list detail capability.
+Yanmaga accepts the literal work slug and its UTF-8 percent-encoded form.
+It decodes the slug once and requires printable characters. Both forms save
+the same literal URL and share one work identity. The common guard permits
+only escaped non-ASCII bytes in the path of an opted-in site. Encoded
+delimiters, malformed UTF-8, and escaped authority or query components stay
+blocked. Episode/viewer, continuation, query and trailing-slash forms remain
+unsupported. This adds no complete-list detail capability.
 Kadocomi's proven same-work
 episode form converts to detail without opening the episode. Native identity
 and title evidence are independent of URL eligibility; missing metadata requires

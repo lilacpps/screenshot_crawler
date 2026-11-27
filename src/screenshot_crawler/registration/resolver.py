@@ -11,12 +11,13 @@ from screenshot_crawler.registration.models import UrlResolution
 MAX_URLS = 100
 MAX_URL_LENGTH = 4096
 MAX_INPUT_BYTES = 256 * 1024
+_UNSAFE_URL = "URLに空白・制御文字・曖昧なエスケープがあります"
 
 
-def safe_url(url: str) -> str:
+def safe_url(url: str, *, allow_encoded_path: bool = False) -> str:
     if (not isinstance(url, str) or not url or len(url) > MAX_URL_LENGTH
-            or re.search(r"[\s\\\x00-\x20\x7f]", url) or "%" in url or ";" in url):
-        raise ValueError("URLに空白・制御文字・曖昧なエスケープがあります")
+            or re.search(r"[\s\\\x00-\x20\x7f]", url) or ";" in url):
+        raise ValueError(_UNSAFE_URL)
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or not parsed.hostname
             or parsed.username is not None or parsed.password is not None
@@ -24,6 +25,15 @@ def safe_url(url: str) -> str:
             or parsed.netloc not in (parsed.hostname, parsed.hostname + ":443")
             or url.endswith("?")):
         raise ValueError("HTTPSの公式URLのみ対応しています（認証情報・fragment・任意port不可）")
+    # Restrict escapes to non-ASCII path bytes so decoding cannot introduce
+    # delimiters or another escape. The site validates UTF-8 and the path shape.
+    if "%" in url and (
+        not allow_encoded_path
+        or "%" in parsed.netloc
+        or "%" in parsed.query
+        or re.search(r"%(?![89a-fA-F][0-9a-fA-F])", parsed.path)
+    ):
+        raise ValueError(_UNSAFE_URL)
     return parsed.hostname
 
 
@@ -33,13 +43,16 @@ class UrlResolver:
 
     def resolve(self, url: str) -> UrlResolution:
         try:
-            host = safe_url(url)
+            host = safe_url(url, allow_encoded_path=True)
             matches = [(site, self.registry.create(site)) for site in self.registry.sites()]
             matches = [(site, adapter) for site, adapter in matches
                        if host in adapter.registration_hosts]
             if len(matches) != 1:
                 raise ValueError("未対応の公式hostです。対応サイトのDiscovery起点URLを指定してください")
             site, adapter = matches[0]
+            # Only adapters that validate decoded slugs may receive encoded input.
+            if "%" in url and not adapter.registration_allows_encoded_path:
+                raise ValueError(_UNSAFE_URL)
             result = replace(adapter.resolve_registration_url(url), site=site)
             if result.observation_url and safe_url(result.observation_url) not in adapter.registration_hosts:
                 raise ValueError("観測先URLが確定できません")

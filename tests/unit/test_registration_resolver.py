@@ -1,4 +1,5 @@
 from dataclasses import replace
+from urllib.parse import quote
 
 import pytest
 
@@ -43,9 +44,22 @@ def test_registry_coverage(resolver):
     assert set(URLS).issubset(set(resolver.registry.sites()))
 
 
-def test_yanmaga_work_url_identity_and_save_validation(resolver):
-    result = resolver.resolve(URLS["yanmaga"])
-    assert result.site_work_identity == "yanmaga-work:双星のアポクリファ"
+@pytest.mark.parametrize("style", ["literal", "encoded", "lowercase_hex", "mixed"])
+def test_yanmaga_work_url_identity_and_save_validation(resolver, style):
+    root = "https://yanmaga.jp/comics/"
+    slug = "それでも明日も彼氏がいい"
+    encoded = quote(slug, safe="")
+    input_url = root + {
+        "literal": slug,
+        "encoded": encoded,
+        "lowercase_hex": encoded.lower(),
+        "mixed": slug[:4] + quote(slug[4:], safe=""),
+    }[style]
+    result = resolver.resolve(input_url)
+    assert result.status == ("valid" if style == "literal" else "converted")
+    assert result.input_url == input_url
+    assert result.discovery_url == root + slug
+    assert result.site_work_identity == f"yanmaga-work:{slug}"
     assert resolver.resolution_error(result) is None
     assert result.observation_url is None and result.conversion_proof is None
     assert resolver.resolution_error(replace(result,
@@ -63,8 +77,19 @@ def test_yanmaga_work_url_identity_and_save_validation(resolver):
     "https://yanmaga.jp/comics/作品/episodes",
     "https://yanmaga.jp/comics/作品/0123456789abcdef0123456789abcdef",
     "https://yanmaga.jp/viewer/comics/作品/0123456789abcdef0123456789abcdef",
-    "https://yanmaga.jp/comics/%E4%BD%9C%E5%93%81",
     "https://yanmaga.jp/comics/%2Fother",
+    "https://yanmaga.jp/comics/%5Cother",
+    "https://yanmaga.jp/comics/%2e%2e",
+    "https://yanmaga.jp/comics/作品%3Fquery",
+    "https://yanmaga.jp/comics/作品%23top",
+    "https://yanmaga.jp/comics/作品%25E3",
+    "https://yanmaga.jp/comics/作品%E3%80%80",
+    "https://yanmaga.jp/comics/作品%C2%85",
+    "https://yanmaga.jp/comics/作品%ED%A0%80",
+    "https://yanmaga.jp/comics/作品%E3",
+    "https://yanmaga.jp/comics/作品%ZZ",
+    "https://yanmaga.jp/comics/%E4%BD%9C%E5%93%81?x=%E4%B8%80",
+    "https://yanmaga.jp/comics/%E4%BD%9C%E5%93%81/episodes",
 ])
 def test_yanmaga_registration_requires_plain_work_entry(resolver, url):
     assert resolver.resolve(url).status == "blocked"

@@ -614,12 +614,13 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
     """Enumerate the complete currently served Yanmaga public listing."""
 
     registration_hosts = (SITE_HOST,)
+    registration_allows_encoded_path = True
     supports_bounded_discovery = False
     allow_inferred_display_positions = False
 
     def resolve_registration_url(self, url: str) -> UrlResolution:
         work = parse_yanmaga_work_url(url)
-        if work is None:
+        if work is None or ("%" in url and not work.slug.isprintable()):
             return UrlResolution(
                 input_url=url,
                 blockers=("ヤンマガWebは https://yanmaga.jp/comics/作品名 の作品URLを指定してください",),

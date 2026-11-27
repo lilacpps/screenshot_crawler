@@ -1,5 +1,6 @@
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -448,21 +449,29 @@ def preview_and_save(dialog):
 
 
 @pytest.mark.parametrize("metadata", [False, True])
-def test_yanmaga_work_url_paste_confirm_preview_and_save(gui, metadata):
+@pytest.mark.parametrize("encoded_first", [False, True])
+def test_yanmaga_work_url_paste_confirm_preview_and_save(gui, metadata, encoded_first):
     from screenshot_crawler.watchlist.service import WatchlistService
 
     dialog, _app = gui
-    url = "https://yanmaga.jp/comics/双星のアポクリファ"
+    title = "それでも明日も彼氏がいい"
+    work_key = "soredemo-ashita-mo-kareshi-ga-ii"
+    url = f"https://yanmaga.jp/comics/{title}"
+    encoded_url = quote(url, safe=":/")
+    inputs = (encoded_url, url) if encoded_first else (url, encoded_url)
     before = dialog.path.read_bytes(), dialog.catalog.read_bytes()
     full = []
     dialog.fullRequested.connect(full.append)
     dialog.metadata.setChecked(metadata)
-    populate(dialog, url)
+    populate(dialog, "\n".join(inputs))
+    assert len(dialog.draft.candidates) == 1
     row = dialog.draft.candidates["1"]
-    assert row.resolution.site == "yanmaga" and row.resolution.status == "valid"
+    assert row.resolution.site == "yanmaga"
+    assert row.resolution.status == ("converted" if encoded_first else "valid")
+    assert row.origins == tuple(enumerate(inputs, 1))
     assert dialog.confirm_button.isEnabled()
     assert dialog.draft.readiness("1").status != "ready"
-    confirm(dialog, label="双星のアポクリファ", work="sousei-no-apocrypha")
+    confirm(dialog, label=title, work=work_key)
     assert dialog.draft.readiness("1").status == "ready"
     dialog.preview_edit()
     wait_for(lambda: dialog.task is None)
@@ -471,9 +480,9 @@ def test_yanmaga_work_url_paste_confirm_preview_and_save(gui, metadata):
     assert before == (dialog.path.read_bytes(), dialog.catalog.read_bytes())
     dialog.save_edit()
     wait_for(lambda: dialog.task is None)
-    target = WatchlistService(dialog.path).get("sousei-no-apocrypha-yanmaga")
+    target = WatchlistService(dialog.path).get(f"{work_key}-yanmaga")
     assert (target.site, target.url, target.work_key, target.label) == (
-        "yanmaga", url, "sousei-no-apocrypha", "双星のアポクリファ")
+        "yanmaga", url, work_key, title)
     assert target.enabled and target.discovery_scope is None
     assert dialog.catalog.read_bytes() == before[1]
     assert len(full) == 1 and full[0][0] == frozenset({target.key})
