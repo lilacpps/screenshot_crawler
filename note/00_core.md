@@ -26,6 +26,10 @@ Piccomaの自動探索は保存URL、Watchlistの同じWorkの登録済みURL、
 確定まで公開を止める。別サイトの最終収録話は手動指定。詳細な検証結果は
 [終了処理Runbookの進捗](../runbooks/work-finalization-volume-builder/PROGRESS.md)。
 
+Piccomaで別冊と確認できた話は、番号付き本編の照合範囲と区別して保存する。
+対象の同一productのSourceが取得一覧にある場合は「別冊」と表示し、
+本編の生成には明示除外が必要。旧設定JSONの再読込と旧生成記録のダイジェストは互換。
+
 ## Forward-click timeout recovery (2026-11-23)
 
 Magapoke, Comic DAYS and Jump+ page-forward controls use Playwright's ordinary

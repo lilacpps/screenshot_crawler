@@ -40,7 +40,7 @@ async def test_public_dom_markers_and_numbered_volumes(browser_page, listing_ord
     <div id="js_contentBody">
       <h1 class="PCM-headTitle_name">試験</h1><div>全 1 巻</div>
       <ul id="js_volumeList"><li>
-        <span class="PCM-prdVol_title">試験 1巻</span>
+        <span class="PCM-prdVol_title">試験 ０１</span>
         <div class="PCM-prdVol_cvrImg"><img data-original="//piccoma.kakaocdn.net/dn/book-a"></div>
         <a class="PCM-prdVol_buyBtn" data-episode_id="21" data-product_id="7">合成ボタン</a>
       </li></ul>

@@ -86,6 +86,7 @@ def clear_automatic(draft: MappingDraft) -> MappingDraft:
         draft, boundaries=tuple(entry for entry in draft.boundaries if entry.basis == "manual"),
         last_episode=None if draft.last_episode_is_auto else draft.last_episode,
         last_episode_is_auto=False, unresolved_volumes=(), reference_evidence=None,
+        separate_sources=(),
     )
 
 
@@ -120,7 +121,8 @@ def match_reference(
     if (not matching_registration and not edition_confirmed
             and not (work.author and reference.author)):
         return base, ("別サイトの作品と版が同じことを確認してください。",)
-    if reference.issues or not reference.ranges:
+    numbered = tuple(area for area in reference.ranges if area.volume is not None)
+    if reference.issues or not numbered:
         return base, reference.issues or ("確定できる巻区間がありません。",)
     active = [
         row for row in inventory.rows
@@ -133,7 +135,11 @@ def match_reference(
         chapter(row.item.order_label or row.item.item_title) if kind == "episode" else None
         for row, kind in zip(active, kinds, strict=True)
     ]
-    reference_labels = [chapter(episode.title) for episode in reference.episodes]
+    last_numbered = numbered[-1].end
+    reference_labels = [
+        chapter(episode.title) if episode.position <= last_numbered.position else None
+        for episode in reference.episodes
+    ]
     actual_groups, reference_groups = _group_index(episode_labels), _group_index(reference_labels)
     copied = {
         (classes[row.source.id].volume if row.source.id in classes else row.volume): index
@@ -153,7 +159,7 @@ def match_reference(
     matched = []
     issues = []
     unresolved = []
-    for area in reference.ranges:
+    for area in numbered:
         group = reference.episodes[area.start.position - 1:area.end.position]
         covered = [same_product[episode.external_id] for episode in group
                    if episode.external_id in same_product]
@@ -190,16 +196,29 @@ def match_reference(
         else:
             fixed[area.volume] = index
             matched.append(Boundary(active[index].source.id, area.volume, "piccoma"))
-    last_index = same_product.get(reference.ranges[-1].end.external_id)
+    last_index = same_product.get(last_numbered.external_id)
     last = base.last_episode
     if last is None and exclusively_exact and last_index is not None and active[last_index].status == "ready":
         last = active[last_index].source.id
+    separate_sources = []
+    for area in reference.ranges:
+        if area.volume is not None:
+            continue
+        sources = [
+            active[same_product[episode.external_id]].source.id
+            for episode in reference.episodes[area.start.position - 1:area.end.position]
+            if episode.external_id in same_product
+        ]
+        if sources:
+            separate_sources.extend(sources)
+            issues.append(f"別冊『{area.label}』の入力があります。本編の出力範囲を確認してください。")
     if last is None and (matched or unresolved):
         issues.append("最終収録話をGUIで指定してください。")
     return replace(
         base, boundaries=(*base.boundaries, *matched), last_episode=last,
         last_episode_is_auto=last is not None and base.last_episode is None,
         unresolved_volumes=tuple(unresolved), reference_evidence=reference.evidence_digest,
+        separate_sources=tuple(separate_sources),
     ), tuple(issues)
 
 

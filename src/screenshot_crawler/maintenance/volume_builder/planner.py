@@ -32,6 +32,7 @@ class MappingDraft:
     last_episode_is_auto: bool = False
     unresolved_volumes: tuple[int, ...] = ()
     reference_evidence: str | None = None
+    separate_sources: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,8 +75,9 @@ def build_plan(inventory: InputInventory, draft: MappingDraft) -> VolumePlan:
     starts = {entry.source_id: entry for entry in draft.boundaries}
     classes = {entry.source_id: entry for entry in draft.classifications}
     excluded = set(draft.excluded)
+    separate = set(draft.separate_sources)
     if (len(starts) != len(draft.boundaries) or len(classes) != len(draft.classifications)
-            or not (set(starts) | set(classes) | excluded) <= scope.keys()):
+            or not (set(starts) | set(classes) | excluded | separate) <= scope.keys()):
         blockers.append("設定に重複または現在の範囲外のSourceがあります")
     closing = scope.get(draft.last_episode)
     if draft.last_episode is not None and closing is None:
@@ -112,6 +114,10 @@ def build_plan(inventory: InputInventory, draft: MappingDraft) -> VolumePlan:
             if kind != "episode":
                 current = None
             omissions.append(row)
+            continue
+        if source_id in separate:
+            blockers.append(f"{label}: 参照一覧の別冊に属します。本編の出力範囲から除外してください")
+            current = None
             continue
         if row.status != "ready":
             blockers.append(f"{label}: {row.issue}。範囲から除く場合は明示してください")

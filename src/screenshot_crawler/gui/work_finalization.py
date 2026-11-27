@@ -376,6 +376,8 @@ class WorkFinalizationDialog(QDialog):
                 marks.append(f"第{boundary.volume}巻 開始 ({basis})")
             if identifier == self.draft.last_episode:
                 marks.append("最終収録話")
+            if identifier in self.draft.separate_sources:
+                marks.append("別冊")
             if identifier in self.draft.excluded:
                 marks.append("除外")
             override = next((item for item in self.draft.classifications
@@ -543,10 +545,10 @@ class WorkFinalizationDialog(QDialog):
         data = self.reference
         self.reference_url.setText(str(data.get("url", "")))
         lines = [f"{data.get('title', '')}　{data.get('author') or '著者未確認'}"]
-        lines.extend(
-            f"第{item['volume']}巻　{item['start']['title']} ～ {item['end']['title']}"
-            for item in data.get("ranges", [])
-        )
+        for item in data.get("ranges", []):
+            number = item["volume"]
+            label = f"第{number}巻" if number is not None else f"別冊 {item['label']}"
+            lines.append(f"{label}　{item['start']['title']} ～ {item['end']['title']}")
         if not data.get("ranges"):
             lines.extend(f"{item['label']}" for item in data.get("books", []))
         lines.extend(data.get("issues", []))

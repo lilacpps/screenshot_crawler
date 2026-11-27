@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from screenshot_crawler.site_adapters.piccoma import volume_mapping
 from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
     ReferenceBook,
     ReferenceEpisode,
@@ -67,3 +68,108 @@ def test_strict_product_identity(value, expected):
 ])
 def test_volume_labels_prove_edition_and_number(label, expected):
     assert _volume_number(label, "テスト") == expected
+
+
+@pytest.mark.parametrize(("product", "title", "label", "expected"), [
+    ("4922", "NOT LIVES", "NOT LIVES -ノットライヴス-(10)", 10),
+    ("5449", "タブー・タトゥー", "タブー・タトゥー TABOO TATTOO ０１", 1),
+    ("50653", "DearS", "DearS 08", 8),
+    ("132445", "偽聖女クソオブザイヤー",
+     "偽聖女クソオブザイヤー 5　理想の聖女？　残念、偽聖女でした！", 5),
+    ("9", "NOT LIVES", "NOT LIVES -ノットライヴス-(10)", None),
+    ("5449", "タブー・タトゥー 完全版", "タブー・タトゥー 完全版 TABOO TATTOO 01", None),
+    ("50653", "DearS", "DearS 00", None),
+    ("132445", "偽聖女クソオブザイヤー", "偽聖女クソオブザイヤー 5 限定版", None),
+])
+def test_numbered_label_affixes_match_the_observed_edition(product, title, label, expected):
+    assert _volume_number(label, title, product=product) == expected
+
+
+@pytest.mark.parametrize("fault", [
+    None, "different_product", "absent", "wrong_label", "invented_number", "in_middle",
+])
+def test_named_supplement_is_a_separate_reference(fault):
+    product = "15876"
+    episodes = tuple(
+        ReferenceEpisode(f"{product}:{number}", "合成話", number, True, True, f"episode-{number}")
+        for number in range(1, 14)
+    )
+    numbered = tuple(
+        ReferenceBook(f"{product}:b{number}", f"第{number}巻", number, f"cover-{number}")
+        for number in range(1, 13)
+    )
+    supplement = ReferenceBook(f"{product}:sp", "がっこうぐらし！～おたより～", None, "special")
+    books = (*numbered, supplement)
+    if fault == "different_product":
+        product = "15877"
+    elif fault == "absent":
+        books = numbered
+    elif fault == "wrong_label":
+        books = (*numbered, replace(supplement, label="未確認の特別巻"))
+    elif fault == "invented_number":
+        books = (*numbered, replace(supplement, number=13))
+    elif fault == "in_middle":
+        books = (*numbered[:6], supplement, *numbered[6:])
+    ranges, issues = resolve_ranges(episodes, books, product=product)
+    if fault:
+        assert not ranges and issues
+    else:
+        assert not issues
+        assert [entry.volume for entry in ranges] == [*range(1, 13), None]
+        assert ranges[11].end.position == 12
+        assert ranges[-1].label == supplement.label
+        assert ranges[-1].start.position == 13
+
+
+@pytest.mark.parametrize("fault", [
+    None, "wrong_product", "wrong_title", "short", "wrong_count", "repeated_turn",
+    "premature_final", "extra", "anchor_cover_changed", "book_cover_changed", "partial_markers",
+])
+def test_monkey_turn_requires_the_full_verified_turn_and_cover_layout(monkeypatch, fault):
+    lengths = (9, 13, 12) + (13,) * 27
+    groups = []
+    episodes = []
+    for length in lengths:
+        start = len(episodes)
+        for turn in range(1, length + 1):
+            position = len(episodes) + 1
+            token = "FINAL TURN" if position == 385 else f"TURN{turn}"
+            episodes.append(ReferenceEpisode(
+                f"6913:{position}", f"{token} 合成話", position, False, False, f"image-{position}",
+            ))
+        groups.append((episodes[start], episodes[-1]))
+    books = tuple(
+        ReferenceBook(f"6913:b{i}", f"第{i}巻", i, f"cover-{i}") for i in range(1, 31)
+    )
+    monkeypatch.setattr(
+        volume_mapping, "_MONKEY_TURN_EVIDENCE", volume_mapping._monkey_turn_evidence(groups, books),
+    )
+    product, title = "6913", "モンキーターン"
+    if fault == "wrong_product":
+        product = "6914"
+    elif fault == "wrong_title":
+        title += " 完全版"
+    elif fault == "short":
+        episodes.pop(8)
+    elif fault == "wrong_count":
+        books = books[:-1]
+    elif fault == "repeated_turn":
+        episodes[10] = replace(episodes[10], title="TURN1 合成話")
+    elif fault == "premature_final":
+        episodes[-2] = replace(episodes[-2], title="FINAL TURN 合成話")
+    elif fault == "extra":
+        episodes.append(replace(episodes[-1], position=386, external_id="6913:386"))
+    elif fault == "anchor_cover_changed":
+        episodes[9] = replace(episodes[9], cover="changed")
+    elif fault == "book_cover_changed":
+        books = (replace(books[0], cover="changed"), *books[1:])
+    elif fault == "partial_markers":
+        episodes[0] = replace(episodes[0], first=True)
+    ranges, issues = resolve_ranges(tuple(episodes), books, product=product, title=title)
+    if fault:
+        assert not ranges and issues
+    else:
+        assert not issues
+        assert [entry.start.position for entry in ranges[:3]] == [1, 10, 23]
+        assert ranges[-1].volume == 30 and ranges[-1].start.position == 373
+        assert ranges[-1].end.position == 385

@@ -285,7 +285,11 @@ def _publish(
     old_id = _directory_id(destination)
     previous = read_json(manifest)
     binding = {"work": owner, "output": str(destination)}
-    plan_digest = digest((plan.inventory.revision, asdict(plan.draft), binding))
+    mapping = asdict(plan.draft)
+    if not plan.draft.separate_sources:
+        # Preserve the digest of plans saved before named supplements were tracked.
+        mapping.pop("separate_sources")
+    plan_digest = digest((plan.inventory.revision, mapping, binding))
     old_hashes = {}
     if previous is not None and any(previous.get(key) != value for key, value in binding.items()):
         raise FinalizationError("このWorkの生成記録は別の完成品または出力先に属します")
@@ -350,7 +354,7 @@ def _publish(
             "input_revision": plan.inventory.revision, "verified_at": datetime.now(UTC).isoformat(),
             "verified": True, "directory_id": journal["stage_id"],
             "previous_directory": str(backup) if old_id is not None else None,
-            "mapping": asdict(plan.draft), "volumes": volumes,
+            "mapping": mapping, "volumes": volumes,
             "inputs": [
                 {
                     "item_id": row.item.id, "source_id": row.source.id, "run_id": row.run.id,

@@ -221,6 +221,11 @@ def test_offscreen_manual_plan_workflow(library, monkeypatch):
     reopened = WorkFinalizationDialog(work.work_key, **paths)
     wait(reopened)
     assert reopened.plan.ready and reopened.plan.volumes[0].number == 3
+    reopened.reference = {"ranges": [{
+        "volume": None, "label": "合成別冊", "start": {"title": "前編"}, "end": {"title": "後編"},
+    }]}
+    reopened._render_reference()
+    assert "別冊 合成別冊　前編 ～ 後編" in reopened.reference_summary.toPlainText()
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
     out = root.parent / "Books-finalized"
     reopened.output_root.setText(str(out))
@@ -263,6 +268,7 @@ def test_export_mixed_work_and_idempotency(library):
         assert zip_file.read("page-0002.webp") == b"next page WebP"
     manifest = json.loads(result.manifest.read_text(encoding="utf-8"))
     assert manifest["verified"] and len(manifest["volumes"][0]["pages"]) == 2
+    assert "separate_sources" not in manifest["mapping"]
     assert export.apply_export(plan, **args).status == "already_generated"
     assert before == [path.read_bytes() for path in source]
 
@@ -433,6 +439,43 @@ def test_exact_product_uses_ids_and_blocks_a_partial_volume(library):
     partial = replace(inventory, rows=(*rows[:2], *rows[3:]))
     draft, issues = match_reference(partial, MappingDraft(), reference)
     assert issues and draft.unresolved_volumes == (2,) and not build_plan(partial, draft).ready
+
+
+def test_unnumbered_supplement_is_shown_and_cannot_leak_into_the_last_main_volume(library):
+    catalog, watchlist, root, work, _, add = library
+    title = "がっこうぐらし！"
+    product = "15876"
+    for index in range(1, 14):
+        add(index)
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    episodes = tuple(
+        ReferenceEpisode(f"{product}:{index}", f"合成第{index}話", index, True, True, f"episode-{index}")
+        for index in range(1, 14)
+    )
+    books = tuple(
+        ReferenceBook(f"{product}:b{index}", f"第{index}巻", index, f"c{index}")
+        for index in range(1, 13)
+    ) + (ReferenceBook(f"{product}:special", f"{title}～おたより～", None, "special"),)
+    rows = tuple(
+        replace(row, source=replace(row.source, site="piccoma", external_id=episode.external_id))
+        for row, episode in zip(inventory.rows, episodes, strict=True)
+    )
+    inventory = replace(
+        inventory, work=replace(work, title=title), rows=rows,
+        piccoma_urls=(f"https://piccoma.com/web/viewer/{product}/1",),
+    )
+    reference = make_reference(product, (title, work.author, episodes), (title, books))
+    assert reference.to_dict()["ranges"][-1]["label"] == f"{title}～おたより～"
+    draft, issues = match_reference(inventory, MappingDraft(), reference)
+    assert issues and draft.last_episode == rows[11].source.id
+    assert draft.separate_sources == (rows[12].source.id,)
+    assert not build_plan(inventory, replace(draft, last_episode=rows[12].source.id)).ready
+    plan = build_plan(inventory, replace(draft, excluded=draft.separate_sources))
+    assert plan.ready and plan.volumes[-1].number == 12
+    assert plan.omissions == (rows[12],)
+    directory = root.parent / "management"
+    token = save_draft(directory, inventory, draft, None)
+    assert load_draft(directory, inventory) == (draft, "", token)
 
 
 def test_matching_stops_when_an_episode_overlaps_an_existing_volume(library):

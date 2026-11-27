@@ -35,6 +35,17 @@ _VOLUME_COUNT = re.compile(r"全\s*([0-9]+)\s*巻")
 _VOLUME_SELECTOR = "#js_volumeList"
 _MAX_VOLUMES = 2_000
 _AUTHOR_TITLE_SEPARATOR = "｜無料漫画（まんが）ならピッコマ｜"
+# Extra text in the volume cards of these specific Piccoma editions.
+_VOLUME_AFFIXES = {
+    ("4922", "NOT LIVES"): ("-ノットライヴス-", ""),
+    ("5449", "タブー・タトゥー"): ("TABOO TATTOO ", ""),
+    ("132445", "偽聖女クソオブザイヤー"): ("", " 理想の聖女? 残念、偽聖女でした!"),
+}
+_GAKKOU_SUPPLEMENT = "がっこうぐらし!~おたより~"
+_MONKEY_TURN_LENGTHS = (9, 13, 12) + (13,) * 27
+# Public listing IDs, labels and thumbnail keys at both ends of the verified
+# ranges and on all 30 numbered book cards. See the finalization runbook.
+_MONKEY_TURN_EVIDENCE = "d2801bc20b2b29d85b2f841a5e3b29a49f0ee0cf252a9529e8f119fa894d0b94"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,9 +68,10 @@ class ReferenceBook:
 
 @dataclass(frozen=True, slots=True)
 class ReferenceRange:
-    volume: int
+    volume: int | None
     start: ReferenceEpisode
     end: ReferenceEpisode
+    label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +121,7 @@ def normalized(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).split())
 
 
-def _volume_number(label: str, title: str) -> int | None:
+def _volume_number(label: str, title: str, *, product: str | None = None) -> int | None:
     label, title = normalized(label), normalized(title)
     suffixed = label.startswith(title) and label != title
     if suffixed:
@@ -117,12 +129,15 @@ def _volume_number(label: str, title: str) -> int | None:
         # This explicit label identifies the standard volume, as observed on
         # product 13590's ordinary listing alongside separately sold editions.
         label = label.removeprefix("【通常版】").lstrip()
-    match = re.fullmatch(r"第\s*([1-9][0-9]*)\s*巻|([1-9][0-9]*)\s*巻", label)
+        if affixes := _VOLUME_AFFIXES.get((product, title)):
+            prefix, suffix = affixes
+            label = label.removeprefix(prefix).removesuffix(suffix).strip()
+    match = re.fullmatch(r"第\s*([0-9]{1,5})\s*巻|([0-9]{1,5})\s*巻", label)
     if match is None and suffixed:
-        match = re.fullmatch(r"\(([1-9][0-9]*)\)|([1-9][0-9]*)", label)
+        match = re.fullmatch(r"\(([0-9]{1,5})\)|([0-9]{1,5})", label)
     if match is None:
         return None
-    return int(next(group for group in match.groups() if group))
+    return int(next(group for group in match.groups() if group)) or None
 
 
 def _cover_key(url: str | None) -> str | None:
@@ -142,41 +157,96 @@ def _cover_key(url: str | None) -> str | None:
 
 def resolve_ranges(
     episodes: tuple[ReferenceEpisode, ...], books: tuple[ReferenceBook, ...],
+    *, product: str | None = None, title: str | None = None,
 ) -> tuple[tuple[ReferenceRange, ...], tuple[str, ...]]:
-    """Pair explicit oldest-first groups with a complete, numbered same-product list."""
-    if not books or tuple(book.number for book in books) != tuple(range(1, len(books) + 1)):
+    """Pair verified oldest-first groups with a complete same-product volume list."""
+    expected = tuple(range(1, len(books) + 1))
+    if (product == "15876" and len(books) == 13
+            and normalized(books[-1].label) == _GAKKOU_SUPPLEMENT):
+        expected = (*expected[:-1], None)
+    if not books or tuple(book.number for book in books) != expected:
         return (), ("巻一覧で連続した実巻番号を確認できません。版と巻番号を確認してください。",)
     if len({book.cover for book in books if book.cover}) != len(books):
         return (), ("巻表紙が欠落または重複しています。",)
-    groups = []
-    start = None
-    for episode in episodes:
-        if episode.first:
-            if start is not None:
-                return (), ("巻の開始と終了の標識が重なっています。",)
-            start = episode
-        if episode.last:
-            if start is None:
-                return (), ("開始を確認できない巻があります。",)
-            groups.append((start, episode))
-            start = None
-    if start is not None or len(groups) != len(books) or groups[0][0].position != 1:
-        return (), ("全巻に対応する話一覧の開始・終了標識がそろっていません。",)
+    if (product == "6913" and normalized(title or "") == "モンキーターン"
+            and not any(episode.first or episode.last for episode in episodes)):
+        groups = _monkey_turn_groups(episodes, books)
+        if not groups:
+            return (), ("モンキーターンの巻内の話番号と全30巻の構成が一致しません。",)
+    else:
+        groups = _marked_groups(episodes)
+        if len(groups) != len(books) or groups[0][0].position != 1:
+            return (), ("全巻に対応する話一覧の開始・終了標識がそろっていません。",)
     if any(current[0].position != previous[1].position + 1
            for previous, current in pairwise(groups)):
         return (), ("巻区間の間に標識のない話があります。",)
     if any(not first.cover or not last.cover for first, last in groups):
         return (), ("巻区間の先頭か末尾にサムネイルがありません。",)
-    cover_volumes = {book.cover: book.number for book in books}
+    cover_volumes = {book.cover: book.external_id for book in books}
     ranges = []
     for book, (first, last) in zip(books, groups, strict=True):
         group = episodes[first.position - 1:last.position]
-        if any(episode.cover in cover_volumes and cover_volumes[episode.cover] != book.number
+        if any(episode.cover in cover_volumes and cover_volumes[episode.cover] != book.external_id
                for episode in group):
             return (), ("表紙IDと巻区間の並びが矛盾しています。",)
-        ranges.append(ReferenceRange(book.number, first, last))
+        ranges.append(ReferenceRange(book.number, first, last, book.label if book.number is None else None))
     issues = ("最終巻の収録末尾より後に話があります。",) if groups[-1][1] != episodes[-1] else ()
     return tuple(ranges), issues
+
+
+def _marked_groups(
+    episodes: tuple[ReferenceEpisode, ...],
+) -> list[tuple[ReferenceEpisode, ReferenceEpisode]]:
+    groups = []
+    start = None
+    for episode in episodes:
+        if episode.first:
+            if start is not None:
+                return []
+            start = episode
+        if episode.last:
+            if start is None:
+                return []
+            groups.append((start, episode))
+            start = None
+    return groups if start is None else []
+
+
+def _monkey_turn_groups(
+    episodes: tuple[ReferenceEpisode, ...], books: tuple[ReferenceBook, ...],
+) -> list[tuple[ReferenceEpisode, ReferenceEpisode]]:
+    """Check the per-volume TURN numbering of the verified 30-book listing."""
+    if len(books) != len(_MONKEY_TURN_LENGTHS) or len(episodes) != sum(_MONKEY_TURN_LENGTHS):
+        return []
+    groups = []
+    offset = 0
+    for length in _MONKEY_TURN_LENGTHS:
+        group = episodes[offset:offset + length]
+        for turn, episode in enumerate(group, 1):
+            position = offset + turn
+            token = "FINAL TURN" if position == len(episodes) else f"TURN{turn}"
+            if (episode.position != position or not episode.cover
+                    or not normalized(episode.title).startswith(token + " ")):
+                return []
+        groups.append((group[0], group[-1]))
+        offset += length
+    return groups if _monkey_turn_evidence(groups, books) == _MONKEY_TURN_EVIDENCE else []
+
+
+def _monkey_turn_evidence(
+    groups: list[tuple[ReferenceEpisode, ReferenceEpisode]], books: tuple[ReferenceBook, ...],
+) -> str:
+    records = [
+        [
+            (start.external_id, start.cover, normalized(start.title)),
+            (end.external_id, end.cover, normalized(end.title)),
+            (book.external_id, book.cover, normalized(book.label)),
+        ]
+        for (start, end), book in zip(groups, books, strict=True)
+    ]
+    return hashlib.sha256(
+        json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 async def _header(page: Page) -> tuple[str, str | None, str]:
@@ -251,7 +321,8 @@ async def read_volume_document(page: Page, product: str) -> tuple[str, tuple[Ref
             or len({key for _, _, key, _ in rows}) != declared):
         raise DiscoveryIncompleteError("巻一覧の所属または巻IDを確認できません")
     return title, tuple(
-        ReferenceBook(f"{product}:{key}", label, _volume_number(label, title), _cover_key(cover))
+        ReferenceBook(f"{product}:{key}", label, _volume_number(label, title, product=product),
+                      _cover_key(cover))
         for label, _, key, cover in rows
     )
 
@@ -301,7 +372,7 @@ def make_reference(product: str, episode_document, volume_document) -> PiccomaRe
     volume_title, books = volume_document
     if normalized(title) != normalized(volume_title):
         raise DiscoveryIncompleteError("話一覧と巻一覧の作品名が一致しません")
-    ranges, issues = resolve_ranges(episodes, books)
+    ranges, issues = resolve_ranges(episodes, books, product=product, title=title)
     content = json.dumps([asdict(row) for row in (*episodes, *books)], ensure_ascii=False)
     return PiccomaReference(
         product, title, author, datetime.now(UTC).isoformat(), episodes, books, ranges, issues,

@@ -76,9 +76,11 @@ def load_draft(
             raw.get("last_episode_is_auto", False),
             tuple(raw.get("unresolved_volumes", ())),
             raw.get("reference_evidence"),
+            tuple(raw.get("separate_sources", ())),
         )
         ids = [entry.source_id for entry in (*draft.boundaries, *draft.classifications)]
         ids.extend(draft.excluded)
+        ids.extend(draft.separate_sources)
         if draft.last_episode is not None:
             ids.append(draft.last_episode)
         if any(type(value) is not int or value <= 0 for value in ids):
