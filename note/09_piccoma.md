@@ -2128,3 +2128,15 @@ to 18,055,076 bytes (-30.98%), and 28606 measured 11,187,021 to 7,300,976
 run; this is not a general size guarantee. Downstream WebP reader compatibility
 outside the tested browser/Pillow/ZIP path was not separately verified. No image
 bytes, signed URLs, or credentials are recorded in Git.
+## 作品終了処理向けの公開話・巻一覧（2026-11-27）
+
+共有Crawler Chromeの専用Pageで同一productの全話一覧と全巻一覧を読む。
+公開話行の `PCM-epList_thum_volumeFirst` / `PCM-epList_thum_volumeLast`
+で区間を検証し、番号を1から連続確認できる全巻一覧と照合する。
+表紙URLはハッシュ化して欠落・重複・矛盾確認に使う。画像出現順だけでは
+巻を確定しない。東京闇虫（3289）7巻、NGライフ（6633）9巻で確認済み。
+版や巻番号が不明、標識不足または一覧不完全の場合はGUIで手動設定する。
+検索は公開トップの通常フォームから実行し、推薦カードを除外する。
+同一作品名と確認できた著者一致を自動特定に使い、特装版は別候補として扱う。
+暁のヨナの標準シリーズでは番号に付く明示的な「【通常版】」を確認済み。
+作品終了処理の管理JSONへ公開メタデータを保存する。

@@ -66,6 +66,7 @@ from .model import (
 from .watchlist_editor import WatchlistEditorPage
 from .work_archive import WorkArchiveSaveWorker
 from .work_deletion import WorkDeletionDialog
+from .work_finalization import WorkFinalizationDialog
 
 LOGGER = logging.getLogger(__name__)
 
@@ -202,6 +203,7 @@ class MainWindow(QMainWindow):
         *,
         auto_load: bool = True,
         management_path: str | Path = "output/management/management.sqlite",
+        finalized_output: str | Path = "output/Books-finalized",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -209,6 +211,7 @@ class MainWindow(QMainWindow):
         self.watchlist_path = str(watchlist_path)
         self.runtime_path = str(runtime_path)
         self.management_path = str(management_path)
+        self.finalized_output = Path(finalized_output)
         self._closed = False
         self._loading = False
         self._inventory_stale = False
@@ -228,6 +231,7 @@ class MainWindow(QMainWindow):
         self._pending_work_full: tuple | None = None
         self._work_editor = None
         self._work_deletion_dialog: WorkDeletionDialog | None = None
+        self._work_finalization_dialog: WorkFinalizationDialog | None = None
         self._registration_editor = None
         self._session_job_ids: list[str] = []
         self._monitor_followed_active_id: str | None = None
@@ -574,7 +578,33 @@ class MainWindow(QMainWindow):
         delete_action.setEnabled(not reason and not self._discovery_busy())
         delete_action.setToolTip(reason or "ZIP/statusを退避して、このWorkの登録を完全削除します")
         delete_action.triggered.connect(lambda: self._open_work_deletion(node.work_key))
+        finalization = menu.addAction("作品の終了処理")
+        finalization.setObjectName("finalize_work_action")
+        finalization.setEnabled(not reason)
+        finalization.setToolTip(reason or "巻の範囲を確認して完成品を生成します。")
+        finalization.triggered.connect(lambda: self._open_work_finalization(node.work_key))
         return menu
+
+    def _open_work_finalization(self, work_key: str) -> None:
+        if self._work_finalization_dialog is not None:
+            self._work_finalization_dialog.raise_()
+            return
+        reason = self._discovery_block_reason()
+        if reason:
+            self.error_label.setText(reason)
+            return
+        dialog = WorkFinalizationDialog(
+            work_key, catalog_path=Path(self.catalog_path), watchlist_path=Path(self.watchlist_path),
+            library_root=Path("output/Books"), management_root=Path(self.management_path).parent,
+            runtime_path=Path(self.runtime_path), output_root=self.finalized_output, parent=self,
+        )
+        self._work_finalization_dialog = dialog
+        dialog.finished.connect(lambda _: self._close_work_finalization(dialog))
+        dialog.open()
+
+    def _close_work_finalization(self, dialog: WorkFinalizationDialog) -> None:
+        self._work_finalization_dialog = None
+        dialog.deleteLater()
 
     def _show_archive_context_menu(self, position) -> None:
         menu = self._archive_context_menu(self.tree.indexAt(position))
@@ -1736,6 +1766,11 @@ class MainWindow(QMainWindow):
         self.model._emit_check_updates()
 
     def closeEvent(self, event: Any) -> None:
+        if self._work_finalization_dialog is not None:
+            self._work_finalization_dialog.reject()
+            if self._work_finalization_dialog is not None:
+                event.ignore()
+                return
         registration = getattr(self, "_registration_editor", None)
         if registration is not None:
             if registration.task is not None or not registration._discard():
@@ -1806,6 +1841,10 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--repair-work", help="Initial work_key for Catalog repair")
     parser.add_argument("--repair-migration", help="Open the Stage 02 preview for a saved repair JSON")
     parser.add_argument(
+        "--finalized-output", default="output/Books-finalized",
+        help="Default output directory for Work finalization",
+    )
+    parser.add_argument(
         "--management",
         default="output/management/management.sqlite",
         help="Separate persistent GUI job database path",
@@ -1819,7 +1858,10 @@ def run(argv: list[str] | None = None) -> int:
         from .catalog_repair import CatalogRepairDialog
         window = CatalogRepairDialog(args.catalog, args.watchlist, work_key=args.repair_work)
     else:
-        window = MainWindow(args.catalog, args.watchlist, args.runtime, management_path=args.management)
+        window = MainWindow(
+            args.catalog, args.watchlist, args.runtime,
+            management_path=args.management, finalized_output=args.finalized_output,
+        )
     window.show()
     return app.exec()
 

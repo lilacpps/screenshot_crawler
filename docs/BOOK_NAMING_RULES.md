@@ -445,3 +445,14 @@ locatorを一緒に更新し、途中失敗のrollback状態を検証する。�
 同期もBatchも許可されない。migration、scope sync、renumberはそれぞれ専用copyで
 検証し、運用環境へ順に適用する前に個別backupを取る。詳細は
 [`runbooks/work-key-archive-order/README.md`](../runbooks/work-key-archive-order/README.md)。
+## 作品終了処理の完成品
+
+既定の出力構成は `output/Books-finalized/<genre>/<title>/`。作品フォルダと
+ZIP名には通常の書籍命名を適用する。第1巻は `第01巻`、第100巻が確認できる
+作品では第1巻を `第001巻` とする。取得順prefixを外し、確定した物理巻番号、
+作者、長タイトル時の作品名省略規則を適用する。別WorkやWindows正規化で
+同名となる既存フォルダとの衝突はエラーになる。
+
+統合巻の既存画像拡張子を保持し、ZIP内は `page-0001.ext` から通し番号を
+付ける。既存巻ZIPはバイト列を保持してコピーする。管理記録は
+`output/management/finalization/` に保存する。

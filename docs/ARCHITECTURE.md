@@ -915,3 +915,16 @@ and execution controls retain their existing order and meaning.
 - Work-deletion GUI gate follow-up (2026-11-14): standalone Watchlist editor saves always use an effective Catalog admission/gate identity (`catalog_path` or isolated `catalog.sqlite` default); optional Catalog binding semantics for scope previews remain unchanged. Page, Watchlist, runtime, and worker paths are canonicalized at construction, so delayed workers cannot re-resolve them under a changed CWD. A pending deletion reservation blocks the save, and normal save resumes only after verified gate release. Manifest `active_marker` values are checked against the canonical Catalog namespace. GUI/work-deletion isolated coverage is 95 passing tests; Stage 03 independent review is BLOCKING-0 approved.
 - Work-deletion Stage 04 surface (2026-11-14, history support 2026-11-18): direct CLI preview/apply JSON and the archive Work context-menu dialog both invoke the common service. CLI output includes authoritative title/site keys, graph and ZIP/byte counts, operation/manifest identifiers, blockers and warnings; blocked and recovery-required results are nonzero. The Qt dialog previews on a QRunnable, requires explicit confirmation, and applies only the cached canonical Plan; all paths are absolute at owner construction. Defaults are `output/Books`, its sibling `output/Books-history`, `output/crawl-status`, and `output/trash/work-deletion`. History root is independently configurable through `--history-root`, bound into the canonical Plan and fresh Apply, and scanned once alongside Library. Root overlap and duplicate destination root names fail closed. Normal/history ZIPs retain separate root-relative destinations and the same file/ownership checks and recovery intents. Historical status snapshots remain outside the derived normal-sidecar rule. Stage 04's original affected isolated suite was 313 passed with 442 warnings; its full-suite attempt was incomplete because of a Windows async teardown timeout.
 - Interrupted-job exit proof (2026-11-18): controller atomically persists `launcher.identity` with token/PID/OS creation identity before opening the start gate. Deletion requires proof for both child and launcher; a live numeric launcher PID with a different verified creation identity is reused, not a writer. Legacy jobs without that file may prove launcher reuse only when its observed numeric creation identity is strictly later than the recorded child's. Unknown identity and malformed/token-mismatched files remain blocked. Windows creation identity uses GetProcessTimes, with a bounded NtQuerySystemInformation fallback for denied process handles; the fallback validates buffer offsets and its internal layout against this process's independent GetProcessTimes identity in the same snapshot. No process name, age, history mutation or termination is used to bypass the gate.
+## 作品の終了処理
+
+`gui/work_finalization.py` がWork行から起動し、`maintenance/volume_builder/`
+の読み取り専用入力一覧、境界プラン、ZIP検証と公開をWorkerで呼ぶ。
+入力一覧は既存Catalog snapshot APIとarchive order plannerを使用する。
+Piccomaの検索・公開一覧DOMの判断は `site_adapters/piccoma/` 内で行い、
+接続と専用Pageの寿命は共通BrowserSessionを呼ぶサービスが管理する。
+
+公開はCatalog job lock、削除admission、Watchlist edit lock、出力ルートと
+管理記録の排他で調停する。出力先と同一ファイルシステムで全巻をステージし、
+ハッシュ検証後に作品フォルダを公開する。処理途中の操作はjournalから検出・
+復旧できる。完了manifestはWork、入力IDとハッシュ、計画、明示除外、出力ページ
+順とハッシュ、旧完成品の退避先、検証日時を保持する。
