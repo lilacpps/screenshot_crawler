@@ -1137,10 +1137,10 @@ series-list target described in 8.4.
 Magapoke Discovery is implemented for any supported episode URL used as a
 Watchlist target. The adapter preserves the URL path identity (`title_id` and
 `episode_id`), scopes the episode list to the matching visible
-`div.p-episode__sec`, expands `button.p-episode__more-btn` with bounded
-progress checks, validates all rows before yielding, and emits rows in the
-observed newest-to-oldest order. `--free` and the reading-reward badge
-`--get-point` map to `free`, `--ticket-free` and
+`div.p-episode__sec`, and emits rows in the observed newest-to-oldest order.
+When expansion is needed it activates the visible `もっと見る` button with
+Enter and checks progress against the previous episode identities. `--free`
+and the reading-reward badge `--get-point` map to `free`, `--ticket-free` and
 `--renting` map to `quota`, `--point` maps to `paid`, and an unrecognized state
 is `unknown`. Episode titles remain raw `order_label` values and
 `order_key=None`.
@@ -1149,10 +1149,16 @@ The `--get-point` numeric reward (for example `5p`) is not an access price.
 It may coexist with `--free`; conflicting free/quota/paid modes still make
 Discovery incomplete. Missing and unrecognized badges remain `unknown`.
 
-Full and incremental discovery use the same complete expansion. Incremental
-stopping remains the generic known-streak behavior; no Magapoke-specific stop
-hook is installed. The current generic known-source threshold is five
-consecutive distinct known identities; a new identity resets the streak. The
+Full Discovery and incremental Discovery with an explicit scope expand and
+validate the complete listing before yielding rows. Explicit scope needs the
+complete listing for boundary validation and global display positions.
+Unscoped incremental Discovery first yields the contiguous newest block
+before `もっと見る`. The separately rendered oldest block is withheld until
+the complete list is visible. The adapter requests one expansion only when
+the service asks for more records and verifies the previously emitted prefix
+before yielding newly available rows. Unrecognized layouts require complete
+expansion to establish that prefix. The current generic known-source threshold
+is five consecutive distinct known identities; a new identity resets the streak. The
 older two-source examples later in this historical design note are superseded
 by this current implementation value. Magapoke M3b carries a row-observed
 active-rental lower-bound timestamp into the existing `access_granted_until`

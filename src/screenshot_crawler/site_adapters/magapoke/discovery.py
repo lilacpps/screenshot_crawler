@@ -29,9 +29,8 @@ MAGAPOKE_HOST = "pocket.shonenmagazine.com"
 EPISODE_SECTION_SELECTOR = "div.p-episode__sec"
 EPISODE_LIST_SELECTOR = ".p-episode__list"
 EPISODE_ITEMS_SELECTOR = "ul.c-episode-items"
-EPISODE_ITEM_SELECTOR = (
-    "ul.c-episode-items > li.c-episode-items__item > a.c-episode-item"
-)
+EPISODE_ROW_SELECTOR = f"{EPISODE_ITEMS_SELECTOR} > li.c-episode-items__item"
+EPISODE_ITEM_SELECTOR = f"{EPISODE_ROW_SELECTOR} > a.c-episode-item"
 EPISODE_TITLE_SELECTOR = "h2.c-episode-item__ttl"
 WORK_TITLE_SELECTOR = "h1.p-episode__comic-ttl"
 MORE_BUTTON_SELECTOR = "button.p-episode__more-btn"
@@ -142,7 +141,7 @@ def magapoke_rental_grant_until(
 
 
 class MagapokeDiscoveryAdapter(DiscoveryAdapter):
-    """Enumerate every episode from one Magapoke episode URL."""
+    """Enumerate Magapoke episodes in the site's newest-first order."""
 
     registration_hosts = ('pocket.shonenmagazine.com',)
 
@@ -192,6 +191,12 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
         mode: DiscoveryMode,
     ) -> AsyncIterator[DiscoveredRecord]:
         self.reset_complete_listing_inventory()
+        if mode == "incremental" and target.discovery_scope is None:
+            self._exclusion_preview_cache = None
+            async for record in self._iter_incremental_records(page, target):
+                yield record
+            return
+
         cached = getattr(self, "_exclusion_preview_cache", None)
         cache_key = self._exclusion_cache_key(page, target)
         if (
@@ -296,36 +301,91 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
             () if scope is None else tuple(sorted(scope.excluded_external_ids)),
         )
 
-    async def _load_complete_records(
+    async def _open_listing(
         self, page: Page, target: WatchlistTarget
-    ) -> tuple[MagapokeEpisodeParts, str, list[DiscoveredRecord]]:
+    ) -> tuple[MagapokeEpisodeParts, Locator, str]:
         target_parts = parse_magapoke_episode_url(target.url)
         if target_parts is None:
             raise DiscoveryIncompleteError(
                 "Watchlist target must be an HTTPS Magapoke episode URL"
             )
+        await page.goto(target.url, wait_until="domcontentloaded", timeout=WAIT_TIMEOUT_MS)
+        listing = await self._wait_for_episode_list(page)
+        return target_parts, listing, await self._work_title(page)
+
+    async def _load_complete_records(
+        self, page: Page, target: WatchlistTarget
+    ) -> tuple[MagapokeEpisodeParts, str, list[DiscoveredRecord]]:
         try:
-            await page.goto(
-                target.url,
-                wait_until="domcontentloaded",
-                timeout=WAIT_TIMEOUT_MS,
-            )
-            episode_list = await self._wait_for_episode_list(page)
-            canonical_title = await self._work_title(page)
-            await self._expand_episode_list(page, episode_list, target_parts)
-            records = await self._parse_records(
-                episode_list,
-                page.url,
-                target_parts,
-                canonical_title,
-            )
-        except DiscoveryIncompleteError:
-            raise
+            target_parts, listing, canonical_title = await self._open_listing(page, target)
+            async for _ in self._episode_list_stages(page, listing, target_parts):
+                pass
+            records = await self._parse_records(listing, page.url, target_parts, canonical_title)
         except (PlaywrightError, TimeoutError) as exc:
             raise DiscoveryIncompleteError(
                 "Magapoke episode listing did not load or advance"
             ) from exc
         return target_parts, canonical_title, records
+
+    async def _iter_incremental_records(
+        self, page: Page, target: WatchlistTarget
+    ) -> AsyncIterator[DiscoveredRecord]:
+        try:
+            target_parts, listing, canonical_title = await self._open_listing(page, target)
+            page_url = page.url
+            emitted: tuple[str, ...] = ()
+            async for button in self._episode_list_stages(page, listing, target_parts):
+                rows = await self._row_locators(listing)
+                prefix_size = (
+                    len(rows) if button is None else await self._latest_prefix_size(button)
+                )
+                if prefix_size == 0:
+                    continue
+                identities = await self._identity_signature(
+                    listing, page_url, target_parts, limit=prefix_size
+                )
+                if (
+                    prefix_size > len(rows)
+                    or len(identities) != prefix_size
+                    or identities[:len(emitted)] != emitted
+                ):
+                    raise DiscoveryIncompleteError("Magapoke latest episode prefix changed")
+                for index in range(len(emitted), prefix_size):
+                    row = rows[index]
+                    parts = await self._row_parts(row, page_url, target_parts)
+                    if parts.episode_id != identities[index]:
+                        raise DiscoveryIncompleteError("Magapoke latest episode prefix changed")
+                    yield await self._parse_record(row, parts, canonical_title)
+                emitted = identities
+        except (PlaywrightError, TimeoutError) as exc:
+            raise DiscoveryIncompleteError(
+                "Magapoke episode listing did not load or advance"
+            ) from exc
+
+    @staticmethod
+    async def _latest_prefix_size(button: Locator) -> int:
+        """Only the list immediately before the expansion control is contiguous."""
+
+        return await button.evaluate(
+            """(button, selectors) => {
+                const more = button.parentElement;
+                const prefix = more?.previousElementSibling;
+                const tail = more?.nextElementSibling;
+                if (!more?.matches('.p-episode__more') ||
+                    !more.parentElement?.matches(selectors.section) ||
+                    !prefix?.matches(selectors.list) || !tail?.matches(selectors.list)) return 0;
+                const before = [...prefix.querySelectorAll(selectors.row)];
+                const rows = [...more.parentElement.querySelectorAll(selectors.row)];
+                if (!tail.querySelector(selectors.row) ||
+                    !before.every((row, index) => row === rows[index])) return 0;
+                return before.length;
+            }""",
+            {
+                "section": EPISODE_SECTION_SELECTOR,
+                "list": EPISODE_LIST_SELECTOR,
+                "row": EPISODE_ITEM_SELECTOR,
+            },
+        )
 
     @staticmethod
     def _with_positions(records: list[DiscoveredRecord]) -> list[DiscoveredRecord]:
@@ -441,8 +501,7 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
         return visible[0]
 
     async def _row_locators(self, listing: Locator) -> list[Locator]:
-        item_lists = listing.locator(EPISODE_ITEMS_SELECTOR)
-        items = item_lists.locator(":scope > li.c-episode-items__item")
+        items = listing.locator(EPISODE_ROW_SELECTOR)
         rows = listing.locator(EPISODE_ITEM_SELECTOR)
         item_count = await items.count()
         row_count = await rows.count()
@@ -458,7 +517,14 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
         page_url: str,
         target_parts: MagapokeEpisodeParts,
     ) -> MagapokeEpisodeParts:
-        href = await row.get_attribute("href")
+        return self._parse_row_href(await row.get_attribute("href"), page_url, target_parts)
+
+    @staticmethod
+    def _parse_row_href(
+        href: str | None,
+        page_url: str,
+        target_parts: MagapokeEpisodeParts,
+    ) -> MagapokeEpisodeParts:
         if not href:
             raise DiscoveryIncompleteError("Magapoke episode row has no href")
         parts = parse_magapoke_episode_url(urljoin(page_url, href))
@@ -475,15 +541,27 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
         listing: Locator,
         page_url: str,
         target_parts: MagapokeEpisodeParts,
+        *,
+        limit: int | None = None,
     ) -> tuple[str, ...]:
-        rows = await self._row_locators(listing)
-        identities: list[str] = []
-        for row in rows:
-            parts = await self._row_parts(row, page_url, target_parts)
-            identities.append(parts.episode_id)
+        hrefs = await listing.evaluate(
+            """(section, {itemSelector, linkSelector, limit}) => {
+                const items = section.querySelectorAll(itemSelector);
+                const rows = [...section.querySelectorAll(linkSelector)];
+                if (items.length === 0 || items.length !== rows.length) return null;
+                return rows.slice(0, limit ?? rows.length).map(row => row.getAttribute('href'));
+            }""",
+            {"itemSelector": EPISODE_ROW_SELECTOR, "linkSelector": EPISODE_ITEM_SELECTOR,
+             "limit": limit},
+        )
+        if hrefs is None:
+            raise DiscoveryIncompleteError("Magapoke episode list contains an invalid row structure")
+        identities = tuple(
+            self._parse_row_href(href, page_url, target_parts).episode_id for href in hrefs
+        )
         if len(set(identities)) != len(identities):
             raise DiscoveryIncompleteError("Magapoke episode list contains duplicate episode_id")
-        return tuple(identities)
+        return identities
 
     async def _visible_more_button(self, section: Locator) -> Locator | None:
         buttons = section.locator(MORE_BUTTON_SELECTOR)
@@ -496,12 +574,7 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
             raise DiscoveryIncompleteError(
                 "Magapoke episode-list expand control is ambiguous"
             )
-        if not visible:
-            return None
-        button = visible[0]
-        if await button.is_disabled() or await button.get_attribute("aria-disabled") == "true":
-            raise DiscoveryIncompleteError("Magapoke episode-list expand control is disabled")
-        return button
+        return visible[0] if visible else None
 
     async def _wait_for_progress(
         self,
@@ -514,6 +587,8 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
         elapsed = 0
         previous_set = set(previous)
         while elapsed < WAIT_TIMEOUT_MS:
+            if page.url != page_url:
+                raise DiscoveryIncompleteError("Magapoke episode-list expansion changed the page URL")
             current = await self._identity_signature(listing, page_url, target_parts)
             if len(current) > len(previous) and previous_set.issubset(current):
                 return current
@@ -523,24 +598,33 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
             "Magapoke episode-list expansion did not add new episode identities"
         )
 
-    async def _expand_episode_list(
+    async def _episode_list_stages(
         self,
         page: Page,
         listing: Locator,
         target_parts: MagapokeEpisodeParts,
-    ) -> None:
-        section = listing
+    ) -> AsyncIterator[Locator | None]:
+        """Expose the current listing before activating the next expansion."""
+
         page_url = page.url
         for attempt in range(MAX_EXPAND_ATTEMPTS):
-            button = await self._visible_more_button(section)
+            button = await self._visible_more_button(listing)
+            yield button
             if button is None:
                 return
             if attempt == MAX_EXPAND_ATTEMPTS - 1:
                 raise DiscoveryIncompleteError(
                     "Magapoke episode-list expansion exceeded its attempt bound"
                 )
+            if page.url != page_url:
+                raise DiscoveryIncompleteError("Magapoke episode-list expansion changed the page URL")
             previous = await self._identity_signature(listing, page_url, target_parts)
-            await button.click(timeout=WAIT_TIMEOUT_MS)
+            if await button.is_disabled() or await button.get_attribute("aria-disabled") == "true":
+                raise DiscoveryIncompleteError("Magapoke episode-list expand control is disabled")
+            if not await button.is_visible() or _clean_text(await button.inner_text()) != "もっと見る":
+                raise DiscoveryIncompleteError("Magapoke episode-list expand control changed")
+            # Use native keyboard activation to avoid pointer clicks on moving ad frames.
+            await button.press("Enter", timeout=WAIT_TIMEOUT_MS)
             await self._wait_for_progress(
                 page,
                 listing,
@@ -567,65 +651,63 @@ class MagapokeDiscoveryAdapter(DiscoveryAdapter):
                     "Magapoke episode list contains duplicate episode_id"
                 )
             seen_ids.add(parts.episode_id)
-
-            titles = row.locator(EPISODE_TITLE_SELECTOR)
-            if await titles.count() != 1 or not await titles.first.is_visible():
-                raise DiscoveryIncompleteError("Magapoke episode row title is missing")
-            order_label = _clean_text(await titles.first.inner_text())
-            if not order_label:
-                raise DiscoveryIncompleteError("Magapoke episode row title is empty")
-
-            date_elements = row.locator(PUBLISHED_DATE_SELECTOR)
-            published_at = None
-            if await date_elements.count() == 1 and await date_elements.first.is_visible():
-                published_at = parse_magapoke_published_at(
-                    await date_elements.first.inner_text()
-                )
-
-            icons = row.locator(".c-episode-item__ico")
-            icon_classes = [
-                await icons.nth(index).get_attribute("class")
-                for index in range(await icons.count())
-            ]
-            access_mode = map_magapoke_access_mode(icon_classes)
-            access_granted_until = None
-            if any(
-                "c-episode-item__ico--renting" in (classes or "").split()
-                for classes in icon_classes
-            ):
-                rental_text = None
-                renting_text = row.locator(RENTING_TEXT_SELECTOR)
-                if await renting_text.count() == 1:
-                    rental_text = await renting_text.first.inner_text()
-                else:
-                    label_text = row.locator(RENTING_LABEL_SELECTOR)
-                    if await label_text.count() == 1:
-                        rental_text = await label_text.first.inner_text()
-                access_granted_until = magapoke_rental_grant_until(
-                    rental_text,
-                    observed_at=datetime.now(UTC),
-                )
-            records.append(
-                DiscoveredRecord(
-                    item=DiscoveredItem(
-                        canonical_title=canonical_title,
-                        author=None,
-                        genre="漫画",
-                        kind="episode",
-                        order_key=None,
-                        order_label=order_label,
-                    ),
-                    source=DiscoveredSource(
-                        external_id=parts.episode_id,
-                        url=canonical_magapoke_episode_url(parts),
-                        access_mode=access_mode,
-                        free_until=None,
-                        published_at=published_at,
-                        access_granted_until=access_granted_until,
-                        available=True,
-                    ),
-                )
-            )
-        if not records:
-            raise DiscoveryIncompleteError("Magapoke episode list is empty")
+            records.append(await self._parse_record(row, parts, canonical_title))
         return records
+
+    @staticmethod
+    async def _parse_record(
+        row: Locator, parts: MagapokeEpisodeParts, canonical_title: str
+    ) -> DiscoveredRecord:
+        titles = row.locator(EPISODE_TITLE_SELECTOR)
+        if await titles.count() != 1 or not await titles.first.is_visible():
+            raise DiscoveryIncompleteError("Magapoke episode row title is missing")
+        order_label = _clean_text(await titles.first.inner_text())
+        if not order_label:
+            raise DiscoveryIncompleteError("Magapoke episode row title is empty")
+
+        date_elements = row.locator(PUBLISHED_DATE_SELECTOR)
+        published_at = None
+        if await date_elements.count() == 1 and await date_elements.first.is_visible():
+            published_at = parse_magapoke_published_at(await date_elements.first.inner_text())
+
+        icons = row.locator(".c-episode-item__ico")
+        icon_classes = [
+            await icons.nth(index).get_attribute("class")
+            for index in range(await icons.count())
+        ]
+        access_mode = map_magapoke_access_mode(icon_classes)
+        access_granted_until = None
+        if any(
+            "c-episode-item__ico--renting" in (classes or "").split()
+            for classes in icon_classes
+        ):
+            rental_text = None
+            renting_text = row.locator(RENTING_TEXT_SELECTOR)
+            if await renting_text.count() == 1:
+                rental_text = await renting_text.first.inner_text()
+            else:
+                label_text = row.locator(RENTING_LABEL_SELECTOR)
+                if await label_text.count() == 1:
+                    rental_text = await label_text.first.inner_text()
+            access_granted_until = magapoke_rental_grant_until(
+                rental_text, observed_at=datetime.now(UTC)
+            )
+        return DiscoveredRecord(
+            item=DiscoveredItem(
+                canonical_title=canonical_title,
+                author=None,
+                genre="漫画",
+                kind="episode",
+                order_key=None,
+                order_label=order_label,
+            ),
+            source=DiscoveredSource(
+                external_id=parts.episode_id,
+                url=canonical_magapoke_episode_url(parts),
+                access_mode=access_mode,
+                free_until=None,
+                published_at=published_at,
+                access_granted_until=access_granted_until,
+                available=True,
+            ),
+        )

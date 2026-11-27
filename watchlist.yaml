@@ -1,3 +1,4 @@
+archived_work_keys: []
 targets:
   - key: juou-to-yakusou
     work_key: juou-to-yakusou
@@ -276,7 +277,7 @@ targets:
     work_key: nanatsu-no-taizai
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00002/episode/481
-    enabled: true
+    enabled: false
     label: "七つの大罪"
 
   - key: kanojo-okarishimasu
@@ -374,7 +375,7 @@ targets:
     work_key: hoshino-me-wo-tsubutte
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00133/episode/142388
-    enabled: true
+    enabled: false
     label: "星野、目をつぶって。"
 
   - key: narikawari
@@ -402,7 +403,7 @@ targets:
     work_key: fuuka
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00012/episode/468
-    enabled: true
+    enabled: false
     label: "風夏"
 
   - key: megami-no-cafe-terrace
@@ -416,14 +417,14 @@ targets:
     work_key: kimi-no-iru-machi
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00049/episode/850
-    enabled: true
+    enabled: false
     label: "君のいる町"
 
   - key: suzuka
     work_key: suzuka
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00100/episode/142259
-    enabled: true
+    enabled: false
     label: "涼風"
 
   - key: hitman
@@ -451,14 +452,14 @@ targets:
     work_key: kishuku-gakkou-no-juliet
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00070/episode/140484
-    enabled: true
+    enabled: false
     label: "寄宿学校のジュリエット"
 
   - key: kuroneko-to-majo-no-kyoushitsu
     work_key: kuroneko-to-majo-no-kyoushitsu
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/01724/episode/340377
-    enabled: true
+    enabled: false
     label: "黒猫と魔女の教室"
 
   - key: kaoru-hana-wa-rin-to-saku
@@ -493,7 +494,7 @@ targets:
     work_key: chinmoku-no-kantai
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00502/episode/350832
-    enabled: true
+    enabled: false
     label: "沈黙の艦隊"
 
   - key: zipang
@@ -521,7 +522,7 @@ targets:
     work_key: kami-no-shizuku
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00503/episode/358007
-    enabled: true
+    enabled: false
     label: "神の雫"
 
   - key: world-is-dancing
@@ -598,7 +599,7 @@ targets:
     work_key: shigatsu-wa-kimi-no-uso
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00403/episode/184318
-    enabled: true
+    enabled: false
     label: "四月は君の嘘"
 
   - key: banjou-no-orion
@@ -619,7 +620,7 @@ targets:
     work_key: kiseiju
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/01457/episode/323895
-    enabled: true
+    enabled: false
     label: "寄生獣"
 
   - key: tsumi-to-batsu-no-spica
@@ -640,7 +641,7 @@ targets:
     work_key: planetes
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/01539/episode/331441
-    enabled: true
+    enabled: false
     label: "プラネテス"
     discovery_scope:
       excluded_external_ids:
@@ -655,19 +656,13 @@ targets:
       - order: 5
         start_external_id: '331466'
 
-  - key: game-chuuban-de-shinu-akuyaku-kizoku
-    work_key: game-chuuban-de-shinu-akuyaku-kizoku
-    site: magapoke
-    url: https://pocket.shonenmagazine.com/title/02855/episode/417016
-    enabled: true
-    label: "ゲーム中盤で死ぬ悪役貴族に転生したので、外れスキル〖テイム〗を駆使して最強を目指してみた"
 
 
   - key: prison-school
     work_key: prison-school
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00516/episode/204450
-    enabled: true
+    enabled: false
     label: "監獄学園"
 
   - key: mokushiroku-no-yonkishi
@@ -758,7 +753,7 @@ targets:
     work_key: jigokuraku
     site: jumpplus
     url: https://shonenjumpplus.com/episode/13932016480029295972
-    enabled: false
+    enabled: true
     label: "地獄楽"
 
   - key: tate-no-kuni
@@ -1880,7 +1875,7 @@ targets:
     work_key: kaioki
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/00610/episode/227523
-    enabled: true
+    enabled: false
     label: 海皇紀
 
   - key: shima-rokku-jumpplus
@@ -1948,7 +1943,7 @@ targets:
     work_key: houseki-no-kuni
     site: magapoke
     url: https://pocket.shonenmagazine.com/title/01891/episode/395701
-    enabled: true
+    enabled: false
     label: 宝石の国
 
   - key: ijiranaide-nagatoro-san-magapoke
@@ -2554,3 +2549,193 @@ targets:
     url: https://comic-walker.com/detail/KC_007947_S
     enabled: true
     label: せっかく農家に転生したので勇者は目指しません
+
+  - key: shinzounikuiwo-uchitsukete-jumpplus
+    work_key: shinzounikuiwo-uchitsukete
+    site: jumpplus
+    url: https://shonenjumpplus.com/episode/13932016480028897023
+    enabled: true
+    label: 心臓に杭を打ちつけて
+
+  - key: nise-seijo-kusoobuzaiyaa-piccoma
+    work_key: nise-seijo-kusoobuzaiyaa
+    site: piccoma
+    url: https://piccoma.com/web/viewer/132445/3368615
+    enabled: true
+    label: 偽聖女クソオブザイヤー
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/132445/4803864
+
+  - key: mura-zukuri-game-npc-piccoma
+    work_key: mura-zukuri-game-npc
+    site: piccoma
+    url: https://piccoma.com/web/viewer/26530/1186197
+    enabled: true
+    label: 村づくりゲームのNPCが生身の人間としか思えない
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/26530/2920962
+
+  - key: bureikubureido-piccoma
+    work_key: bureikubureido
+    site: piccoma
+    url: https://piccoma.com/web/viewer/42479/1213314
+    enabled: true
+    label: ブレイクブレイド
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/42479/3705779
+
+  - key: aoi-hana-piccoma
+    work_key: aoi-hana
+    site: piccoma
+    url: https://piccoma.com/web/viewer/1109/65816
+    enabled: true
+    label: 青い花
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/1109/65865
+
+  - key: tonarino-nobukunisanha-orenokotoga-sukinakigasuru-younganimal
+    work_key: tonarino-nobukunisanha-orenokotoga-sukinakigasuru
+    site: younganimal
+    url: https://younganimal.com/series/ca08710a560d7
+    enabled: true
+    label: となりの信國さんは俺のことが好きな気がする
+    discovery_scope:
+      from_url: https://younganimal.com/episodes/88261092283ee
+
+  - key: 3gatsuno-lion-shouwa-ibun-younganimal
+    work_key: 3gatsuno-lion-shouwa-ibun
+    site: younganimal
+    url: https://younganimal.com/series/c26ba4f632069
+    enabled: true
+    label: 3月のライオン昭和異聞 灼熱の時代
+    discovery_scope:
+      from_url: https://younganimal.com/episodes/3e21dc1eac488
+
+  - key: gogogoghost-piccoma
+    work_key: gogogoghost
+    site: piccoma
+    url: https://piccoma.com/web/viewer/82789/2185465
+    enabled: true
+    label: ゴゴゴゴーゴーゴースト
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/82789/3592203
+
+  - key: saraba-yokihi-piccoma
+    work_key: saraba-yokihi
+    site: piccoma
+    url: https://piccoma.com/web/viewer/3111/145595
+    enabled: true
+    label: さらば、佳き日
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/3111/2018622
+
+  - key: zakkaten-toaru-comicfuz
+    work_key: zakkaten-toaru
+    site: comicfuz
+    url: https://comic-fuz.com/manga/1906
+    enabled: true
+    label: 雑貨店とある
+
+  - key: shiunjike-no-kodomotachi-younganimal
+    work_key: shiunjike-no-kodomotachi
+    site: younganimal
+    url: https://younganimal.com/series/dcdfed915ad70
+    enabled: true
+    label: 紫雲寺家の子供たち
+
+  - key: minamike-yanmaga
+    work_key: minamike
+    site: yanmaga
+    url: https://yanmaga.jp/comics/みなみけ
+    enabled: true
+    label: みなみけ
+
+  - key: homeroom-comicdays
+    work_key: homeroom
+    site: comicdays
+    url: https://comic-days.com/episode/10834108156628768612
+    enabled: true
+    label: ホームルーム
+
+  - key: dearboys-comicdays
+    work_key: dearboys
+    site: comicdays
+    url: https://comic-days.com/episode/10834108156633080308
+    enabled: true
+    label: DEAR BOYS
+    discovery_scope:
+      from_url: https://comic-days.com/episode/10834108156633225123
+    archive_order: 1
+
+  - key: dearboys-actii-magapoke
+    work_key: dearboys-actii
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/01929/episode/357542
+    enabled: true
+    label: DEAR BOYS ACTⅡ
+
+  - key: dearboys-act3-magapoke
+    work_key: dearboys-act3
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/01930/episode/357678
+    enabled: true
+    label: DEAR BOYS ACT３
+
+  - key: dearboys-act4-comicdays
+    work_key: dearboys-act4
+    site: comicdays
+    url: https://comic-days.com/episode/13933686331610241936
+    enabled: true
+    label: DEAR BOYS ACT4
+
+  - key: dearboys-magapoke
+    work_key: dearboys
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/00609/episode/220967
+    enabled: true
+    label: DEAR BOYS
+    discovery_scope:
+      through_url: https://pocket.shonenmagazine.com/title/00609/episode/221212
+    archive_order: 2
+
+  - key: geemu-chuuban-de-shinu-akuyaku-kizoku-yanmaga
+    work_key: geemu-chuuban-de-shinu-akuyaku-kizoku
+    site: yanmaga
+    url: https://yanmaga.jp/comics/ゲーム中盤で死ぬ悪役貴族に転生したので、外れスキルテイムを駆使して最強を目指してみた
+    enabled: true
+    label: ゲーム中盤で死ぬ悪役貴族に転生したので、外れスキルテイムを駆使して最強を目指してみた
+
+  - key: soredemo-ashita-mo-kareshi-gaii-yanmaga
+    work_key: soredemo-ashita-mo-kareshi-gaii
+    site: yanmaga
+    url: https://yanmaga.jp/comics/それでも明日も彼氏がいい
+    enabled: true
+    label: それでも明日も彼氏がいい
+
+  - key: shinainarubokurani-satsuiwokomete-magapoke
+    work_key: shinainarubokurani-satsuiwokomete
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/01029/episode/304007
+    enabled: true
+    label: 親愛なる僕へ殺意をこめて
+
+  - key: acma-game-magapoke
+    work_key: acma-game
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/00007/episode/490
+    enabled: true
+    label: ACMA：GAME
+
+  - key: irubizoora-no-touhikou-magapoke
+    work_key: irubizoora-no-touhikou
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/02993/episode/425308
+    enabled: true
+    label: イルビゾーラの逃避行
+
+  - key: gureipuniru-magapoke
+    work_key: gureipuniru
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/01893/episode/355115
+    enabled: true
+    label: グレイプニル

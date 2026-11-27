@@ -148,6 +148,47 @@ def _target(*, discovery_scope: DiscoveryScope | None = None) -> WatchlistTarget
     )
 
 
+def _incremental_listing_html(
+    newest: list[str], later: list[list[str]], oldest: list[str],
+    *, stalled: bool = False,
+) -> str:
+    def rows(ids: list[str]) -> str:
+        return "".join(_row(episode_id, f"Episode {episode_id}") for episode_id in ids)
+
+    batches = json.dumps([rows(ids) for ids in later]).replace("</", "<\\/")
+    return f"""
+    <h1 class="p-episode__comic-ttl">Fixture Work</h1>
+    <div class="p-episode__sec">
+      <div class="p-episode__list">
+        <ul id="newest" class="c-episode-items">{rows(newest)}</ul>
+      </div>
+      <div class="p-episode__more">
+        <button id="expand" class="p-episode__more-btn">もっと見る</button>
+      </div>
+      <div id="oldest" class="p-episode__list">
+        <ul class="c-episode-items">{rows(oldest)}</ul>
+      </div>
+    </div>
+    <script>
+      const batches = {batches};
+      const button = document.querySelector('#expand');
+      const newest = document.querySelector('#newest');
+      const oldest = document.querySelector('#oldest');
+      window.expansions = [];
+      button.addEventListener('click', event => {{
+        window.expansions.push({{trusted: event.isTrusted, detail: event.detail}});
+        if ({json.dumps(stalled)}) return;
+        newest.insertAdjacentHTML('beforeend', batches.shift());
+        if (batches.length === 0) {{
+          newest.append(...oldest.querySelector('ul').children);
+          oldest.remove();
+          button.parentElement.remove();
+        }}
+      }});
+    </script>
+    """
+
+
 async def _install_route(page, html: str) -> None:
     async def fulfill(route) -> None:
         await route.fulfill(body=html, content_type="text/html; charset=utf-8")
@@ -273,23 +314,80 @@ async def test_magapoke_unknown_exclusion_fails_before_catalog_creation(
     assert not catalog_path.exists()
 
 
-async def test_magapoke_incremental_uses_generic_known_streak(
+@pytest.mark.parametrize(("sizes", "expected_expansions"), [
+    ((5, 2, 2), 0),
+    ((2, 3, 2, 2), 1),
+    ((1, 2, 2, 4), 2),
+])
+async def test_magapoke_incremental_expands_only_until_generic_known_streak(
     browser_page,
     tmp_path: Path,
+    sizes: tuple[int, ...],
+    expected_expansions: int,
 ) -> None:
-    await _install_route(browser_page, _listing_html())
+    newest_first = [
+        "244829", "244826", "244825", "244827", "244822",
+        "244821", "244820", "244819", "244818", "244815",
+    ]
+    batches = []
+    start = 0
+    for size in sizes:
+        batches.append(newest_first[start:start + size])
+        start += size
+    oldest = newest_first[start:]
+    await _install_route(browser_page, _incremental_listing_html(batches[0], batches[1:], oldest))
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
     service = DiscoveryService(catalog, registry)
 
-    await service.discover(browser_page, _target(), "full")
+    full = await service.discover(browser_page, _target(), "full")
+    assert full.complete is True
+    assert [source.external_id for source in catalog.list_sources()] == newest_first
+    assert await browser_page.evaluate("window.expansions") == [
+        {"trusted": True, "detail": 0}
+    ] * (len(sizes) - 1)
+    before = {source.external_id: source.last_seen_at for source in catalog.list_sources()}
     result = await service.discover(browser_page, _target(), "incremental")
 
     assert result.complete is None
     assert result.observed_count == 5
     assert result.known_count == 5
     assert result.stopped_reason == "known_streak"
+    assert await browser_page.evaluate("window.expansions") == [
+        {"trusted": True, "detail": 0}
+    ] * expected_expansions
+    assert await browser_page.locator("#expand").is_visible()
+    refreshed = [
+        source.external_id for source in catalog.list_sources()
+        if source.last_seen_at != before[source.external_id]
+    ]
+    assert refreshed == newest_first[:5]
+
+
+async def test_magapoke_incremental_reports_stalled_expansion_after_latest_prefix(
+    browser_page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _install_route(
+        browser_page,
+        _incremental_listing_html(["244819"], [["244818"]], ["244815"], stalled=True),
+    )
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    registry = DiscoveryAdapterRegistry()
+    registry.register("magapoke", MagapokeDiscoveryAdapter)
+    monkeypatch.setattr(
+        "screenshot_crawler.site_adapters.magapoke.discovery.WAIT_TIMEOUT_MS", 250,
+    )
+
+    result = await DiscoveryService(catalog, registry).discover(
+        browser_page, _target(), "incremental"
+    )
+
+    assert result.stopped_reason == "incomplete"
+    assert result.error == "Magapoke episode-list expansion did not add new episode identities"
+    assert result.observed_count == result.new_count == 1
+    assert [source.external_id for source in catalog.list_sources()] == ["244819"]
+    assert await browser_page.evaluate("window.expansions") == [{"trusted": True, "detail": 0}]
 
 
 @pytest.mark.parametrize(

@@ -626,14 +626,44 @@ The adapter uses the following observed selectors:
 - expansion control: visible `button.p-episode__more-btn` inside that same
   episode-list section.
 
-Both full and incremental discovery first expand the complete list, then
-validate every row and construct the records before yielding any item. Each
-click is bounded and the control is re-selected after DOM mutation. Progress
-requires a larger episode identity set with all previous identities retained;
-no-progress, timeout, attempt-limit, selector ambiguity, wrong-work rows, and
-duplicate `episode_id` values raise `DiscoveryIncompleteError`. Hidden
-same-class controls in unrelated sections are ignored. Successful records are
-yielded in the observed newest-to-oldest DOM order.
+Full Discovery, bounded or exclusion-scoped Discovery, and complete-listing
+preview expand and validate the complete list. Scopes use the complete list
+for boundary checks, exclusions, and global display positions. Unscoped
+incremental Discovery yields the newest continuous block first. In the
+verified layout, the newest and oldest `.p-episode__list` elements are separate
+siblings before and after `.p-episode__more`. Only the first block contributes
+records or the known streak while that expand control is visible. The adapter
+expands once when the service asks for the next row beyond the current block.
+After each expansion it verifies the previously yielded identity prefix and
+emits only newly available rows. An unrecognized split is read after complete
+expansion, when the order is continuous. Older unseen rows retain their
+existing Catalog state. An incomplete incremental run can retain the latest
+records it already observed, and does not finalize their display positions.
+
+The adapter re-selects the scoped, visible `もっと見る` button after each
+expansion. It uses the button's native Enter-key activation to avoid pointer
+clicks reaching advertisement frames during scrolling or layout changes.
+Progress requires a larger episode identity set with all previous identities
+retained. A stalled expansion ends the run as incomplete. Invalid rows,
+duplicate identities, prefix changes, navigation changes, ambiguous controls,
+timeouts, and attempt-limit exhaustion remain incomplete. Hidden same-class
+controls in unrelated sections are ignored.
+
+On 2026-11-28 the shared Chrome profile showed work `00014` (ベイビーステップ)
+with five newest and five oldest rows before expansion. The old pointer action
+opened a third-party ad tab in one run and left the initial ten rows unchanged.
+In another run the pointer click reached the button and expanded normally.
+The frame that received the failed pointer input was not identified. The
+normal page already displayed two sidebar ad frames before the first action.
+Two subsequent native Enter-key probes reached `10 → 160 → 310 → 455` rows
+with no popups. The corrected Discovery Service then synchronized all 455 rows
+into an isolated Catalog with three expansion presses. The subsequent
+incremental run stopped at five known rows with zero presses. A direct
+incremental iterator check on a fresh live Page emitted those five rows with
+zero presses and the sixth row after one press. These checks opened no popups.
+The five initial newest identities were also present in the regular Catalog,
+which was checked read-only. Local Chromium tests cover zero, one, and two
+required expansions and incomplete progress after yielding the latest prefix.
 
 The M1 access mapping is:
 
@@ -681,9 +711,8 @@ The M0 live ID/title discrepancy (`244815` versus the observed episode-7 row
 `244841`) is not a production Discovery blocker: the target is only the work
 scope entry point and row identity is always taken from each row href.
 
-Generic known-streak remains the incremental stop mechanism. Because the
-adapter yields a fully expanded, validated newest-to-oldest sequence, no
-Magapoke-specific stop hook is needed. M1 does not add Batch/SitePolicy,
+Generic known-streak remains the incremental stop mechanism for the
+newest-to-oldest stream. M1 does not add Batch/SitePolicy,
 `access_strategy` handling, ticket or point clicks, active-grant persistence,
 or Catalog/Core schema changes. The current generic known-streak threshold is
 five consecutive distinct known identities; a new source resets the streak.
