@@ -511,10 +511,13 @@ def _parser() -> argparse.ArgumentParser:
     work = subparsers.add_parser("work", help="Work maintenance operations")
     work_subparsers = work.add_subparsers(dest="work_action", required=True)
     work_delete = work_subparsers.add_parser("delete", help="Preview/apply Work deletion or manage recovery")
-    work_delete.add_argument("--work-key", help="Exact Work key to preview or delete")
+    delete_selector = work_delete.add_mutually_exclusive_group()
+    delete_selector.add_argument("--work-key", help="Exact Work key to preview or delete")
+    delete_selector.add_argument("--key", help="Exact Watchlist key to preview or delete")
     work_delete.add_argument("--catalog", type=Path, default=Path("catalog.sqlite"))
     work_delete.add_argument("--watchlist", type=Path, default=Path("watchlist.yaml"))
     work_delete.add_argument("--library-root", type=Path, default=Path("output/Books"))
+    work_delete.add_argument("--reimport-backup-root", type=Path, help="Recrawl backup root (default: sibling reimport-backup)")
     work_delete.add_argument("--history-root", type=Path, help="History ZIP root (default: <library-root>-history)")
     work_delete.add_argument("--status-root", type=Path, default=Path("output/crawl-status"))
     work_delete.add_argument("--trash-root", type=Path, default=Path("output/trash/work-deletion"))
@@ -1391,8 +1394,8 @@ def _run_work(args: argparse.Namespace) -> None:
     if args.work_action != "delete":
         raise WorkDeletionApplyError(f"unsupported work action: {args.work_action}")
     if args.delete_action is None:
-        if not args.work_key:
-            raise WorkDeletionApplyError("work delete requires --work-key or a recovery/bind action")
+        if not (args.work_key or args.key):
+            raise WorkDeletionApplyError("work delete requires --work-key, --key or a recovery/bind action")
         catalog = Path(args.catalog).resolve(strict=False)
         watchlist = Path(args.watchlist).resolve(strict=False)
         library_root = Path(args.library_root).resolve(strict=False)
@@ -1401,6 +1404,8 @@ def _run_work(args: argparse.Namespace) -> None:
         management = tuple(Path(path).resolve(strict=False) for path in args.management_paths)
         plan = service.preview(
             args.work_key,
+            target_key=args.key,
+            reimport_backup_root=args.reimport_backup_root,
             catalog_path=catalog,
             watchlist_path=watchlist,
             management_paths=management,
@@ -1455,8 +1460,9 @@ def _run_work(args: argparse.Namespace) -> None:
         if args.json:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
+            key_field = f"key={plan.target_key} " if plan.target_key is not None else ""
             print(
-                f"{payload['status']}: work={plan.work_key} work_id={plan.work_id} "
+                f"{payload['status']}: work={plan.work_key} work_id={plan.work_id} {key_field}"
                 f"items={counts['items']} runs={counts['crawl_runs']} zips={counts['zip_count']} "
                 f"bytes={counts['byte_size']}"
             )

@@ -562,7 +562,22 @@ class MainWindow(QMainWindow):
 
     def _archive_context_menu(self, index):
         node = self.model.node_for_index(index)
-        if node is None or node.kind != "work" or self.model.snapshot is None:
+        if node is None or self.model.snapshot is None:
+            return None
+        if node.kind == "key" and node.key_identity:
+            entry = self.model.key_inventory(node.key_identity)
+            if entry is None or entry.target is None:
+                return None
+            target = entry.target
+            menu = QMenu(self)
+            action = menu.addAction("このkeyを削除…")
+            action.setObjectName("delete_key_action")
+            reason = self._discovery_block_reason()
+            action.setEnabled(not reason and not self._discovery_busy())
+            action.setToolTip(reason or "このkeyのZIPを退避し、登録と取得履歴を削除します")
+            action.triggered.connect(lambda: self._open_work_deletion(target.work_key, target_key=target.key))
+            return menu
+        if node.kind != "work":
             return None
         archived = node.work_key in self.model.snapshot.archived_work_keys
         menu = QMenu(self)
@@ -634,7 +649,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{title}: アーカイブ設定を保存中…")
         self.thread_pool.start(worker)
 
-    def _open_work_deletion(self, work_key: str) -> None:
+    def _open_work_deletion(self, work_key: str, *, target_key: str | None = None) -> None:
         reason = self._discovery_block_reason()
         if reason:
             self.error_label.setText(reason)
@@ -645,6 +660,7 @@ class MainWindow(QMainWindow):
             return
         dialog = WorkDeletionDialog(
             work_key,
+            target_key=target_key,
             catalog_path=Path(self.catalog_path),
             watchlist_path=Path(self.watchlist_path),
             management_paths=(Path(self.management_path),),
@@ -667,7 +683,7 @@ class MainWindow(QMainWindow):
     def _work_deletion_completed(self, result: object) -> None:
         status = getattr(result, "status", "UNKNOWN")
         if status == "DONE":
-            self.statusBar().showMessage("作品の削除が完了しました。再読込しています…")
+            self.statusBar().showMessage("削除が完了しました。再読込しています…")
             self.reload()
         else:
             self.error_label.setText(f"作品削除結果: {status}")

@@ -107,19 +107,22 @@ def _setup(tmp_path: Path):
     }
 
 
-def _preview(paths, key="work-a", service=None):
+def _preview(paths, key="work-a", service=None, *, target_key=None):
     service = service or WorkDeletionPreviewService()
     return service.preview(
-        key, catalog_path=paths["catalog_path"], watchlist_path=paths["watchlist"],
+        key, target_key=target_key, catalog_path=paths["catalog_path"], watchlist_path=paths["watchlist"],
         management_paths=[paths["management"]], library_root=paths["library"],
-        history_root=paths.get("history"),
+        history_root=paths.get("history"), reimport_backup_root=paths.get("reimport_backup"),
         status_root=paths["status"], trash_root=paths["trash"],
     )
 
 
-def _move_fixture_to_history(paths):
+def _move_fixture_to_history(paths, *, reimport=False):
     artifact, archive = paths["target_a"][4:6]
-    history = paths.get("history") or paths["library"].with_name(paths["library"].name + "-history")
+    history = (
+        paths.get("reimport_backup") or paths["library"].with_name("reimport-backup")
+        if reimport else paths.get("history") or paths["library"].with_name("Books-history")
+    )
     relocated = history / "site-a" / "work-a" / f"artifact-{artifact.id}" / archive.name
     relocated.parent.mkdir(parents=True)
     archive.rename(relocated)
@@ -152,9 +155,10 @@ def test_history_roots_cannot_alias_destinations(tmp_path: Path, problem: str) -
 
 
 @pytest.mark.parametrize("outcome", ["done", "rollback", "recover"])
-def test_history_zip_move_and_recovery(tmp_path: Path, outcome: str) -> None:
+@pytest.mark.parametrize("root", ["Books-history", "reimport-backup"])
+def test_history_zip_move_and_recovery(tmp_path: Path, outcome: str, root: str) -> None:
     paths = _setup(tmp_path)
-    archive = _move_fixture_to_history(paths)
+    archive = _move_fixture_to_history(paths, reimport=root == "reimport-backup")
     before = archive.read_bytes()
     old_status = paths["target_a"][6]
     old_status_bytes = old_status.read_bytes()
@@ -163,7 +167,7 @@ def test_history_zip_move_and_recovery(tmp_path: Path, outcome: str) -> None:
     assert plan.ready, plan.blockers
     assert plan.zip_count == 2
     artifact = next(row for row in plan.artifacts if row.artifact_id == paths["target_a"][4].id)
-    destination = paths["trash"] / plan.plan_token / "Books-history" / archive.relative_to(paths["library"].with_name("Books-history"))
+    destination = paths["trash"] / plan.plan_token / root / archive.relative_to(paths["library"].with_name(root))
     assert artifact.destination_path == str(destination)
     assert artifact.status_paths == ()  # Historical snapshots have no derived status location.
     assert not paths["trash"].exists() and archive.read_bytes() == before
@@ -227,6 +231,158 @@ def test_history_zip_safety(tmp_path: Path, problem: str) -> None:
                 "outside": "unsafe_artifact_path", "trash_overlap": "unsafe_trash_root", "hardlink": "artifact_alias"}[problem]
     assert any(reason.startswith(expected) for reason in plan.blockers), plan.blockers
     assert paths["catalog"].find_work("work-a") is not None
+
+
+def test_reimport_root_itself_cannot_be_moved_as_an_archive(tmp_path: Path) -> None:
+    paths = _setup(tmp_path)
+    artifact, archive = paths["target_a"][4:6]
+    backup_root = paths["library"].with_name("reimport-backup")
+    archive.rename(backup_root)
+    paths["catalog"].update_artifact_storage(artifact.id, state="present", locator=str(backup_root))
+    plan = _preview(paths)
+    assert not plan.ready and f"unsafe_artifact_path:{artifact.id}" in plan.blockers
+    assert backup_root.is_file()
+
+
+def test_missing_reimport_backup_is_reported_and_a_reappearing_zip_stales_the_plan(tmp_path: Path) -> None:
+    paths = _setup(tmp_path)
+    paths["reimport_backup"] = tmp_path / "backups-from-recrawl"
+    archive = _move_fixture_to_history(paths, reimport=True)
+    assert f"unsafe_artifact_path:{paths['target_a'][4].id}" in _preview(
+        {key: value for key, value in paths.items() if key != "reimport_backup"}
+    ).blockers
+    original = archive.read_bytes()
+    archive.unlink()
+    service = WorkDeletionPreviewService()
+    plan = _preview(paths, service=service)
+    assert plan.ready and plan.zip_count == 1
+    artifact_id = paths["target_a"][4].id
+    assert f"reimport_backup_missing:{artifact_id}" in plan.warnings
+    archive.write_bytes(original)
+    with pytest.raises(WorkDeletionApplyError, match="stale"):
+        service.apply(plan)
+    assert archive.read_bytes() == original
+    archive.unlink()
+
+    def restore_during_apply(checkpoint):
+        if checkpoint == "after_files_moved":
+            archive.write_bytes(original)
+
+    plan = _preview(paths, service=service)
+    with pytest.raises(WorkDeletionApplyError, match="rolled back"):
+        service.apply(plan, failure_hook=restore_during_apply)
+    assert archive.read_bytes() == original
+    assert paths["target_a2"][5].is_file()
+    archive.unlink()
+    # A completed rollback keeps its operation directory. Use a separate trash
+    # root for the next independent attempt against the same preview state.
+    paths["trash"] = paths["trash"].with_name("retry-trash")
+    assert service.apply(_preview(paths, service=service)).status == "DONE"
+    assert not archive.exists()
+    assert paths["target_b"][5].is_file()
+
+
+@pytest.mark.parametrize("outcome", ["done", "rollback", "catalog_commit_returned", "after_catalog_commit"])
+def test_key_deletion_moves_only_owned_files_and_recovers_without_removing_sibling_key(tmp_path: Path, outcome: str) -> None:
+    paths = _setup(tmp_path)
+    item, _source, _target, _run, artifact, archive, status = paths["target_a"]
+    sibling = paths["target_a2"]
+    with sqlite3.connect(paths["catalog_path"]) as connection:
+        connection.execute(
+            "INSERT INTO quota_resource_states VALUES (1, ?, 'site-a', 'ticket', 't', 't', 't')",
+            (paths["work"].id,),
+        )
+        connection.execute(
+            "INSERT INTO acquisition_scope_sync VALUES (?, 'f', 'f', '[]', 'synced', 't')",
+            (paths["work"].id,),
+        )
+    service = WorkDeletionPreviewService()
+    plan = _preview(paths, service=service, target_key="a-1")
+    assert plan.ready and plan.watchlist_keys == ("a-1",)
+    assert plan.artifact_ids == (artifact.id,) and plan.item_ids == (item.id,)
+    assert plan.zip_count == 1 and plan.discovery_keys == ("a-1",)
+    assert _preview(paths, key="work-b", target_key="a-1").blockers == ("key_work_mismatch",)
+
+    def fail(checkpoint):
+        if checkpoint == ("after_files_moved" if outcome == "rollback" else outcome):
+            raise RuntimeError("isolated failure")
+
+    if outcome == "done":
+        assert service.apply(plan).status == "DONE"
+    elif outcome == "rollback":
+        with pytest.raises(WorkDeletionApplyError, match="rolled back"):
+            service.apply(plan, failure_hook=fail)
+    else:
+        with pytest.raises(WorkDeletionApplyError, match="requires recovery"):
+            service.apply(plan, failure_hook=fail)
+        assert service.recover(paths["catalog_path"], paths["watchlist"], paths["trash"], dry_run=True).status == "ROLL_FORWARD_READY"
+        assert service.recover(paths["catalog_path"], paths["watchlist"], paths["trash"]).status == "DONE"
+    document = WatchlistService(paths["watchlist"]).read_document()
+    assert document.archived_work_keys == ("work-a",)
+    assert paths["catalog"].find_work("work-a") is not None
+    assert sibling[5].is_file() and sibling[6].is_file() and paths["target_b"][5].is_file()
+    with sqlite3.connect(paths["catalog_path"]) as connection:
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute("SELECT resource FROM quota_resource_states").fetchall() == [("ticket",)]
+        expected = "synced" if outcome == "rollback" else "stale"
+        assert connection.execute("SELECT status FROM acquisition_scope_sync").fetchall() == [(expected,)]
+        assert connection.execute("SELECT id FROM items WHERE id = ?", (sibling[0].id,)).fetchall() == [(sibling[0].id,)]
+        assert bool(connection.execute("SELECT id FROM items WHERE id = ?", (item.id,)).fetchall()) == (outcome == "rollback")
+        assert bool(connection.execute("SELECT discovery_key FROM discovery_inventory_evidence").fetchall()) == (outcome == "rollback")
+    if outcome == "rollback":
+        assert archive.is_file() and status.is_file()
+        assert [target.key for target in document.targets] == ["a-1", "b-1", "other-1"]
+    else:
+        assert not archive.exists() and not status.exists()
+        assert [target.key for target in document.targets] == ["b-1", "other-1"]
+
+
+@pytest.mark.parametrize("existing_catalog", [False, True])
+def test_key_with_no_catalog_records_recovers_watchlist_only_commit(tmp_path: Path, existing_catalog: bool) -> None:
+    paths = _setup(tmp_path)
+    WatchlistService(paths["watchlist"]).add(
+        key="unused-key", work_key="work-a", site="site-a",
+        url="https://example.invalid/unused", label="Unused target",
+    )
+    if not existing_catalog:
+        paths["catalog_path"].unlink()
+    service = WorkDeletionPreviewService()
+    plan = _preview(paths, service=service, target_key="unused-key")
+    assert plan.ready and not plan.catalog_changes and plan.watchlist_keys == ("unused-key",)
+
+    def fail(checkpoint):
+        if checkpoint == "watchlist_replace_returned":
+            raise RuntimeError("isolated failure after Watchlist commit")
+
+    with pytest.raises(WorkDeletionApplyError, match="requires recovery"):
+        service.apply(plan, failure_hook=fail)
+    assert service.recover(paths["catalog_path"], paths["watchlist"], paths["trash"], dry_run=True).status == "ROLL_FORWARD_READY"
+    assert service.recover(paths["catalog_path"], paths["watchlist"], paths["trash"]).status == "DONE"
+    assert paths["catalog_path"].is_file() is existing_catalog
+    assert [target.key for target in WatchlistService(paths["watchlist"]).list_targets()] == ["a-1", "b-1", "other-1"]
+    assert paths["target_a"][5].is_file()
+
+
+@pytest.mark.parametrize("ambiguity", ["shared_item", "shared_path", "unbound_source"])
+def test_key_deletion_blocks_ambiguous_ownership(tmp_path: Path, ambiguity: str) -> None:
+    paths = _setup(tmp_path)
+    item, _source, _target, _run, artifact, archive, _status = paths["target_a"]
+    sibling_artifact = paths["target_a2"][4]
+    with sqlite3.connect(paths["catalog_path"]) as connection:
+        if ambiguity == "shared_item":
+            paths["catalog"].create_source(SourceInput(site="site-a", external_id="a-2", discovery_key="other-key"), item_id=item.id)
+            blocker = f"key_shared_item:{item.id}"
+        elif ambiguity == "unbound_source":
+            source = paths["catalog"].create_source(
+                SourceInput(site="site-a", external_id="a-2"), item_id=paths["target_a2"][0].id,
+            )
+            blocker = f"key_unbound_source:{source.id}"
+        else:
+            connection.execute("UPDATE artifacts SET locator = ? WHERE id = ?", (str(archive), sibling_artifact.id))
+            blocker = f"artifact_shared_path:{artifact.id}"
+    plan = _preview(paths, target_key="a-1")
+    assert not plan.ready and blocker in plan.blockers
+    assert archive.is_file() and not paths["trash"].exists()
 
 
 def test_preview_is_immutable_and_lists_full_work_graph(tmp_path: Path) -> None:

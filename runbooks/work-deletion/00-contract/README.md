@@ -2,6 +2,9 @@
 
 **状態:** COMPLETE (audit only, independent review approved 2026-11-14)。前提: [親Runbook](../README.md)。このStageはread-onlyで、production code / Catalog / Watchlist / ZIPを変更しない。
 
+仕様の追加履歴は [SPECの削除契約](../../../docs/SPEC.md) に記載する。下記はWork単位の
+初期監査である。現行版は履歴・再取得バックアップのZIP rootと、Watchlist key単位の削除も扱う。
+
 ## 開始時に確認する証拠
 
 - HEAD、作業branch、未commit変更。AGENTS.mdと上位docs、note/00_core.md、Catalog v7スキーマ・migration、Watchlist構造パッチ、managementジョブ管理。

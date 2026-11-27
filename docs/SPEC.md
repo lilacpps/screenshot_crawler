@@ -875,6 +875,18 @@ alias検査を適用し、`trash/<operation-id>/<履歴root名>/<履歴root相�
 履歴分離は古いstatus/manifestを移動していないため、履歴locatorからstatus位置を推測せず、
 旧snapshotは残す。通常ZIPのstatus候補規則とApply/rollback/recoveryの検証は維持する。
 
+再取得準備のZIPはLibraryと同階層の `reimport-backup`（標準では
+`output/reimport-backup`）も対象とし、CLIで `--reimport-backup-root` を指定できる。
+Catalogに記録されたZIPを検証し、rootからの相対パスを保持して退避する。
+実体の不在を確認できた再取得バックアップは警告を表示し、削除時にCatalogの記録を除去する。
+通常・履歴ZIPの `present` 不一致や、再取得バックアップの読取不能・同一性不一致は停止する。
+再取得バックアップの旧statusは推測しない。
+
+Watchlistの登録済み `key` も削除単位として選べる。Work/site/keyの一致でSourceを特定し、
+対象に専属するItem、そのSource/Target/Run/Artifact、当該keyのDiscovery evidenceとWatchlist登録を削除する。
+複数keyが同じItemやファイルを参照する場合、選択siteでSourceのkeyが欠ける場合、所属が不一致の場合は停止する。
+Work、アーカイブ設定、他key、work/siteのQuota履歴を保持し、既存のscope syncはstaleにする。
+
 status JSONは、検証対象ZIPのlibrary-root相対pathをstatus-rootへ対応させ、拡張子を.jsonに
 した候補だけを読む。status rootの全走査や、別配置・別名の歴史的JSON探索は行わない。
 対応候補の本文/所有/hash/path/identity検査は維持し、候補外のJSONは残す。
@@ -883,7 +895,7 @@ PreviewはCatalog全Artifact/他Work参照の検査を維持し、規定status�
 経過時間と協調cancelを提供する。cancelされたpreviewは削除可能なPlan/tokenを公開しない。
 Apply/recoveryのcommit境界・排他・再検証と復旧契約は維持する。
 
-Work単位の完全削除は `runbooks/work-deletion/` の共通Service契約に従う。CLI/GUIは
+Work単位とkey単位の完全削除は `runbooks/work-deletion/` の共通Serviceを使用する。CLI/GUIは
 read-only previewでCatalog v7の全依存、Watchlist、Artifact/status/ZIP、全bound管理DBを
 確認し、同じcanonical Plan/tokenをApplyへ渡す。Applyは admission→Catalog→Watchlist の
 lock順、verified backup、per-file intent/strong identity、Catalog transaction内の非対象

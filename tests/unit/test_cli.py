@@ -91,31 +91,40 @@ def test_work_delete_parser_supports_direct_preview_and_recovery_compatibility()
     assert recover.dry_run and recover.json
 
 
-def test_work_delete_cli_json_dry_run_isolated(tmp_path: Path, monkeypatch, capsys) -> None:
+@pytest.mark.parametrize("selector", ["--work-key", "--key"])
+def test_work_delete_cli_json_dry_run_isolated(tmp_path: Path, monkeypatch, capsys, selector) -> None:
     catalog_path = tmp_path / "catalog.sqlite"
     watchlist_path = tmp_path / "watchlist.yaml"
     management_path = tmp_path / "management.sqlite"
     catalog = CatalogService(catalog_path)
     catalog.create_work(WorkInput(work_key="cli-work", title="CLI fixture"))
-    watchlist_path.write_text("targets: []\narchived_work_keys: []\n", encoding="utf-8")
+    WatchlistService(watchlist_path).add(
+        key="cli-key", work_key="cli-work", site="piccoma",
+        url="https://example.invalid/cli", label="CLI fixture",
+    )
     with sqlite3.connect(management_path) as connection:
         connection.execute(
             "CREATE TABLE jobs(job_id TEXT, state TEXT, selected_keys_json TEXT)"
         )
     WorkDeletionPreviewService().bind_management_stores(catalog_path, [management_path])
     monkeypatch.chdir(tmp_path)
+    value = "cli-key" if selector == "--key" else "cli-work"
     monkeypatch.setattr(sys, "argv", [
-        "screenshot-crawler", "work", "delete", "--work-key", "cli-work",
+        "screenshot-crawler", "work", "delete", selector, value,
         "--catalog", str(catalog_path), "--watchlist", str(watchlist_path),
         "--management", str(management_path), "--dry-run", "--json",
         "--history-root", str(tmp_path / "historical-zips"),
+        "--reimport-backup-root", str(tmp_path / "recrawl-archives"),
     ])
     cli.main()
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "DRY_RUN"
     assert payload["work_key"] == "cli-work"
+    assert payload["target_key"] == ("cli-key" if selector == "--key" else None)
+    assert payload["target_site"] == ("piccoma" if selector == "--key" else None)
     assert payload["counts"]["items"] == 0
     assert next(row[1] for row in payload["root_identities"] if row[0] == "history") == str(tmp_path / "historical-zips")
+    assert next(row[1] for row in payload["root_identities"] if row[0] == "reimport-backup") == str(tmp_path / "recrawl-archives")
     assert not (tmp_path / "output" / "trash").exists()
 
 

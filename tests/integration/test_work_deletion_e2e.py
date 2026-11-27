@@ -20,7 +20,10 @@ from tests.unit.test_discovery import FakeDiscoveryAdapter, FakePage, record
 
 
 @pytest.mark.asyncio
-async def test_delete_reregister_full_and_batch_reuse_exact_archive_path(tmp_path: Path) -> None:
+@pytest.mark.parametrize("target_key", [None, "recycle-scope"])
+async def test_delete_reregister_full_and_batch_reuse_exact_archive_path(
+    tmp_path: Path, target_key: str | None,
+) -> None:
     catalog_path = tmp_path / "catalog.sqlite"
     watchlist_path = tmp_path / "watchlist.yaml"
     management_path = tmp_path / "management.sqlite"
@@ -80,7 +83,7 @@ async def test_delete_reregister_full_and_batch_reuse_exact_archive_path(tmp_pat
     service = WorkDeletionPreviewService()
     service.bind_management_stores(catalog_path, [management_path])
     plan = service.preview(
-        "recycled", catalog_path=catalog_path, watchlist_path=watchlist_path,
+        "recycled", target_key=target_key, catalog_path=catalog_path, watchlist_path=watchlist_path,
         management_paths=(management_path,), library_root=library_dir,
         status_root=status_root, trash_root=trash_root,
     )
@@ -89,7 +92,7 @@ async def test_delete_reregister_full_and_batch_reuse_exact_archive_path(tmp_pat
     assert deleted.status == "DONE"
     assert not old_archive.exists() and not status_path.exists()
     assert (trash_root / deleted.operation_id).exists()
-    assert catalog.find_work("recycled") is None
+    assert (catalog.find_work("recycled") is None) == (target_key is None)
 
     adapter.records = [record("episode-2", title="Recycled", genre="manga", order_key="1")]
     watchlist.add(

@@ -91,10 +91,12 @@ class WorkDeletionWorker(QRunnable):
         apply: bool = False,
         cancel_token: WorkDeletionCancelToken | None = None,
         history_root: Path | None = None,
+        target_key: str | None = None,
     ) -> None:
         super().__init__()
         self.service = service
         self.work_key = work_key
+        self.target_key = target_key
         self.catalog_path = catalog_path.resolve(strict=False)
         self.watchlist_path = watchlist_path.resolve(strict=False)
         self.library_root = library_root.resolve(strict=False)
@@ -135,6 +137,7 @@ class WorkDeletionWorker(QRunnable):
             else:
                 result = self.service.preview(
                     self.work_key,
+                    target_key=self.target_key,
                     catalog_path=self.catalog_path,
                     watchlist_path=self.watchlist_path,
                     management_paths=self.management_paths,
@@ -172,10 +175,12 @@ class WorkDeletionDialog(QDialog):
         status_root: str | Path = "output/crawl-status",
         trash_root: str | Path = "output/trash/work-deletion",
         history_root: str | Path | None = None,
+        target_key: str | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.work_key = work_key
+        self.target_key = target_key
         self.catalog_path = Path(catalog_path).resolve(strict=False)
         self.watchlist_path = Path(watchlist_path).resolve(strict=False)
         self.library_root = Path(library_root).resolve(strict=False)
@@ -193,13 +198,17 @@ class WorkDeletionDialog(QDialog):
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(250)
         self._elapsed_timer.timeout.connect(self._refresh_preview_progress)
-        self.setWindowTitle(f"作品を削除: {work_key}")
+        self.setWindowTitle(f"このkeyを削除: {target_key}" if target_key else f"作品を削除: {work_key}")
         self.resize(720, 520)
         layout = QVBoxLayout(self)
         self.summary = QPlainTextEdit(self)
         self.summary.setReadOnly(True)
         layout.addWidget(self.summary, 1)
-        self.confirm = QCheckBox("上記の作品を退避して完全削除することを確認しました", self)
+        self.confirm = QCheckBox(
+            "このkeyの成果物を退避し、登録と取得履歴を削除することを確認しました" if target_key
+            else "上記の作品を退避して完全削除することを確認しました",
+            self,
+        )
         self.confirm.setEnabled(False)
         self.confirm.toggled.connect(self._update_buttons)
         layout.addWidget(self.confirm)
@@ -232,6 +241,7 @@ class WorkDeletionDialog(QDialog):
         worker = WorkDeletionWorker(
             self.service,
             self.work_key,
+            target_key=self.target_key,
             catalog_path=self.catalog_path,
             watchlist_path=self.watchlist_path,
             library_root=self.library_root,
@@ -292,10 +302,13 @@ class WorkDeletionDialog(QDialog):
             site_keys = ", ".join(f"{site}:{external_id}" for site, external_id in result.site_keys) or "(none)"
             roots = "\n".join(f"{label}: {path}" for label, path, _device in result.root_identities)
             blockers = _blocker_messages(result.blockers)
+            target_line = f"削除するWatchlist key: {result.target_key} ({result.target_site})\n" if result.target_key else ""
+            backup_missing = sum(artifact.backup_absent for artifact in result.artifacts)
+            warning_line = f"\n記録先にない再取得バックアップ: {backup_missing}件（Catalog上の記録のみ削除）" if backup_missing else ""
             self.summary.setPlainText(
-                f"Work key: {result.work_key}\nTitle: {result.work_title or '(unknown)'}\n"
+                target_line + f"Work key: {result.work_key}\nTitle: {result.work_title or '(unknown)'}\n"
                 f"Site keys: {site_keys}\nWork ID: {result.work_id}\n{counts}\n"
-                f"退避先: {self.trash_root}\n{roots}\n停止理由:\n{blockers}"
+                f"退避先: {self.trash_root}\n{roots}{warning_line}\n停止理由:\n{blockers}"
             )
             self.status.setText("確認後に削除を実行できます" if result.ready else "BLOCKED: 削除できません。停止理由を確認してください（まだ変更なし）")
             self._update_buttons()

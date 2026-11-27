@@ -27,6 +27,7 @@ from screenshot_crawler.catalog.job_lock import CatalogJobLock
 from screenshot_crawler.catalog.service import CatalogError, CatalogService
 from screenshot_crawler.management.jobs import TERMINAL_JOB_STATES
 from screenshot_crawler.management.process_identity import process_is_alive, process_start_identity
+from screenshot_crawler.watchlist.models import WatchlistTarget
 from screenshot_crawler.watchlist.service import WatchlistService
 
 _TABLES = (
@@ -81,6 +82,7 @@ class ArtifactPreview:
     actual_sha256: str | None
     move_eligible: bool
     blockers: tuple[str, ...] = ()
+    backup_absent: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -104,6 +106,7 @@ class ArtifactPreview:
             "actual_byte_size": self.actual_byte_size,
             "actual_sha256": self.actual_sha256,
             "move_eligible": self.move_eligible,
+            "backup_absent": self.backup_absent,
             "blockers": list(self.blockers),
         }
 
@@ -141,6 +144,15 @@ class WorkDeletionPlan:
     root_identities: tuple[tuple[str, str, int | None], ...] = ()
     destination_fingerprint: str = "missing"
     deletion_gate_fingerprint: str = "none"
+    target_key: str | None = None
+    catalog_after_fingerprint: str | None = None
+    target_site: str | None = None
+
+    @property
+    def catalog_changes(self) -> bool:
+        return self.work_id is not None and (
+            self.target_key is None or self.catalog_after_fingerprint != self.catalog_fingerprint
+        )
 
     @property
     def ready(self) -> bool:
@@ -157,6 +169,8 @@ class WorkDeletionPlan:
     def as_dict(self) -> dict[str, Any]:
         return {
             "work_key": self.work_key,
+            "target_key": self.target_key,
+            "target_site": self.target_site,
             "work_id": self.work_id,
             "work_title": self.work_title,
             "site_keys": [list(pair) for pair in self.site_keys],
@@ -265,20 +279,23 @@ class WorkDeletionPreviewService:
 
     def preview(
         self,
-        work_key: str,
+        work_key: str | None = None,
         *,
+        target_key: str | None = None,
         catalog_path: str | Path = "catalog.sqlite",
         watchlist_path: str | Path = "watchlist.yaml",
         management_paths: Iterable[str | Path] = (),
         library_root: str | Path | None = None,
         history_root: str | Path | None = None,
+        reimport_backup_root: str | Path | None = None,
         status_root: str | Path | None = None,
         trash_root: str | Path | None = None,
         progress: Any | None = None,
         cancel: WorkDeletionCancelToken | Any | None = None,
     ) -> WorkDeletionPlan:
-        if not isinstance(work_key, str) or not work_key or work_key != work_key.strip():
-            raise ValueError("work_key must be a non-empty, trimmed string")
+        selector = target_key if target_key is not None else work_key
+        if not isinstance(selector, str) or not selector or selector != selector.strip():
+            raise ValueError("work_key or target_key must be a non-empty, trimmed string")
         started = time.monotonic()
         _preview_checkpoint(progress, cancel, "starting", 0, 1, started)
         catalog = Path(catalog_path)
@@ -287,9 +304,19 @@ class WorkDeletionPreviewService:
         watchlist_resolved = watchlist.resolve(strict=False)
         watch_doc, watch_revision = self._read_watchlist(watchlist)
         _preview_checkpoint(progress, cancel, "watchlist", 1, 1, started)
-        targets = tuple(target for target in watch_doc[0] if target.work_key == work_key)
-        archived = work_key in watch_doc[1]
         blockers: list[str] = []
+        selected_target = None
+        if target_key is not None:
+            selected_target = next((target for target in watch_doc[0] if target.key == target_key), None)
+            if selected_target is None:
+                blockers.append("key_not_found")
+            elif work_key is not None and selected_target.work_key != work_key:
+                blockers.append("key_work_mismatch")
+            if selected_target is not None:
+                work_key = selected_target.work_key
+        work_key = work_key or ""
+        targets = tuple(target for target in watch_doc[0] if _target_matches(target, work_key, target_key))
+        archived = target_key is None and work_key in watch_doc[1]
         warnings: list[str] = []
         # Match the established packaging layout and keep the default trash
         # outside both source roots.  These are captured below as absolute
@@ -297,9 +324,10 @@ class WorkDeletionPreviewService:
         # different CWD.
         library_input = Path(library_root) if library_root is not None else Path("output/Books")
         history_input = Path(history_root) if history_root is not None else library_input.with_name(library_input.name + "-history")
+        backup_input = Path(reimport_backup_root) if reimport_backup_root is not None else library_input.with_name("reimport-backup")
         status_input = Path(status_root) if status_root is not None else Path("output/crawl-status")
         trash_input = Path(trash_root) if trash_root is not None else Path("output/trash/work-deletion")
-        for label, root in (("library", library_input), ("history", history_input), ("status", status_input), ("trash", trash_input)):
+        for label, root in (("library", library_input), ("history", history_input), ("reimport-backup", backup_input), ("status", status_input), ("trash", trash_input)):
             if _raw_path_unsafe(str(root), catalog_resolved.parent):
                 blockers.append(f"unsafe_{label}_root")
         management = tuple(sorted({str(Path(path).resolve(strict=False)) for path in management_paths}))
@@ -321,10 +349,16 @@ class WorkDeletionPreviewService:
         history_resolved = history_input.resolve(strict=False)
         status_resolved = status_input.resolve(strict=False)
         trash_resolved = trash_input.resolve(strict=False)
-        root_identities = _root_identities(library_resolved, status_resolved, trash_resolved, history_resolved)
-        if catalog.exists():
+        backup_resolved = backup_input.resolve(strict=False)
+        root_identities = _root_identities(library_resolved, status_resolved, trash_resolved, history_resolved, backup_resolved)
+        catalog_after_fingerprint = None
+        if catalog.exists() and (target_key is None or selected_target is not None):
             _preview_checkpoint(progress, cancel, "catalog", 0, 1, started)
-            graph = self._read_catalog(catalog, work_key)
+            graph = (
+                self._read_catalog(catalog, work_key, (target_key, selected_target.site))
+                if selected_target is not None else self._read_catalog(catalog, work_key)
+            )
+            catalog_after_fingerprint = graph.get("after_fingerprint")
             work_id = graph["work_id"]
             work_title = graph.get("work_title")
             site_keys = tuple(graph.get("site_keys", ()))
@@ -374,6 +408,8 @@ class WorkDeletionPreviewService:
                 library_index=(*library_index, *history_index),
                 library_scan_failed=library_scan_failed or history_scan_failed,
                 history_root=history_resolved,
+                reimport_backup_root=backup_resolved,
+                key_scoped=target_key is not None,
                 status_index=status_index,
                 progress=progress,
                 cancel=cancel,
@@ -408,6 +444,8 @@ class WorkDeletionPreviewService:
         token_payload = {
             "work_key": work_key,
             "work_id": work_id,
+            "target_key": target_key,
+            "catalog_after": catalog_after_fingerprint,
             "catalog": catalog_fingerprint,
             "catalog_path": str(catalog_resolved),
             "catalog_identity": catalog_identity,
@@ -471,6 +509,9 @@ class WorkDeletionPreviewService:
             root_identities=root_identities,
             destination_fingerprint=destination_fingerprint,
             deletion_gate_fingerprint=deletion_gate_fingerprint,
+            target_key=target_key,
+            target_site=selected_target.site if selected_target is not None else None,
+            catalog_after_fingerprint=catalog_after_fingerprint,
         )
         _preview_checkpoint(progress, cancel, "complete", 1, 1, started)
         self._plans[token] = result
@@ -525,11 +566,13 @@ class WorkDeletionPreviewService:
             locks.enter_context(WatchlistService(watchlist).edit_lock())
             fresh = self.preview(
                 plan.work_key,
+                target_key=plan.target_key,
                 catalog_path=catalog,
                 watchlist_path=watchlist,
                 management_paths=plan.management_paths,
                 library_root=library,
                 history_root=history_root,
+                reimport_backup_root=next(value for label, value, _device in plan.root_identities if label == "reimport-backup"),
                 status_root=status_root,
                 trash_root=trash_root,
             )
@@ -548,6 +591,10 @@ class WorkDeletionPreviewService:
                 "watchlist_path": str(watchlist.resolve(strict=False)),
                 "operation_namespace": namespace,
                 "active_marker": str(active_marker),
+                "target_key": fresh.target_key,
+                "target_site": fresh.target_site,
+                "catalog_after_fingerprint": fresh.catalog_after_fingerprint,
+                "absent_backup_paths": _absent_backup_paths(fresh),
             }
             operation_dir = trash_root / fresh.plan_token
             manifest = operation_dir / "manifest.json"
@@ -560,12 +607,12 @@ class WorkDeletionPreviewService:
                 operation_reserved = True
                 catalog_before = _file_fact(catalog)
                 catalog_backup: dict[str, Any] | None = None
-                catalog_non_target_before = _catalog_non_target_fingerprint(catalog, fresh)
+                catalog_non_target_before = _catalog_non_target_fingerprint(catalog, fresh) if fresh.target_key is None else None
                 before_watchlist = _watchlist_fact(watchlist)
                 watchlist_before_path: str | None = None
                 watchlist_after_path: str | None = None
                 watchlist_after: dict[str, Any] | None = None
-                watchlist_non_target_before = _watchlist_non_target_snapshot(watchlist, fresh.work_key)
+                watchlist_non_target_before = _watchlist_non_target_snapshot(watchlist, fresh.work_key, fresh.target_key)
                 if watchlist.exists():
                     before_copy = operation_dir / "watchlist-before.yaml"
                     _write_snapshot(before_copy, watchlist.read_bytes())
@@ -575,6 +622,8 @@ class WorkDeletionPreviewService:
                     "phase": "active", "operation_id": fresh.plan_token,
                     "work_key": fresh.work_key, "work_id": fresh.work_id,
                     "manifest": str(manifest),
+                    "target_key": fresh.target_key,
+                    "target_site": fresh.target_site,
                 })
                 active_reserved = True
                 _hook(failure_hook, "after_active_reservation")
@@ -687,13 +736,22 @@ class WorkDeletionPreviewService:
                     "watchlist_after": None, "intents": intents,
                 })
                 _hook(failure_hook, "after_files_moved")
-                if fresh.work_id is not None:
+                if not all(_verified_absent_backup(Path(path)) for path in manifest_binding["absent_backup_paths"]):
+                    raise WorkDeletionApplyError("reimport backup state changed since deletion preview")
+                if fresh.catalog_changes:
                     _hook(failure_hook, "before_catalog_commit")
-                    CatalogService(catalog).delete_work_records(
-                        fresh.work_id,
-                        expected_fingerprint=fresh.catalog_fingerprint,
-                        expected_non_target_fingerprint=catalog_non_target_before,
-                    )
+                    if fresh.target_key is None:
+                        CatalogService(catalog).delete_work_records(
+                            fresh.work_id,
+                            expected_fingerprint=fresh.catalog_fingerprint,
+                            expected_non_target_fingerprint=catalog_non_target_before,
+                        )
+                    else:
+                        CatalogService(catalog).delete_discovery_key_records(
+                            fresh.work_id, fresh.target_key, _plan_record_ids(fresh), fresh.discovery_keys,
+                            expected_fingerprint=fresh.catalog_fingerprint,
+                            expected_after_fingerprint=fresh.catalog_after_fingerprint,
+                        )
                     _hook(failure_hook, "catalog_commit_returned")
                     catalog_committed = True
                     _write_manifest(manifest, {
@@ -710,9 +768,7 @@ class WorkDeletionPreviewService:
                     _hook(failure_hook, "after_catalog_commit")
                 if watchlist.exists():
                     _hook(failure_hook, "before_watchlist_replace")
-                    WatchlistService(watchlist).delete_work_targets_and_archive_state(
-                        fresh.work_key, expected_revision=fresh.watchlist_revision
-                    )
+                    _delete_watchlist_targets(watchlist, fresh.work_key, fresh.target_key, fresh.watchlist_revision)
                     _hook(failure_hook, "watchlist_replace_returned")
                     watchlist_committed = True
                     watchlist_after = _watchlist_fact(watchlist)
@@ -736,7 +792,7 @@ class WorkDeletionPreviewService:
                     "watchlist_after_path": watchlist_after_path,
                     "watchlist_expected_after": watchlist_after,
                     "watchlist_non_target_before": watchlist_non_target_before,
-                    "watchlist_non_target_after": _watchlist_non_target_snapshot(watchlist, fresh.work_key),
+                    "watchlist_non_target_after": _watchlist_non_target_snapshot(watchlist, fresh.work_key, fresh.target_key),
                     "intents": intents,
                 })
                 _verify_final_state(fresh, intents, catalog, watchlist, watchlist_non_target_before, watchlist_after, catalog_non_target_before)
@@ -757,12 +813,12 @@ class WorkDeletionPreviewService:
                         _release_active(active_marker)
                         active_reserved = False
                     raise WorkDeletionApplyError("work deletion operation directory could not be reserved") from exc
-                catalog_state = _catalog_commit_state(catalog, fresh.work_id, fresh.catalog_fingerprint) if fresh.work_id is not None else "unchanged"
+                catalog_state = _apply_catalog_state(catalog, fresh)
                 commit_uncertain = catalog_state == "other"
                 if catalog_state == "deleted":
                     catalog_committed = True
                 watchlist_state = (
-                    _watchlist_commit_state(watchlist, fresh.work_key, before_watchlist, watchlist_non_target_before)
+                    _watchlist_commit_state(watchlist, fresh.work_key, before_watchlist, watchlist_non_target_before, fresh.target_key)
                     if fresh.watchlist_keys or fresh.archived else "unchanged"
                 )
                 if watchlist_state == "other":
@@ -771,6 +827,7 @@ class WorkDeletionPreviewService:
                     watchlist_committed = True
                 if commit_uncertain or catalog_committed or watchlist_committed:
                     _write_manifest(manifest, {
+                        **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "RECOVERY_REQUIRED",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
                         "plan_token": fresh.plan_token, "error": repr(exc),
@@ -793,6 +850,7 @@ class WorkDeletionPreviewService:
                     _restore_intents(intents)
                 except BaseException as restore_error:
                     _write_manifest(manifest, {
+                        **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "RECOVERY_REQUIRED",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
                         "plan_token": fresh.plan_token, "error": repr(exc),
@@ -812,6 +870,7 @@ class WorkDeletionPreviewService:
                     })
                     raise WorkDeletionApplyError("work deletion requires recovery") from restore_error
                 _write_manifest(manifest, {
+                    **manifest_binding,
                     "operation_id": fresh.plan_token, "phase": "ROLLED_BACK",
                     "work_key": fresh.work_key, "work_id": fresh.work_id,
                     "plan_token": fresh.plan_token, "error": repr(exc),
@@ -929,13 +988,17 @@ class WorkDeletionPreviewService:
             manifest = locked_manifest
             work_key = str(manifest.get("work_key", ""))
             work_id = None if manifest.get("work_id") is None else int(manifest["work_id"])
+            target_key = manifest.get("target_key")
             if active_marker.is_file():
                 try:
                     marker = json.loads(active_marker.read_text(encoding="utf-8"))
                 except (OSError, UnicodeDecodeError, ValueError, TypeError) as exc:
                     raise WorkDeletionApplyError("active deletion marker is malformed") from exc
                 marker_manifest = Path(str(marker.get("manifest", ""))) if isinstance(marker, dict) else Path()
-                if not isinstance(marker, dict) or str(marker.get("operation_id", operation)) != operation or marker_manifest.resolve(strict=False) != manifest_path.resolve(strict=False):
+                if (not isinstance(marker, dict) or str(marker.get("operation_id", operation)) != operation
+                        or marker_manifest.resolve(strict=False) != manifest_path.resolve(strict=False)
+                        or marker.get("target_key") != target_key
+                        or marker.get("target_site") != manifest.get("target_site")):
                     raise WorkDeletionApplyError("active deletion marker does not match the recovery manifest")
             registry_blockers, bound = self._check_management_registry(catalog, namespace, tuple(str(path) for path in management))
             if registry_blockers:
@@ -955,17 +1018,27 @@ class WorkDeletionPreviewService:
                         operation, "RECOVERY_REQUIRED", str(manifest_path),
                         (f"catalog hot-journal recovery failed: {exc}",),
                     )
+            absent_paths = manifest.get("absent_backup_paths", [])
+            if (not isinstance(absent_paths, list) or any(
+                not isinstance(path, str) or not _verified_absent_backup(Path(path)) for path in absent_paths
+            )):
+                return WorkDeletionRecoveryResult(
+                    operation, "RECOVERY_REQUIRED", str(manifest_path), ("reimport backup state cannot be verified",),
+                )
             file_state = _recovery_file_state(intents)
             catalog_state = _recovery_catalog_state(catalog, manifest, operation_dir, work_id)
             watchlist_state = _recovery_watchlist_state(watchlist, manifest, operation_dir, work_key)
+            no_catalog_change = catalog_state == "absent" and (
+                manifest.get("catalog_before") is None or target_key is not None
+            )
             states = (f"catalog={catalog_state}", f"watchlist={watchlist_state}", f"files={file_state}")
             phase = str(manifest.get("phase", "")).upper()
             if dry_run:
                 if phase == "DONE" and catalog_state in {"deleted", "absent"} and watchlist_state in {"deleted", "absent"} and file_state == "staged":
                     status = "DONE"
-                elif phase == "ROLLED_BACK" and catalog_state in {"before", "absent"} and watchlist_state in {"before", "absent"} and file_state == "before":
+                elif phase == "ROLLED_BACK" and catalog_state in {"before", "absent"} and watchlist_state in {"before", "absent"} and (not intents or file_state == "before"):
                     status = "ROLLED_BACK"
-                elif catalog_state == "absent" and manifest.get("catalog_before") is None and watchlist_state == "before" and file_state in {"before", "staged", "mixed"}:
+                elif no_catalog_change and watchlist_state == "before" and file_state in {"before", "staged", "mixed"}:
                     status = "ROLLBACK_READY"
                 elif catalog_state in {"deleted", "absent"} and file_state == "staged" and watchlist_state in {"before", "deleted", "absent"}:
                     status = "ROLL_FORWARD_READY"
@@ -977,7 +1050,7 @@ class WorkDeletionPreviewService:
             if phase == "DONE" and catalog_state in {"deleted", "absent"} and watchlist_state in {"deleted", "absent"} and file_state == "staged":
                 _release_active(active_marker)
                 return WorkDeletionRecoveryResult(operation, "DONE", str(manifest_path), states)
-            if phase == "ROLLED_BACK" and catalog_state in {"before", "absent"} and watchlist_state in {"before", "absent"} and file_state == "before":
+            if phase == "ROLLED_BACK" and catalog_state in {"before", "absent"} and watchlist_state in {"before", "absent"} and (not intents or file_state == "before"):
                 _release_active(active_marker)
                 return WorkDeletionRecoveryResult(operation, "ROLLED_BACK", str(manifest_path), states)
             if catalog_state == "before" and watchlist_state in {"before", "deleted", "absent"} and file_state in {"before", "staged", "mixed"}:
@@ -985,13 +1058,13 @@ class WorkDeletionPreviewService:
                     _restore_watchlist_before(watchlist, manifest, operation_dir)
                 if file_state in {"staged", "mixed"}:
                     _restore_intents(intents)
-                if _recovery_file_state(intents) != "before" or _recovery_watchlist_state(watchlist, manifest, operation_dir, work_key) not in {"before", "absent"}:
+                if (intents and _recovery_file_state(intents) != "before") or _recovery_watchlist_state(watchlist, manifest, operation_dir, work_key) not in {"before", "absent"}:
                     raise WorkDeletionApplyError("recovery rollback could not verify the before state")
                 manifest.update({"phase": "ROLLED_BACK", "recovery": {"action": "rollback", "states": states}})
                 _write_manifest(manifest_path, manifest)
                 _release_active(active_marker)
                 return WorkDeletionRecoveryResult(operation, "ROLLED_BACK", str(manifest_path), states)
-            if catalog_state == "absent" and manifest.get("catalog_before") is None:
+            if no_catalog_change:
                 if watchlist_state == "before" and file_state in {"before", "staged", "mixed"}:
                     if file_state != "before":
                         _restore_intents(intents)
@@ -1009,7 +1082,7 @@ class WorkDeletionPreviewService:
                     expected_revision = str((manifest.get("watchlist_before") or {}).get("revision", ""))
                     if not expected_revision:
                         raise WorkDeletionApplyError("Watchlist before revision is missing")
-                    WatchlistService(watchlist).delete_work_targets_and_archive_state(work_key, expected_revision=expected_revision)
+                    _delete_watchlist_targets(watchlist, work_key, target_key, expected_revision)
                     if _recovery_watchlist_state(watchlist, manifest, operation_dir, work_key) != "deleted":
                         raise WorkDeletionApplyError("recovery Watchlist roll-forward verification failed")
                 manifest.update({"phase": "DONE", "recovery": {"action": "roll-forward", "states": states}})
@@ -1083,7 +1156,7 @@ class WorkDeletionPreviewService:
         return (snapshot.targets, snapshot.archived_work_keys), snapshot.revision
 
     @staticmethod
-    def _read_catalog(path: Path, work_key: str) -> dict[str, Any]:
+    def _read_catalog(path: Path, work_key: str, key_binding: tuple[str, str] | None = None) -> dict[str, Any]:
         catalog = CatalogService(path)
         # Opening a WAL database, even read-only, may update SQLite's shared
         # memory read marks.  Preview must be byte/mtime immutable, so an
@@ -1110,7 +1183,8 @@ class WorkDeletionPreviewService:
                     "discovery_keys": (), "position_count": 0,
                 }
             rows = {table: tuple(connection.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()) for table in _TABLES}
-            fingerprint = _sha256_json({table: [dict(row) for row in values] for table, values in rows.items()})
+            payload = {table: [dict(row) for row in values] for table, values in rows.items()}
+            fingerprint = _sha256_json(payload)
             # Keep the complete ordered snapshot for the token, but use ID
             # maps for ownership joins.  The previous nested ``next`` scans
             # made a large all_artifacts table quadratic without adding any
@@ -1136,8 +1210,20 @@ class WorkDeletionPreviewService:
             if len(work_matches) > 1:
                 graph_blockers.append(f"catalog_duplicate_work_key:{work_key}")
             work_row = work_matches[0] if work_matches else None
+            if key_binding is not None:
+                target_key, site = key_binding
+                for row in rows["sources"]:
+                    if row["discovery_key"] == target_key:
+                        owner = item_by_id.get(int(row["item_id"]))
+                        if owner is None or work_row is None or owner["work_id"] != work_row["id"] or row["site"] != site:
+                            graph_blockers.append(f"key_source_binding_mismatch:{row['id']}")
+                for row in rows["discovery_inventory_evidence"]:
+                    if row["discovery_key"] == target_key and (
+                        work_row is None or row["work_id"] != work_row["id"] or row["site"] != site
+                    ):
+                        graph_blockers.append(f"key_evidence_binding_mismatch:{target_key}")
             if work_row is None:
-                return {"work_id": None, "work_title": None, "site_keys": (), "fingerprint": fingerprint, "artifacts": (), "all_artifacts": (), "graph_blockers": (), "item_ids": (), "source_ids": (), "source_target_ids": (), "crawl_run_ids": (), "artifact_ids": (), "quota_ids": (), "scope_present": False, "discovery_keys": (), "position_count": 0}
+                return {"work_id": None, "work_title": None, "site_keys": (), "fingerprint": fingerprint, "artifacts": (), "all_artifacts": (), "graph_blockers": tuple(graph_blockers), "item_ids": (), "source_ids": (), "source_target_ids": (), "crawl_run_ids": (), "artifact_ids": (), "quota_ids": (), "scope_present": False, "discovery_keys": (), "position_count": 0}
             work_id = int(work_row["id"])
             items = tuple(row for row in rows["items"] if int(row["work_id"]) == work_id)
             item_ids = {int(row["id"]) for row in items}
@@ -1164,6 +1250,41 @@ class WorkDeletionPreviewService:
                     run = run_by_id.get(int(row["crawl_run_id"]))
                     if run is None or int(run["item_id"]) != int(row["item_id"]):
                         graph_blockers.append(f"artifact_graph_mismatch:{row['id']}")
+            after_fingerprint = None
+            if key_binding is not None:
+                target_key, site = key_binding
+                selected_sources = tuple(row for row in sources if row["discovery_key"] == target_key and row["site"] == site)
+                source_ids = {int(row["id"]) for row in selected_sources}
+                selected_item_ids = {int(row["item_id"]) for row in selected_sources}
+                other_item_ids = {int(row["item_id"]) for row in sources if int(row["id"]) not in source_ids}
+                shared_item_ids = selected_item_ids & other_item_ids
+                graph_blockers.extend(f"key_shared_item:{item_id}" for item_id in sorted(shared_item_ids))
+                # NULL keys on the selected site cannot be attributed to this
+                # key or to a sibling key by filename or site alone.
+                graph_blockers.extend(
+                    f"key_unbound_source:{row['id']}" for row in sources
+                    if row["site"] == site and not row["discovery_key"]
+                )
+                item_ids = selected_item_ids - shared_item_ids
+                sources = selected_sources
+                target_ids = {int(row["id"]) for row in targets if int(row["source_id"]) in source_ids}
+                selected_runs = tuple(row for row in runs if int(row["source_id"]) in source_ids)
+                run_ids = {int(row["id"]) for row in selected_runs}
+                graph_blockers.extend(
+                    f"key_run_site_mismatch:{row['id']}" for row in selected_runs if row["site_snapshot"] != site
+                )
+                artifacts = tuple(
+                    row for row in artifacts if int(row["item_id"]) in item_ids or row["crawl_run_id"] in run_ids
+                )
+                artifact_ids = {int(row["id"]) for row in artifacts}
+                quotas = ()
+                keys = keys & {target_key}
+                positions = tuple(row for row in positions if row["discovery_key"] in keys)
+                record_ids = {
+                    "items": item_ids, "sources": source_ids, "source_targets": target_ids,
+                    "crawl_runs": run_ids, "artifacts": artifact_ids,
+                }
+                after_fingerprint = _sha256_json(_key_catalog_after_payload(payload, work_id, record_ids, keys))
             fk = connection.execute("PRAGMA foreign_key_check").fetchone()
             if fk is not None:
                 graph_blockers.append("foreign_key_check_failed")
@@ -1178,7 +1299,7 @@ class WorkDeletionPreviewService:
         return {
             "work_id": work_id, "work_title": str(work_row["title"]) if work_row["title"] is not None else None,
             "site_keys": tuple(sorted((str(row["site"]), str(row["external_id"])) for row in sources)),
-            "fingerprint": fingerprint, "artifacts": artifacts,
+            "fingerprint": fingerprint, "after_fingerprint": after_fingerprint, "artifacts": artifacts,
             "all_artifacts": all_artifacts, "graph_blockers": tuple(graph_blockers),
             "item_ids": tuple(sorted(item_ids)), "source_ids": tuple(sorted(source_ids)),
             "source_target_ids": tuple(sorted(target_ids)), "crawl_run_ids": tuple(sorted(run_ids)),
@@ -1360,6 +1481,8 @@ class WorkDeletionPreviewService:
         target_work_id,
         *,
         history_root,
+        reimport_backup_root,
+        key_scoped=False,
         library_index=(),
         library_scan_failed=False,
         status_index=None,
@@ -1368,8 +1491,9 @@ class WorkDeletionPreviewService:
         cancel=None,
         started=None,
     ):
-        roots = (library_root, history_root, status_root)
-        for label, root in (("library", library_root), ("history", history_root), ("status", status_root), ("trash", trash_root)):
+        archive_roots = (library_root, history_root, reimport_backup_root)
+        roots = (*archive_roots, status_root)
+        for label, root in (("library", library_root), ("history", history_root), ("reimport-backup", reimport_backup_root), ("status", status_root), ("trash", trash_root)):
             if _raw_path_unsafe(str(root), catalog_parent):
                 blockers.append(f"unsafe_{label}_root")
         if any(_paths_overlap(root, trash_root) for root in roots):
@@ -1391,6 +1515,7 @@ class WorkDeletionPreviewService:
                 continue
             path = cls._canonical_path(locator, catalog_parent)
             artifact_paths.setdefault(os.path.normcase(str(path)), []).append((int(row["id"]), int(_work["id"]) if _work else -1))
+        selected_artifact_ids = {int(row["id"]) for row in target_rows}
         tracked_names = {Path(str(row["locator"])).name.casefold() for row in target_rows if row["locator"]}
         if library_index:
             tracked_paths = {
@@ -1424,10 +1549,14 @@ class WorkDeletionPreviewService:
             source_device: int | None = None
             source_inode: int | None = None
             duplicate_reference = False
+            backup_absent = False
             source_root = None
             if locator:
                 candidate_path = cls._canonical_path(str(locator), catalog_parent)
-                source_root = next((root for root in (library_root, history_root) if _is_within(candidate_path, root)), None)
+                source_root = next(
+                    (root for root in archive_roots if candidate_path != root and _is_within(candidate_path, root)),
+                    None,
+                )
             if state == "present":
                 if not locator or str(row["storage_backend"]).casefold() != "filesystem" or fmt.casefold() != "zip" or kind.casefold() != "archive":
                     row_blockers.append(f"unsupported_present_artifact:{artifact_id}")
@@ -1452,7 +1581,11 @@ class WorkDeletionPreviewService:
                         seen_target_paths[path_key] = (int(row["byte_size"]), str(row["sha256"]), target_work_id or -1, artifact_id)
                     if source_root is None or source_path.is_symlink():
                         row_blockers.append(f"unsafe_artifact_path:{artifact_id}")
-                    if not source_path.is_file():
+                    if source_root == reimport_backup_root and not row_blockers:
+                        backup_absent = _verified_absent_backup(source_path)
+                    if backup_absent:
+                        warnings.append(f"reimport_backup_missing:{artifact_id}")
+                    elif not source_path.is_file():
                         row_blockers.append(f"artifact_present_missing:{artifact_id}")
                     else:
                         fact_key = os.path.normcase(str(source_path))
@@ -1477,7 +1610,10 @@ class WorkDeletionPreviewService:
                             row_blockers.append(f"artifact_hash_mismatch:{artifact_id}")
                         if _hardlink_or_reparse(source_path):
                             row_blockers.append(f"artifact_alias:{artifact_id}")
-                        if artifact_paths.get(os.path.normcase(str(source_path)), []) and any(owner != target_work_id for _aid, owner in artifact_paths[os.path.normcase(str(source_path))]):
+                        if any(
+                            owner != target_work_id or (key_scoped and aid not in selected_artifact_ids)
+                            for aid, owner in artifact_paths.get(path_key, ())
+                        ):
                             row_blockers.append(f"artifact_shared_path:{artifact_id}")
                         # History separation deliberately preserves old status
                         # snapshots. Do not derive a new sidecar from a history
@@ -1488,21 +1624,22 @@ class WorkDeletionPreviewService:
                                 status_index=status_index, archive_hash=actual_hash, fact_cache=status_facts_cache,
                                 cancel=cancel, library_root=library_root,
                             )
-                    if (_paths_overlap(source_path, trash_root)
-                            or any(_paths_overlap(root, trash_root) for root in roots)):
-                        row_blockers.append(f"unsafe_trash_root:{artifact_id}")
-                    if not _same_volume(source_path, trash_root):
-                        row_blockers.append(f"cross_volume_artifact:{artifact_id}")
-                    try:
-                        capacity_root = _existing_ancestor(trash_root)
-                        if capacity_root is None:
-                            raise OSError("trash root has no accessible existing ancestor")
-                        if shutil.disk_usage(capacity_root).free < int(row["byte_size"]):
-                            row_blockers.append(f"insufficient_trash_space:{artifact_id}")
-                    except OSError:
-                        row_blockers.append(f"trash_space_unavailable:{artifact_id}")
-                    if not row_blockers and not duplicate_reference and source_root is not None:
-                        destination = trash_root / "<operation-id>" / source_root.name / source_path.relative_to(source_root)
+                    if not backup_absent:
+                        if (_paths_overlap(source_path, trash_root)
+                                or any(_paths_overlap(root, trash_root) for root in roots)):
+                            row_blockers.append(f"unsafe_trash_root:{artifact_id}")
+                        if not _same_volume(source_path, trash_root):
+                            row_blockers.append(f"cross_volume_artifact:{artifact_id}")
+                        try:
+                            capacity_root = _existing_ancestor(trash_root)
+                            if capacity_root is None:
+                                raise OSError("trash root has no accessible existing ancestor")
+                            if shutil.disk_usage(capacity_root).free < int(row["byte_size"]):
+                                row_blockers.append(f"insufficient_trash_space:{artifact_id}")
+                        except OSError:
+                            row_blockers.append(f"trash_space_unavailable:{artifact_id}")
+                        if not row_blockers and not duplicate_reference and source_root is not None:
+                            destination = trash_root / "<operation-id>" / source_root.name / source_path.relative_to(source_root)
             elif state in {"missing", "deleted"}:
                 # A Catalog state is not authority to ignore a physical
                 # locator.  An interrupted/manual cleanup can leave the ZIP
@@ -1548,8 +1685,8 @@ class WorkDeletionPreviewService:
                 source_device=source_device, source_inode=source_inode,
                 byte_size=int(row["byte_size"]), sha256=str(row["sha256"]), actual_byte_size=actual_size,
                 actual_sha256=actual_hash,
-                move_eligible=not row_blockers and state == "present" and not duplicate_reference,
-                blockers=tuple(row_blockers),
+                move_eligible=not row_blockers and state == "present" and not backup_absent and not duplicate_reference,
+                blockers=tuple(row_blockers), backup_absent=backup_absent,
             ))
             if started is not None:
                 _preview_checkpoint(progress, cancel, "artifacts", completed, total, started)
@@ -1747,7 +1884,7 @@ def _path_identity(path: Path) -> str:
 
 
 def _root_identities(*roots: Path) -> tuple[tuple[str, str, int | None], ...]:
-    labels = ("library", "status", "trash", "history")
+    labels = ("library", "status", "trash", "history", "reimport-backup")
     result: list[tuple[str, str, int | None]] = []
     for label, root in zip(labels, roots, strict=True):
         device: int | None = None
@@ -2118,7 +2255,19 @@ def _restore_intents(intents: list[dict[str, Any]]) -> None:
             raise WorkDeletionApplyError(f"rollback lost both source and destination: {source}")
 
 
-def _watchlist_non_target_snapshot(path: Path, work_key: str) -> tuple[Any, ...] | None:
+def _target_matches(target: WatchlistTarget, work_key: str, target_key: str | None) -> bool:
+    return target.work_key == work_key and (target_key is None or target.key == target_key)
+
+
+def _delete_watchlist_targets(path: Path, work_key: str, target_key: str | None, revision: str) -> None:
+    service = WatchlistService(path)
+    if target_key is None:
+        service.delete_work_targets_and_archive_state(work_key, expected_revision=revision)
+    else:
+        service.delete_work_targets_and_archive_state(work_key, target_key=target_key, expected_revision=revision)
+
+
+def _watchlist_non_target_snapshot(path: Path, work_key: str, target_key: str | None = None) -> tuple[Any, ...] | None:
     if not path.is_file():
         return None
     try:
@@ -2131,8 +2280,8 @@ def _watchlist_non_target_snapshot(path: Path, work_key: str) -> tuple[Any, ...]
             target.enabled, repr(target.discovery_scope), target.archive_order,
             repr(target.archive_segments),
         )
-        for target in document.targets if target.work_key != work_key
-    ) + (tuple(key for key in document.archived_work_keys if key != work_key),)
+        for target in document.targets if not _target_matches(target, work_key, target_key)
+    ) + (tuple(key for key in document.archived_work_keys if target_key is not None or key != work_key),)
 
 
 def _catalog_non_target_fingerprint(path: Path, plan: WorkDeletionPlan) -> str | None:
@@ -2183,7 +2332,9 @@ def _verify_final_state(
             raise WorkDeletionApplyError(f"final move hash mismatch: {destination}")
         if intent.get("device") is None or _file_identity(destination) != (intent["device"], intent["inode"]):
             raise WorkDeletionApplyError(f"final move strong identity mismatch: {destination}")
-    if plan.work_id is not None and _catalog_commit_state(catalog, plan.work_id, plan.catalog_fingerprint) != "deleted":
+    if not all(_verified_absent_backup(Path(path)) for path in _absent_backup_paths(plan)):
+        raise WorkDeletionApplyError("final reimport backup state changed during deletion")
+    if _apply_catalog_state(catalog, plan) != ("deleted" if plan.catalog_changes else "unchanged"):
         raise WorkDeletionApplyError("final Catalog deletion verification failed")
     if catalog_non_target_before is not None and _catalog_non_target_fingerprint(catalog, plan) != catalog_non_target_before:
         raise WorkDeletionApplyError("non-target Catalog rows changed during deletion")
@@ -2199,12 +2350,36 @@ def _verify_final_state(
         raise WorkDeletionApplyError("final Watchlist is missing")
     if watchlist.exists():
         document = WatchlistService(watchlist).read_document()
-        if any(target.work_key == plan.work_key for target in document.targets) or plan.work_key in document.archived_work_keys:
+        if (any(_target_matches(target, plan.work_key, plan.target_key) for target in document.targets)
+                or (plan.target_key is None and plan.work_key in document.archived_work_keys)):
             raise WorkDeletionApplyError("final Watchlist deletion verification failed")
-        if _watchlist_non_target_snapshot(watchlist, plan.work_key) != watchlist_non_target_before:
+        if _watchlist_non_target_snapshot(watchlist, plan.work_key, plan.target_key) != watchlist_non_target_before:
             raise WorkDeletionApplyError("non-target Watchlist changed during deletion")
         if watchlist_after is None or _watchlist_fact(watchlist) != watchlist_after:
             raise WorkDeletionApplyError("final Watchlist bytes changed after verification")
+
+
+def _verified_absent_backup(path: Path) -> bool:
+    if not path.is_absolute() or _raw_path_unsafe(str(path), path.parent):
+        return False
+    # A regular parent directory can prove absence. A non-directory or
+    # unreadable ancestor is a locator error.
+    for candidate in (path, *path.parents):
+        try:
+            mode = candidate.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return candidate != path and stat.S_ISDIR(mode)
+    return False
+
+
+def _absent_backup_paths(plan: WorkDeletionPlan) -> list[str]:
+    return [
+        artifact.source_path for artifact in plan.artifacts
+        if artifact.backup_absent and artifact.source_path is not None
+    ]
 
 
 def _move_intents(plan: WorkDeletionPlan) -> list[dict[str, Any]]:
@@ -2259,6 +2434,23 @@ def _move_no_clobber(source: Path, destination: Path, size: int | None, digest: 
         raise WorkDeletionApplyError(f"move destination hash mismatch: {destination}")
     if device is not None and inode is not None and _file_identity(destination) != (device, inode):
         raise WorkDeletionApplyError(f"move destination strong identity mismatch: {destination}")
+
+
+def _apply_catalog_state(path: Path, plan: WorkDeletionPlan) -> str:
+    if plan.work_id is None:
+        if plan.target_key is None or (plan.catalog_fingerprint == "missing" and not path.exists()):
+            return "unchanged"
+        payload = _catalog_payload(path)
+        return "unchanged" if payload is not None and _sha256_json(payload) == plan.catalog_fingerprint else "other"
+    if plan.target_key is None:
+        return _catalog_commit_state(path, plan.work_id, plan.catalog_fingerprint)
+    payload = _catalog_payload(path)
+    if payload is None:
+        return "other"
+    current = _sha256_json(payload)
+    if current == plan.catalog_fingerprint:
+        return "before" if plan.catalog_changes else "unchanged"
+    return "deleted" if current == plan.catalog_after_fingerprint else "other"
 
 
 def _catalog_commit_state(path: Path, work_id: int, before_fingerprint: str) -> str:
@@ -2368,6 +2560,26 @@ def _catalog_payload(path: Path) -> dict[str, list[dict[str, Any]]] | None:
         return None
 
 
+def _plan_record_ids(plan: WorkDeletionPlan) -> dict[str, tuple[int, ...]]:
+    return {
+        "items": plan.item_ids, "sources": plan.source_ids, "source_targets": plan.source_target_ids,
+        "crawl_runs": plan.crawl_run_ids, "artifacts": plan.artifact_ids,
+    }
+
+
+def _key_catalog_after_payload(payload, work_id, record_ids, evidence_keys):
+    result = dict(payload)
+    for table, ids in record_ids.items():
+        result[table] = [row for row in payload[table] if row["id"] not in ids]
+    for table in ("discovery_inventory_positions", "discovery_inventory_evidence"):
+        result[table] = [row for row in payload[table] if row["discovery_key"] not in evidence_keys]
+    result["acquisition_scope_sync"] = [
+        dict(row, status="stale") if row["work_id"] == work_id else row
+        for row in payload["acquisition_scope_sync"]
+    ]
+    return result
+
+
 def _catalog_after_payload(payload: dict[str, list[dict[str, Any]]], work_id: int) -> dict[str, list[dict[str, Any]]]:
     work_ids = {work_id}
     item_ids = {int(row["id"]) for row in payload["items"] if int(row["work_id"]) in work_ids}
@@ -2405,8 +2617,13 @@ def _catalog_after_payload(payload: dict[str, list[dict[str, Any]]], work_id: in
 
 def _recovery_catalog_state(catalog: Path, manifest: dict[str, Any], operation_dir: Path, work_id: int | None) -> str:
     before = manifest.get("catalog_before")
+    target_key = manifest.get("target_key")
     if work_id is None:
-        return "absent" if before is None and not catalog.exists() else ("before" if before == _file_fact(catalog) else "other")
+        if before is None and not catalog.exists():
+            return "absent"
+        if before != _file_fact(catalog):
+            return "other"
+        return "absent" if target_key is not None else "before"
     backup = operation_dir / "catalog-before.sqlite"
     backup_fact = manifest.get("catalog_backup")
     if backup.is_file() and not isinstance(backup_fact, dict):
@@ -2418,6 +2635,22 @@ def _recovery_catalog_state(catalog: Path, manifest: dict[str, Any], operation_d
     before_payload = _catalog_payload(backup)
     current_payload = _catalog_payload(catalog)
     if before_payload is not None and current_payload is not None:
+        if target_key is not None:
+            expected_before = manifest.get("catalog_expected_fingerprint")
+            if _sha256_json(before_payload) != expected_before:
+                return "other"
+            graph = WorkDeletionPreviewService._read_catalog(
+                backup, manifest["work_key"], (target_key, manifest["target_site"]),
+            )
+            after = graph.get("after_fingerprint")
+            if (graph["graph_blockers"] or graph["work_id"] != work_id
+                    or after != manifest.get("catalog_after_fingerprint")):
+                return "other"
+            if current_payload == before_payload:
+                # A key with no Catalog changes uses the Watchlist replace
+                # as the cutover, just like an operation without a Catalog.
+                return "absent" if after == expected_before else "before"
+            return "deleted" if _sha256_json(current_payload) == after else "other"
         if current_payload == before_payload:
             return "before"
         if current_payload == _catalog_after_payload(before_payload, work_id):
@@ -2447,12 +2680,18 @@ def _recovery_manifest_missing_fields(manifest: dict[str, Any]) -> tuple[str, ..
     for name in ("operation_id", "phase", "work_key", "plan_token", "catalog_path", "watchlist_path", "operation_namespace", "active_marker"):
         if name in manifest and not isinstance(manifest[name], str):
             missing.append(name)
+    if manifest.get("target_key") is not None:
+        for name in ("target_key", "target_site"):
+            if not isinstance(manifest.get(name), str) or not manifest[name].strip():
+                missing.append(name)
+        if manifest.get("work_id") is not None and not isinstance(manifest.get("catalog_after_fingerprint"), str):
+            missing.append("catalog_after_fingerprint")
     if "intents" in manifest and not isinstance(manifest["intents"], list):
         missing.append("intents")
     return tuple(dict.fromkeys(missing))
 
 
-def _expected_watchlist_bytes(before_path: Path, work_key: str) -> bytes | None:
+def _expected_watchlist_bytes(before_path: Path, work_key: str, target_key: str | None = None) -> bytes | None:
     if not before_path.is_file():
         return None
     try:
@@ -2464,8 +2703,8 @@ def _expected_watchlist_bytes(before_path: Path, work_key: str) -> bytes | None:
         content = original.decode("utf-8")
         targets = service._load_content(content)
         archived = service._cached_document[2] if service._cached_document else ()
-        desired_targets = [target for target in targets if target.work_key != work_key]
-        desired_archived = tuple(key for key in archived if key != work_key)
+        desired_targets = [target for target in targets if not _target_matches(target, work_key, target_key)]
+        desired_archived = archived if target_key is not None else tuple(key for key in archived if key != work_key)
         patched = content
         if desired_targets != targets:
             patched = service._patch_existing_yaml(patched, targets, desired_targets)
@@ -2498,7 +2737,11 @@ def _recovery_watchlist_state(path: Path, manifest: dict[str, Any], operation_di
         snapshot_fact = _file_fact(after_path)
         if snapshot_fact is None or any(snapshot_fact.get(key) != after_fact.get(key) for key in ("size", "sha256")):
             return "other"
-    expected = after_path.read_bytes() if after_path.is_file() else _expected_watchlist_bytes(before_path, work_key)
+    target_key = manifest.get("target_key")
+    expected = (
+        after_path.read_bytes() if after_path.is_file() and target_key is None
+        else _expected_watchlist_bytes(before_path, work_key, target_key)
+    )
     return "deleted" if expected is not None and path.read_bytes() == expected else "other"
 
 
@@ -2513,7 +2756,10 @@ def _restore_watchlist_before(path: Path, manifest: dict[str, Any], operation_di
     WatchlistService(path)._atomic_write(content)
 
 
-def _watchlist_commit_state(path: Path, work_key: str, before: dict[str, Any] | None, before_non_target: tuple[Any, ...] | None) -> str:
+def _watchlist_commit_state(
+    path: Path, work_key: str, before: dict[str, Any] | None,
+    before_non_target: tuple[Any, ...] | None, target_key: str | None = None,
+) -> str:
     if not path.is_file():
         return "unchanged" if before is None else "other"
     try:
@@ -2521,9 +2767,10 @@ def _watchlist_commit_state(path: Path, work_key: str, before: dict[str, Any] | 
         if current == before:
             return "unchanged"
         document = WatchlistService(path).read_document()
-        if any(target.work_key == work_key for target in document.targets) or work_key in document.archived_work_keys:
+        if (any(_target_matches(target, work_key, target_key) for target in document.targets)
+                or (target_key is None and work_key in document.archived_work_keys)):
             return "unchanged"
-        return "deleted" if _watchlist_non_target_snapshot(path, work_key) == before_non_target else "other"
+        return "deleted" if _watchlist_non_target_snapshot(path, work_key, target_key) == before_non_target else "other"
     except (OSError, TypeError, ValueError):
         return "other"
 

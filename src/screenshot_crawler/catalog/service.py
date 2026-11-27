@@ -217,6 +217,43 @@ class CatalogService:
             actual_non_target = _catalog_non_target_fingerprint(connection, tables, work_id)
             if actual_non_target != expected_non_target_fingerprint:
                 raise CatalogError("Catalog non-target rows changed during Work deletion")
+    def delete_discovery_key_records(
+        self,
+        work_id: int,
+        key: str,
+        record_ids: Mapping[str, Collection[int]],
+        evidence_keys: Collection[str],
+        *,
+        expected_fingerprint: str,
+        expected_after_fingerprint: str,
+    ) -> None:
+        """Commit the key-scoped deletion plan and verify the exact after state."""
+        dependency_order = ("artifacts", "crawl_runs", "source_targets", "sources", "items")
+        tables = (
+            "works", "items", "sources", "source_targets", "crawl_runs", "artifacts",
+            "quota_resource_states", "acquisition_scope_sync",
+            "discovery_inventory_evidence", "discovery_inventory_positions",
+        )
+        if set(record_ids) != set(dependency_order) or set(evidence_keys) - {key}:
+            raise CatalogError("Invalid discovery-key deletion plan")
+        with self._connection(initialize_schema=False) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if _catalog_row_fingerprint(connection, tables) != expected_fingerprint:
+                raise CatalogError("Catalog changed since key deletion preview")
+            for evidence_key in evidence_keys:
+                connection.execute("DELETE FROM discovery_inventory_positions WHERE discovery_key = ?", (evidence_key,))
+                connection.execute(
+                    "DELETE FROM discovery_inventory_evidence WHERE discovery_key = ? AND work_id = ?",
+                    (evidence_key, work_id),
+                )
+            for table in dependency_order:
+                connection.executemany(f"DELETE FROM {table} WHERE id = ?", ((row_id,) for row_id in record_ids[table]))
+            self._mark_acquisition_scope_stale(connection, work_id)
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise CatalogError("Catalog foreign-key check failed after key deletion")
+            if _catalog_row_fingerprint(connection, tables) != expected_after_fingerprint:
+                raise CatalogError("Catalog differs from the previewed key deletion result")
+
     # Work API ---------------------------------------------------------
 
     def create_work(self, work: WorkInput | Mapping[str, Any] | None = None, **fields: Any) -> Work:

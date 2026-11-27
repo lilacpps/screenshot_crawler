@@ -82,7 +82,11 @@ file identity/size/mtimeと、status解析に使ったbytesのSHAを照合する
 再検証し、previewのhash cacheを引き継がない。Qt非依存のprogress callback/cancel tokenを
 GUIのqueued signalへ接続し、中止したpreviewはPlan/tokenを公開しない。
 
-Work単位の完全削除はRunbook `runbooks/work-deletion/` に従う共通Serviceとして実装済みである。`WorkDeletionPreviewService` はCatalog v7の全依存、Watchlist、Artifact/status/ZIP、全bound management store、active markerをread-onlyで検証し、CLIとWindows GUIは同じcanonical Plan/tokenをApplyへ渡す。CLIは `work delete --work-key KEY --dry-run|--apply --json` と明示的な `recover` / `bind` を提供し、GUIはWork行だけのコンテキストメニューから確認ダイアログを開く。通常のDiscovery、Batch、Capture、Watchlist編集、archive orderingの意味は変更しない。
+Work単位の完全削除はRunbook `runbooks/work-deletion/` に従う共通Serviceとして実装済みである。`WorkDeletionPreviewService` はCatalog v7の全依存、Watchlist、Artifact/status/ZIP、全bound management store、active markerをread-onlyで検証し、CLIとWindows GUIは同じcanonical Plan/tokenをApplyへ渡す。CLIは `work delete --work-key KEY --dry-run|--apply --json` と明示的な `recover` / `bind` を提供し、GUIはWork行または登録済みkey行のコンテキストメニューから確認ダイアログを開く。通常のDiscovery、Batch、Capture、Watchlist編集、archive orderingの意味は変更しない。
+Watchlist key行とCLI `work delete --key KEY` は同じServiceに選択keyを渡す。Planは選択keyとCatalogの
+削除前・削除後fingerprintを保持し、Applyは同じ排他・復旧手順で対象行だけを削除する。
+復旧時はCatalogバックアップから選択keyの削除後状態を再計算し、いずれの状態かを照合する。
+`reimport-backup` は別のZIP rootとして、通常の所有・path・hash・ファイルID検査を通ったZIPを退避する。
 
 実装時はcanonical Catalog pathのSHA-256で分離したCatalog固有namespace内のdurable deletion marker、sealed management-store binding registry、短時間admission lockをqueue/start/Discovery/registrationの共通gateとして扱い、任意trash rootだけに未完了状態を置かない。標準management DBだけではcustom storeを証明できないため、registry欠落・未sealed・未知path・読取不能はfail-closedとする。初回導入は全既知storeを明示bindしてからsealedにするbootstrap/migration操作を必要とする。admission lockは通常workerのCatalogJobLockと分離し、既存の実行中queue登録を拒否しない。Delete Applyだけがadmission lockを保持し、その内側でCatalog lock取得後にWatchlist edit lockを同じ順序で保持する。冗長FK（CrawlRunのitem/source/target、Artifactのitem/run）のWork整合性を検証する。詳細な削除順、path alias/reparse/hardlinkのfail-closed条件、failure matrixは [work-deletion Stage 00](../runbooks/work-deletion/00-contract/README.md) に記録する。
 

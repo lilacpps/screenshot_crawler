@@ -1060,7 +1060,9 @@ unexpected, broken, missing, or ambiguous artifacts. Its report is
 `output/hanayume-yona-recrawl-dry-run-20261018.txt`; no real apply was performed.
 
 Adding `--apply` moves each selected ZIP to `output/reimport-backup/<timestamp>/`, updates its
-Artifact locator, and marks the Item pending. Prior runs/artifacts and source/work access state
+Artifact locator, and marks the Item pending. Work/key deletion can stage the recorded ZIP
+from this backup root. If the recorded backup is absent, its preview shows a warning and can
+remove the stale Catalog record during the selected deletion. Prior runs/artifacts and source/work access state
 are retained. Merely resetting status would leave the existing ZIP at its destination and can
 cause a packaging name collision. Normal Batch, without `--grant-only`, performs the later
 recrawl. Its `--site hanayume` scope includes other pending Hanayume Items; `--work` is supported

@@ -472,23 +472,23 @@ failed attempt is retained, not a monolithic pass. Operational stores were not
 test stores. Details/source hashes/review are recorded separately in PROGRESS.
 
 
-## Work deletion (Stage 04, 2026-11-14)
+## Work and Watchlist key deletion
 
 Work deletion is implemented as a common, Qt-free `WorkDeletionPreviewService`
 surface with explicit CLI and Windows Qt entry points. `work delete --work-key`
-supports JSON dry-run and apply; `recover` and `bind` remain explicit
+and `work delete --key` support JSON dry-run and apply. `recover` and `bind` remain explicit
 subcommands. The plan reports authoritative Work title, all `(site,
 external_id)` keys, complete graph counts, ZIP/byte totals, roots, blockers,
 warnings, operation ID and manifest. Non-ready or uncertain operations are
 blocked/nonzero; no browser, quota, or live-site access is involved.
 
-The archive Work context menu opens a separate QRunnable-backed dialog. Preview
+The Work and registered key context menus open a QRunnable-backed dialog. Preview
 is read-only and confirmation is required before Apply. Paths are resolved to
 absolute values when the owner/worker is constructed, so a later CWD change
 cannot redirect the operation. GUI reload/close/edit/job actions remain busy-
-guarded, and a successful DONE result reloads Inventory so the Work row
-disappears. Defaults match the existing isolated packaging roots
-(`output/Books`, `output/Books-history`, `output/crawl-status`, `output/trash/work-deletion`); custom
+guarded, and a successful DONE result reloads Inventory. Defaults include
+`output/Books`, `output/Books-history`, `output/reimport-backup`,
+`output/crawl-status`, and `output/trash/work-deletion`. Custom
  roots are explicit. Stage04 verification uses only temporary Catalog,
  Watchlist, management DB, ZIP/status and Qt fixtures; independent Stage04
  review is BLOCKING-0 approved. No real deletion was performed.
@@ -4178,19 +4178,36 @@ Applyにはcancelを伝播せず、実行中のcloseを拒否する。完了済�
 診断は約1.99秒（18,952 Artifact）であり、ZIP/statusを含む総preview時間の保証ではない。
 最終件数と独立レビュー結果は `runbooks/work-deletion/PROGRESS.md` の性能改善記録を参照。
 
-Work単位の完全削除は `WorkDeletionPreviewService` と共通CLI/Windows GUI surfaceとして実装済みである。`work_key → work_id` をauthorityにCatalog v7の全依存（Items/Sources/Targets/CrawlRuns/全Artifacts/quota/scope/Discovery evidence）を検証し、Watchlist targets/archived、status、ZIP locator、全bound management store、active markerを同じcanonical Plan/tokenへ束ねる。CLIは `work delete --work-key KEY --dry-run|--apply --json` と明示的な `recover` / `bind` を提供し、GUIはWork行だけのコンテキストメニューからQRunnable preview/confirmation/applyを行う。title、全site key、Item/Run/Artifact、ZIP/byte数、root、blockerを表示し、未知状態や途中不明はBLOCKED/RECOVERY_REQUIREDで停止する。
+Work単位の完全削除は `WorkDeletionPreviewService` と共通CLI/Windows GUI surfaceとして実装済みである。`work_key → work_id` をauthorityにCatalog v7の全依存（Items/Sources/Targets/CrawlRuns/全Artifacts/quota/scope/Discovery evidence）を検証し、Watchlist targets/archived、status、ZIP locator、全bound management store、active markerを同じcanonical Plan/tokenへ束ねる。CLIは `work delete --work-key KEY --dry-run|--apply --json`、`work delete --key KEY --dry-run|--apply --json` と明示的な `recover` / `bind` を提供し、GUIはWork行の「作品を削除…」と登録済みkey行の「このkeyを削除…」からQRunnable preview/confirmation/applyを行う。title、全site key、Item/Run/Artifact、ZIP/byte数、root、blockerを表示し、未知状態や途中不明はBLOCKED/RECOVERY_REQUIREDで停止する。
 
-既定rootは `output/Books`、その兄弟の `output/Books-history`、`output/crawl-status`、外側の `output/trash/work-deletion`。previewはCatalog/Watchlist/management/ZIP/statusを変更せず、Applyはadmission→Catalog→Watchlist lock、fresh preview、verified backup、per-file intent/strong identity、Catalog transaction内non-target fingerprint、Watchlist CAS、durable manifestを再検証する。commit前は検証済みrollback、commit後やunknown/tamperはroll-forward/RECOVERY_REQUIRED。物理電断耐性と非Windows no-replace renameは保証しない。削除Apply/復旧の受入は隔離fixtureのみ。本番Catalog/Watchlist/ZIPはread-only previewまで確認し、実データの削除・移動、実サイトアクセスは未実施。
+既定rootは `output/Books`、その兄弟の `output/Books-history` と `output/reimport-backup`、
+`output/crawl-status`、外側の `output/trash/work-deletion`。previewはCatalog/Watchlist/management/ZIP/statusを変更せず、Applyはadmission→Catalog→Watchlist lock、fresh preview、verified backup、per-file intent/strong identity、Catalog transaction内non-target fingerprint、Watchlist CAS、durable manifestを再検証する。commit前は検証済みrollback、commit後やunknown/tamperはroll-forward/RECOVERY_REQUIRED。物理電断耐性と非Windows no-replace renameは保証しない。削除Apply/復旧の受入は隔離fixtureのみ。本番Catalog/Watchlist/ZIPはread-only previewまで確認し、実データの削除・移動、実サイトアクセスは未実施。
 
 履歴ZIP対応（2026-11-18）: `preview(history_root=...)` / CLI `--history-root`を追加。
 省略時は固定済みLibrary名に`-history`を付けた兄弟を使用し、custom Libraryから実データへfallbackしない。
-GUIも構築時に履歴rootを絶対pathへ固定し、previewに渡す。4 rootのidentityをtokenへ含め、
+GUIも構築時に履歴rootを絶対pathへ固定し、previewに渡す。5 rootのidentityをtokenへ含め、
 Applyは同じ履歴rootでfresh previewする。source root同士/trashとの重複と同basenameを拒否。
 全Catalog Artifact参照、所有・size/SHA・strong identity・raw path/reparse/hardlink検証を履歴ZIPにも適用。
 退避先は`<trash>/<operation-id>/Books-history/<履歴相対path>`、通常ZIPは`Books/<通常相対path>`。
 custom rootの場合も元root名を保持する。共通のmove intent/backup/rollback/roll-forward/recoverを使う。
 履歴分離で残された旧status/manifestの位置は推測せず、履歴ZIPはZIP-onlyで退避する。
 通常ZIPの規定status候補検証と全Artifact他Work共有の停止は維持する。
+
+再取得バックアップは `--reimport-backup-root` で変更できる。Catalog locatorの正規化、root内所属、
+他対象による参照、size/SHA、ファイルIDを確認し、`trash/<operation-id>/reimport-backup/<相対パス>` に
+移す。退避はZIP単位で、statusは通常LibraryのZIPにだけ対応する。検証できた不在は
+`reimport_backup_missing:<artifact_id>` と表示し、記録のみ削除する。不在はApplyと復旧で再確認する。
+
+key単位の削除はWatchlistの完全一致keyからWork/siteを解決する。CatalogのSourceに保存された
+discovery_key、Work ID、siteで所属を確定し、専属のItem、Source/Target/Run/Artifact、当該keyの
+Discovery evidence/positionsを対象とする。共有Item/ZIP、選択siteでkeyが未記録のSource、所属不一致は
+停止する。Work、他key、Workのarchive設定、Quota履歴は残り、既存scope syncはstaleになる。
+最後のkeyを削除した場合もWork行はCatalogに残る。
+Catalogの削除前・削除後fingerprintをtransactionで検証し、復旧時はバックアップから削除後状態を再計算する。
+隔離fixtureで実行・rollback・roll-forwardを検証した。暁のヨナの読み取り専用previewでは
+ピッコマのkeyに562 ZIPを選択し、Work全体では実在する851 ZIPと不在の再取得バックアップ20件を確認した。
+同一Catalogの実行中ジョブが終了した後のpreviewでは、どちらも停止理由なし。
+実データへの適用は行っていない。
 
 起動側PID再利用対応（2026-11-18）: Controllerは開始gateのgoより前にtoken/PID/OS creation identityを
 `launcher.identity`へfsync+atomic replaceする。保存失敗は既存startup barrier失敗と同じ中断処理。

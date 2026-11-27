@@ -251,8 +251,9 @@ class WatchlistService:
         work_key: str,
         *,
         expected_revision: str,
+        target_key: str | None = None,
     ) -> WatchlistSnapshot:
-        """Atomically remove every target and archived marker for one Work.
+        """Atomically remove one key, or every target and archived marker for a Work.
 
         The complete document is CAS-checked while holding the normal
         Watchlist edit lock.  Target comments, unknown keys and line endings
@@ -263,8 +264,13 @@ class WatchlistService:
             original = self._content_for_revision(expected_revision)
             current_targets = self._load_content(original)
             current_archived = self._cached_document[2] if self._cached_document else ()
-            desired_targets = [target for target in current_targets if target.work_key != work_key]
-            desired_archived = tuple(key for key in current_archived if key != work_key)
+            desired_targets = [
+                target for target in current_targets
+                if target.work_key != work_key or (target_key is not None and target.key != target_key)
+            ]
+            desired_archived = current_archived if target_key is not None else tuple(
+                key for key in current_archived if key != work_key
+            )
             if desired_targets == current_targets and desired_archived == current_archived:
                 return WatchlistSnapshot(tuple(current_targets), current_archived, self._content_digest(original))
             patched = original

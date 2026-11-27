@@ -61,13 +61,20 @@ Watchlist、ZIP/status、管理DBを書き換えません。確認チェック�
 無効です。処理はQt workerで実行され、画面を閉じてもmanifestを成功扱いにせず、完了後は
 Inventoryを再読込します。
 
+作品ツリーで登録済みのkey行を右クリックして「このkeyを削除…」を選ぶと、選択したkeyの
+登録、取得履歴、ZIPを対象にプレビューします。Workと同じ作品の他のkeyは残ります。
+ItemやZIPを別keyと共有している場合は停止します。
+
 CLIでも同じServiceを使用します（CDP、ネットワーク、Quota消費はありません）。既定rootは
-既存packagingと同じ`output/Books`・`output/crawl-status`、退避先は両者の外側の
-`output/trash/work-deletion`です。custom rootは明示指定してください。
+既存packagingと同じ`output/Books`・`output/crawl-status`、履歴ZIPは `output/Books-history`、再取得バックアップは `output/reimport-backup` です。
+退避先は `output/trash/work-deletion/<operation-id>/` です。記録先にない再取得バックアップは
+警告に件数が表示されます。CLIで別の再取得バックアップを指定する場合は `--reimport-backup-root` を使います。
 
 ```powershell
 python -m screenshot_crawler.cli work delete --work-key KEY --dry-run --json
 python -m screenshot_crawler.cli work delete --work-key KEY --apply --json
+python -m screenshot_crawler.cli work delete --key WATCHLIST_KEY --dry-run --json
+python -m screenshot_crawler.cli work delete --key WATCHLIST_KEY --apply --json
 python -m screenshot_crawler.cli work delete recover --operation-id ID --dry-run --json
 python -m screenshot_crawler.cli work delete bind --catalog catalog.sqlite --management output/management/management.sqlite
 ```

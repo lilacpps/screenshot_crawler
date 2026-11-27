@@ -108,8 +108,9 @@ def test_archive_menu_cross_site_restore_restart_and_no_confirmation(window, qt_
     assert work_index(window).isValid()
 
 
+@pytest.mark.parametrize("target_key", [None, "sample-0000"])
 def test_work_delete_context_preview_cancel_isolated_and_apply_reloads(
-    window, qt_app, monkeypatch, tmp_path
+    window, qt_app, monkeypatch, tmp_path, target_key
 ):
     monkeypatch.chdir(tmp_path)
     catalog_path = Path(window.catalog_path)
@@ -122,9 +123,15 @@ def test_work_delete_context_preview_cancel_isolated_and_apply_reloads(
         connection.execute("DELETE FROM crawl_runs")
     catalog_before = catalog_path.read_bytes()
     watchlist_before = watchlist_path.read_bytes()
-    menu = window._archive_context_menu(work_index(window))
-    delete_action = menu.actions()[1]
-    assert delete_action.objectName() == "delete_work_action"
+    if target_key is None:
+        index = work_index(window)
+        action_name = "delete_work_action"
+    else:
+        node = window.model.node_by_key_identity(target_key)
+        index = window.model.index_for_node(node.node_id)
+        action_name = "delete_key_action"
+    menu = window._archive_context_menu(index)
+    delete_action = next(action for action in menu.actions() if action.objectName() == action_name)
     assert delete_action.isEnabled()
     delete_action.trigger()
     menu.deleteLater()
@@ -132,6 +139,9 @@ def test_work_delete_context_preview_cancel_isolated_and_apply_reloads(
     assert dialog is not None
     wait_for(qt_app, lambda: dialog.worker is None)
     assert dialog.plan is not None and dialog.plan.ready, dialog.plan.blockers
+    assert dialog.plan.target_key == target_key
+    if target_key:
+        assert "削除するWatchlist key: sample-0000" in dialog.summary.toPlainText()
     assert not dialog.confirm.isChecked()
     assert not dialog.apply_button.isEnabled()
     dialog.close()
@@ -139,7 +149,7 @@ def test_work_delete_context_preview_cancel_isolated_and_apply_reloads(
     assert watchlist_path.read_bytes() == watchlist_before
     assert not (tmp_path / "output" / "trash").exists()
 
-    window._open_work_deletion("sample-work-0000")
+    window._open_work_deletion("sample-work-0000", target_key=target_key)
     dialog = window._work_deletion_dialog
     assert dialog is not None
     wait_for(qt_app, lambda: dialog.worker is None)
@@ -155,11 +165,14 @@ def test_work_delete_context_preview_cancel_isolated_and_apply_reloads(
             f"window_loading={window._loading} error={window.error_label.text()!r}"
         ) from exc
     wait_for(qt_app, lambda: not window._discovery_busy() and not window._loading)
-    assert CatalogService(window.catalog_path).find_work("sample-work-0000") is None
-    assert not any(
-        node.kind == "work" and node.work_key == "sample-work-0000"
-        for node in window.model._nodes.values()
-    )
+    assert window.model.node_by_key_identity("sample-0000") is None
+    work = CatalogService(window.catalog_path).find_work("sample-work-0000")
+    if target_key is None:
+        assert work is None
+        assert not any(node.kind == "work" and node.work_key == "sample-work-0000" for node in window.model._nodes.values())
+    else:
+        assert work is not None
+        assert window.model.node_by_key_identity("sample-0001") is not None
 
 
 def test_work_delete_busy_disables_other_work_actions_and_close_waits(
