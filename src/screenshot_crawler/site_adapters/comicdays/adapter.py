@@ -59,6 +59,8 @@ def _supported_ticket_rental_term(row: dict[str, object]) -> bool:
 from screenshot_crawler.site_adapters.comicdays.native_capture import (
     COMICDAYS_CAPTURE_HOOK,
     MAX_ROWS,
+    TWO_FRONT_HALF_BACK_LAYOUT,
+    TWO_FRONT_HALF_BACK_MODE,
     TWO_FRONT_SERIES_LIKE_LAYOUT,
     TWO_FRONT_SERIES_LIKE_MODE,
     VISIBLE_SPREAD_ELEMENT,
@@ -70,13 +72,14 @@ from screenshot_crawler.site_adapters.comicdays.native_capture import (
 
 _FORBIDDEN = re.compile(r"(?:購入|ポイント|チケット|レンタル|ログイン|会員登録|purchase|point|ticket|rental|login)", re.IGNORECASE)
 _DUMMY_FRONT_FULL_BACK = "dummy-front-full-back"
-_STRICT_PREFIX_MODES = {_DUMMY_FRONT_FULL_BACK, TWO_FRONT_SERIES_LIKE_MODE}
+_STRICT_PREFIX_MODES = {_DUMMY_FRONT_FULL_BACK, TWO_FRONT_HALF_BACK_MODE, TWO_FRONT_SERIES_LIKE_MODE}
 _FRONT_PREFIX_FIRST_SLIDER = {
     "dummy-single": 2,
     "two-front-double": 3,
     "dummy-front-double": 2,
     "dummy-two-front-single": 2,
     _DUMMY_FRONT_FULL_BACK: 2,
+    TWO_FRONT_HALF_BACK_MODE: 3,
     TWO_FRONT_SERIES_LIKE_MODE: 3,
 }
 
@@ -1348,6 +1351,10 @@ class ComicDaysAdapter(SiteAdapter):
             backFull: area => isBackFull(area.children[0]), backHalf: area => isBackHalf(area.children[0]),
             seriesLike: isSeriesLikeArea, ad: area => isAd(area.children[0]),
           });
+          const twoFrontHalfBack = (${TWO_FRONT_HALF_BACK_LAYOUT})(areas, sliderLast, colophonIndex, {
+            front: area => isFrontLink(area.children[0]), body: isBodyAreaShell,
+            back: area => isBackHalf(area.children[0]), ad: area => isAd(area.children[0]),
+          });
           const twoFrontBodyEnd = colophonIndex - 4;
           const twoFrontBodyShell = twoFrontBodyEnd >= 2 &&
             areas.slice(2, twoFrontBodyEnd + 1).every(isBodyAreaShell);
@@ -1409,10 +1416,11 @@ class ComicDaysAdapter(SiteAdapter):
               [...back.children].filter(isLegacyBack).length === 1 &&
               [...ad.children].filter(isAd).length === 1 && isColophon(colophon);
           };
-          const layout = twoFrontSeriesLike || layouts.find(layoutFor) || null;
+          const exactSpreadLayout = twoFrontSeriesLike || twoFrontHalfBack;
+          const layout = exactSpreadLayout || layouts.find(layoutFor) || null;
           // Neighboring tail pages can intersect the viewport while clipped outside the spread.
-          useSpreadVisibility = !!twoFrontSeriesLike || (dummyFrontFullBack && layout?.name === 'front-prefix-tail');
-          const tailVisibility = twoFrontSeriesLike ? visibleSpreadElement : visibleOnScreen;
+          useSpreadVisibility = !!exactSpreadLayout || (dummyFrontFullBack && layout?.name === 'front-prefix-tail');
+          const tailVisibility = exactSpreadLayout ? visibleSpreadElement : visibleOnScreen;
           const backArea = areas[layout?.back];
           const seriesLikeArea = areas[layout?.seriesLike];
           const backFullArea = areas[layout?.backFull];
@@ -1420,12 +1428,15 @@ class ComicDaysAdapter(SiteAdapter):
           const adArea = layout ? areas[layout.ad] : null;
           const colophonArea = layout ? areas[layout.colophon] : null;
           let tailSpreadMatches = false;
-          if (twoFrontSeriesLike) {
-            const expectedVisible = {
+          if (exactSpreadLayout) {
+            // With only a half back link, the last body canvas shares its spread.
+            // The next spread contains the ad and Colophon together.
+            const expectedSpreads = twoFrontSeriesLike ? {
               [sliderLast - 4]: [layout.backFull, layout.backHalf],
               [sliderLast - 2]: [layout.seriesLike, layout.ad],
               [sliderLast]: [layout.colophon],
-            }[sliderNow];
+            } : { [sliderLast - 1]: [layout.ad, layout.colophon] };
+            const expectedVisible = expectedSpreads[sliderNow];
             if (expectedVisible) {
               const visibleIndices = areas.flatMap((area, index) => tailVisibility(area) ? [index] : []);
               tailSpreadMatches = visibleIndices.length === expectedVisible.length &&
@@ -1478,7 +1489,7 @@ class ComicDaysAdapter(SiteAdapter):
               children: [...element.children].slice(0, 8).map(summary),
             })),
              tailVariant: layout?.name || null, tailSpreadMatches,
-             frontPrefixMode: twoFrontSeriesLike?.name || (layout?.name === 'front-prefix-tail' ? frontPrefixMode : null),
+             frontPrefixMode: exactSpreadLayout?.name || (layout?.name === 'front-prefix-tail' ? frontPrefixMode : null),
              colophonVariant: colophonArea ? colophonVariant(colophonArea) : null, colophonShape: colophonArea ? colophonShape(colophonArea) : null, tailIndices: layout ? (twoFrontSeriesLike ||
               (layout.name === 'front-prefix-tail'
               ? {body: layout.body, backFull: layout.backFull, backHalf: layout.backHalf, ad: layout.ad, colophon: layout.colophon}
@@ -1492,6 +1503,8 @@ class ComicDaysAdapter(SiteAdapter):
         }
         """.replace("${VISIBLE_SPREAD_ELEMENT}", VISIBLE_SPREAD_ELEMENT).replace(
             "${TWO_FRONT_SERIES_LIKE_LAYOUT}", TWO_FRONT_SERIES_LIKE_LAYOUT
+        ).replace(
+            "${TWO_FRONT_HALF_BACK_LAYOUT}", TWO_FRONT_HALF_BACK_LAYOUT
         )
         try:
             value = await asyncio.wait_for(
@@ -1757,6 +1770,7 @@ class ComicDaysAdapter(SiteAdapter):
             expected = {
                 "legacy-tail": (last - 3, last - 2) if isinstance(last, int) else None,
                 "leading-area-tail": (last - 2, last - 1) if isinstance(last, int) else None,
+                TWO_FRONT_HALF_BACK_MODE: (last - 3, last - 2) if isinstance(last, int) else None,
             }.get(variant)
             back_item = back[0] if isinstance(back, list) and len(back) == 1 else None
             ad_item = ads[0] if isinstance(ads, list) and len(ads) == 1 else None
@@ -1771,8 +1785,16 @@ class ComicDaysAdapter(SiteAdapter):
                     or (variant == "leading-area-tail" and ad_item.get("iframeCount") == 1
                         and ad_item.get("adContainerCount") == 2)
                 )
+                and (
+                    variant != TWO_FRONT_HALF_BACK_MODE
+                    or observation.get("tailSpreadMatches") is True
+                )
             )
-            expected_colophon = last - 1 if variant == "legacy-tail" and isinstance(last, int) else last
+            expected_colophon = (
+                last - 1
+                if variant in {"legacy-tail", TWO_FRONT_HALF_BACK_MODE} and isinstance(last, int)
+                else last
+            )
         return (
             resources_valid
             and colophon.get("areaIndex") == expected_colophon

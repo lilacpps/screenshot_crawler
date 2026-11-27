@@ -56,6 +56,24 @@ TWO_FRONT_SERIES_LIKE_LAYOUT = """
 }
 """.replace("${TWO_FRONT_SERIES_LIKE_MODE}", TWO_FRONT_SERIES_LIKE_MODE)
 
+# This tail uses the legacy offsets. At slider 1, two front links can be
+# visible with every body canvas unmounted, so identify the ordered area shells.
+TWO_FRONT_HALF_BACK_MODE = "two-front-half-back"
+TWO_FRONT_HALF_BACK_LAYOUT = """
+(areas, last, colophon, checks) => {
+  if (!Number.isInteger(last) || last < 8 || last % 2 !== 0 ||
+      last !== areas.length || colophon !== last - 1) return null;
+  const layout = {
+    name: '${TWO_FRONT_HALF_BACK_MODE}', body: last - 4, back: last - 3, ad: last - 2, colophon,
+  };
+  const fronts = areas.slice(0, 2);
+  if (![...fronts, areas[layout.back], areas[layout.ad]].every(area => area.children.length === 1) ||
+      !fronts.every(checks.front) || !areas.slice(2, layout.back).every(checks.body) ||
+      !checks.back(areas[layout.back]) || !checks.ad(areas[layout.ad])) return null;
+  return layout;
+}
+""".replace("${TWO_FRONT_HALF_BACK_MODE}", TWO_FRONT_HALF_BACK_MODE)
+
 COMICDAYS_CAPTURE_HOOK = r"""
 (() => {
   if (window.__comicDaysProductionCapture) return;
@@ -162,6 +180,10 @@ COMICDAYS_CAPTURE_HOOK = r"""
       backHalf:area=>pageChild(area,isBackHalfPage), seriesLike:isSeriesLikeArea,
       ad:area=>pageChild(area,isSpreadAdPage),
     });
+    const twoFrontHalfBack=(${TWO_FRONT_HALF_BACK_LAYOUT})(areas,last,colophon,{
+      front:isFrontArea, body:isBodyAreaShell, back:area=>pageChild(area,isBackHalfPage),
+      ad:area=>pageChild(area,isSpreadAdPage),
+    });
     const twoFrontBodyEnd=colophon-4;
     const twoFrontBodyShell=twoFrontBodyEnd>=2&&areas.slice(2,twoFrontBodyEnd+1).every(isBodyAreaShell);
     const dummyFrontPrefix=areas.length>3&&isDummyArea(areas[0])&&isFrontArea(areas[1])&&isFrontArea(areas[2])&&
@@ -194,12 +216,12 @@ COMICDAYS_CAPTURE_HOOK = r"""
       isDummyArea(areas[0])&&areas[0].children[0].children.length===0&&areas[1].children.length===1&&isFrontArea(areas[1])&&
       areas.slice(2,last-3).every(isBodyAreaShell)&&areas.slice(last-3,last).every(area=>area.children.length===1)&&
       pageChild(areas[last-3],isBackFullPage)&&pageChild(areas[last-2],isBackHalfPage)&&pageChild(areas[last-1],isSpreadAdPage);
-    const frontPrefixMode=twoFrontSeriesLike?twoFrontSeriesLike.name:dummyTwoFrontSinglePrefix?'dummy-two-front-single':
+    const frontPrefixMode=twoFrontSeriesLike?.name||twoFrontHalfBack?.name||(dummyTwoFrontSinglePrefix?'dummy-two-front-single':
       dummyFrontPrefix?'dummy-single':twoFrontDoublePrefix?'two-front-double':
       dummyFrontDoublePrefix?'dummy-front-double':singleFrontBody?'single-front-body':
-      dummyFrontFullBack?'dummy-front-full-back':null;
+      dummyFrontFullBack?'dummy-front-full-back':null);
     const frontPrefix=frontPrefixMode!==null;
-    const firstBody=twoFrontSeriesLike?2:singleFrontBody?1:
+    const firstBody=(twoFrontSeriesLike||twoFrontHalfBack)?2:singleFrontBody?1:
       (frontPrefixMode==='dummy-single'||frontPrefixMode==='dummy-two-front-single')?3:
       (frontPrefixMode==='two-front-double'||frontPrefixMode==='dummy-front-double'||dummyFrontFullBack)?2:canvasFirst;
     const layouts=Number.isFinite(last)?[
@@ -214,7 +236,7 @@ COMICDAYS_CAPTURE_HOOK = r"""
       if(layout.name==='front-prefix-tail')return layout.frontPrefix===true&&frontPrefix&&layout.body>=firstBody&&layout.body<firstTail&&isBackFullArea(areas[layout.backFull])&&isBackHalfArea(areas[layout.backHalf])&&isAdArea(ad)&&isColophonArea(col);
       return !!areas[layout.body]&&!!areas[layout.back]&&!!ad&&!!col&&layout.body<firstTail&&isLegacyBackArea(areas[layout.back])&&isAdArea(ad)&&isColophonArea(col);
     };
-    const layout=twoFrontSeriesLike||layouts.find(layoutFor)||null;
+    const layout=twoFrontSeriesLike||twoFrontHalfBack||layouts.find(layoutFor)||null;
     const bodyEnd=layout?.body??-1;
     const bodyIndices=layout&&firstBody>=0&&firstBody<=bodyEnd?Array.from({length:bodyEnd-firstBody+1},(_,n)=>firstBody+n):[];
     const visibleBody=bodyIndices.filter(i=>visible(areas[i]));
@@ -222,9 +244,10 @@ COMICDAYS_CAPTURE_HOOK = r"""
     let reason=null;
     if(!layout)reason='unknown_body_layout';
     else if(!Number.isFinite(now)||!Number.isFinite(last)||now<1||now>last)reason='invalid_slider';
-    else if(twoFrontSeriesLike){
+    else if(twoFrontSeriesLike||twoFrontHalfBack){
       if(now===1&&visible(areas[0])&&visible(areas[1])&&!areas.slice(2).some(visible))reason='front_link_prefix';
       else if(now>=3&&now%2===1&&now<=bodyEnd)expected=[now-1,now];
+      else if(twoFrontHalfBack&&now===bodyEnd+1&&visible(areas[layout.back]))expected=[bodyEnd];
       else reason='non_body_slider';
     }
     else if(layout.name==='leading-area-tail'&&frontPrefixMode==='dummy-front-double'&&now===1){reason='front_link_prefix';}
@@ -255,10 +278,10 @@ COMICDAYS_CAPTURE_HOOK = r"""
     if(!reason&&(!expected.every(i=>bodyIndices.includes(i))||new Set(visibleBody).size!==new Set(expected).size||visibleBody.some(i=>!expected.includes(i))))reason='expected_body_area_not_visible_or_extra';
     const rows=[];
     if(!reason){for(const ai of expected){const cs=areas[ai].querySelectorAll('canvas.page-image.js-page-image');if(cs.length!==1){reason=cs.length===0?'body_canvas_missing':'body_canvas_count';break}const value=row(cs[0],areas);if(!value){reason='body_canvas_invisible_or_unsafe';break}value.canvasIndex=allCanvases.indexOf(cs[0]);rows.push(value)}}
-    const prefixLayout=twoFrontSeriesLike!==null||layout?.name==='front-prefix-tail'||(layout?.name==='leading-area-tail'&&(frontPrefixMode==='dummy-front-double'||frontPrefixMode==='dummy-two-front-single'));
+    const prefixLayout=!!(twoFrontSeriesLike||twoFrontHalfBack)||layout?.name==='front-prefix-tail'||(layout?.name==='leading-area-tail'&&(frontPrefixMode==='dummy-front-double'||frontPrefixMode==='dummy-two-front-single'));
     // frontPrefix triggers an initialization click. In singleFrontBody that
     // click would turn past the first body canvas while it is still loading.
-    const canAdvancePrefix=prefixLayout&&!singleFrontBody&&(!(dummyFrontFullBack||twoFrontSeriesLike)||reason==='front_link_prefix');
+    const canAdvancePrefix=prefixLayout&&!singleFrontBody&&(!(dummyFrontFullBack||twoFrontSeriesLike||twoFrontHalfBack)||reason==='front_link_prefix');
     const base={sliderNow:Number.isFinite(now)?now:null,sliderLast:Number.isFinite(last)?last:null,
       colophon:!!areas[colophon]&&visible(areas[colophon]),complete:false,
       expectedAreaIndices:expected,visibleBodyAreaIndices:visibleBody,layoutVariant:layout?.name||null,
@@ -274,6 +297,7 @@ COMICDAYS_CAPTURE_HOOK = r"""
 """
 COMICDAYS_CAPTURE_HOOK = (
     COMICDAYS_CAPTURE_HOOK.replace("${MAX_ROWS}", str(MAX_ROWS))
+    .replace("${TWO_FRONT_HALF_BACK_LAYOUT}", TWO_FRONT_HALF_BACK_LAYOUT)
     .replace("${TWO_FRONT_SERIES_LIKE_LAYOUT}", TWO_FRONT_SERIES_LIKE_LAYOUT)
     .replace("${MAX_SOURCE_BYTES}", str(MAX_SOURCE_BYTES))
     .replace("${VISIBLE_SPREAD_ELEMENT}", VISIBLE_SPREAD_ELEMENT)

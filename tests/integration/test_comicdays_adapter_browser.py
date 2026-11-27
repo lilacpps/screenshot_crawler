@@ -1000,8 +1000,10 @@ async def test_comicdays_dummy_front_double_prefix_skips_only_prefix_and_reaches
           document.querySelector('#viewer-colophon').style.display = 'block';
           document.querySelector('.js-slide-backward').disabled = false;
         }""")
-    adapter.page_change_timeout_ms = 500
+    # A rewind followed by the prefix turn needs two real browser clicks.
+    adapter.page_change_timeout_ms = 2_000
     await adapter.initialize(browser_page)
+    adapter.page_change_timeout_ms = 500
     identity = await adapter.get_content_identity(browser_page)
     assert set(identity.page_id.split(",")) == {"2", "3"}
     assert await browser_page.evaluate("window.prefixForwardClicks") == 1
@@ -1278,6 +1280,114 @@ async def test_comicdays_dummy_front_full_back_rejects_skipped_tail(browser_page
       showSpread(6);
       document.querySelector('.js-slide-forward').onclick = () => showSpread(10);
     }""")
+    identity = await adapter.get_content_identity(browser_page)
+    await adapter.go_next(browser_page)
+    adapter.page_change_timeout_ms = 500
+    with pytest.raises(PageChangeTimeoutError):
+        await adapter.wait_for_change(browser_page, identity)
+    assert await adapter.detect_state(browser_page) is not PageState.END
+
+
+async def _two_front_half_back_page(browser_page, monkeypatch) -> ComicDaysAdapter:
+    adapter = await _single_front_body_page(browser_page, monkeypatch)
+    await browser_page.evaluate("""() => {
+      const root = document.querySelector('.js-viewer-content');
+      const front = document.querySelector('#front-one');
+      const secondFront = front.cloneNode(true);
+      secondFront.id = 'front-two';
+      secondFront.querySelector('a').onclick = front.querySelector('a').onclick;
+      front.after(secondFront);
+      document.querySelector('#back-full').remove();
+      root.style.cssText = 'position:relative;width:640px;height:320px;overflow:hidden';
+      const spreads = {
+        1: ['front-one', 'front-two'], 3: ['body-one', 'body-two'],
+        5: ['body-three', 'body-four'], 7: ['body-five', 'back-half'],
+        9: ['tail-ad', 'viewer-colophon'],
+      };
+      const neighbors = {1: 'body-one', 9: 'back-half'};
+      const geometry = 'position:absolute;top:0;width:300px;height:300px';
+      const now = document.querySelector('.js-viewer-slider-pagenum-now');
+      const backward = document.querySelector('.js-slide-backward');
+      window.showSpread = (slider) => {
+        now.textContent = String(slider);
+        backward.disabled = slider === 1;
+        for (const area of root.children) {
+          const index = spreads[slider].indexOf(area.id);
+          area.style.cssText = index >= 0 ? `${geometry};left:${320 - index * 310}px` :
+            area.id === neighbors[slider] ? `${geometry};left:-260px` : 'display:none';
+          area.firstElementChild?.style.setProperty('width', '300px');
+          area.firstElementChild?.style.setProperty('height', '300px');
+        }
+      };
+      showSpread(1);
+    }""")
+    adapter.page_change_timeout_ms = 2_000
+    return adapter
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+async def test_comicdays_two_front_half_back_preserves_body_and_reaches_end(
+    browser_page, monkeypatch, resumed: bool,
+) -> None:
+    adapter = await _two_front_half_back_page(browser_page, monkeypatch)
+    await browser_page.evaluate("""resumed => {
+      if (resumed) showSpread(9);
+      const bodies = [...document.querySelectorAll('canvas.page-image')].map(canvas => [canvas.parentElement, canvas]);
+      for (const [, canvas] of bodies) canvas.remove();
+      const forward = document.querySelector('.js-slide-forward');
+      const turn = forward.onclick;
+      forward.onclick = () => {
+        turn();
+        for (const [area, canvas] of bodies) {
+          if (area.style.display !== 'none') {
+            setTimeout(() => area.append(canvas), 250);
+          } else {
+            canvas.remove();
+          }
+        }
+      };
+    }""", resumed)
+    await adapter.initialize(browser_page)
+    assert await browser_page.evaluate("window.forwardClicks") == 1
+    for slider, indices in [(3, "2,3"), (5, "4,5"), (7, "6")]:
+        assert await adapter.detect_state(browser_page) is PageState.CONTENT
+        identity = await adapter.get_content_identity(browser_page)
+        assert (identity.page_number, identity.page_id) == (slider, indices)
+        await adapter.go_next(browser_page)
+        await adapter.wait_for_change(browser_page, identity)
+    assert await adapter.detect_state(browser_page) is PageState.END
+    assert await browser_page.evaluate("[window.forwardClicks, window.frontLinkClicks]") == [4, 0]
+
+
+@pytest.mark.parametrize("mutation", [
+    "document.querySelector('#front-two').style.display = 'none'",
+    "document.querySelector('#body-five').append(document.createElement('button'))",
+    "document.querySelector('#back-half img').remove()",
+])
+async def test_comicdays_two_front_half_back_rejects_unproven_prefix(
+    browser_page, monkeypatch, mutation: str,
+) -> None:
+    adapter = await _two_front_half_back_page(browser_page, monkeypatch)
+    await browser_page.evaluate(mutation)
+    adapter.page_change_timeout_ms = 350
+    with pytest.raises(PageChangeTimeoutError):
+        await adapter.initialize(browser_page)
+    assert await browser_page.evaluate("[window.forwardClicks, window.frontLinkClicks]") == [0, 0]
+
+
+@pytest.mark.parametrize("skip_last_body", [False, True])
+async def test_comicdays_two_front_half_back_requires_last_body_and_visible_terminal_pair(
+    browser_page, monkeypatch, skip_last_body: bool,
+) -> None:
+    adapter = await _two_front_half_back_page(browser_page, monkeypatch)
+    await adapter.initialize(browser_page)
+    await browser_page.evaluate("""skipLastBody => {
+      showSpread(skipLastBody ? 5 : 7);
+      document.querySelector('.js-slide-forward').onclick = () => {
+        showSpread(9);
+        if (!skipLastBody) document.querySelector('#tail-ad').style.display = 'none';
+      };
+    }""", skip_last_body)
     identity = await adapter.get_content_identity(browser_page)
     await adapter.go_next(browser_page)
     adapter.page_change_timeout_ms = 500

@@ -1007,6 +1007,27 @@ front link and uses `now-1, now` to select later two-area body spreads.
 The `dummy-front-full-back` form selects `now, now+1` at even body sliders and
 keeps the last single body area beside the full back link. Its known tail is
 the half back link and ad at `last-2`, followed by the Colophon at `last`.
+The `two-front-half-back` form has two full front links at slider 1, a
+contiguous odd body run, one half back link, an ad and the Colophon. The
+advertised even slider count equals the area count. The validated forward
+control advances once to the first ready body pair at slider 3. Later body
+sliders advance by two and select areas `now-1, now` until the single final
+body area beside the half back link at `last-3`. The next spread at `last-1`
+must visibly contain the validated ad and Colophon together before `END`.
+Empty body shells preserve the layout while canvases are lazily mounted.
+Clipping-aware visibility excludes neighbors, and a missing or skipped spread
+fails within the existing bounds. The ordinary direct crawl and Batch use
+this form with their existing CLI/configuration and output format.
+
+Shared-CDP verification on 2026-11-28 confirmed sliders `1 → 3 → 5 → 7 → 9`
+for Home Room Special (item 59193, source 59500). The episode was live-free.
+The production direct crawl reached `END`, and the isolated ZIP contained
+five readable JPEG entries with valid CRCs and a matching completion status.
+The normal Batch and its Catalog were outside this verification run.
+Comic DAYS Unit and browser Integration passed 474 cases with zero skips.
+The new browser cases cover rewind, lazy canvas mounting, clipped neighbors,
+malformed layouts, missing ad visibility and a skipped final body spread.
+
 Terminal state requires a completed forward
 transition to the visible colophon with no active body canvas. URL changes are
 reported as `NEXT_CONTENT`. Render readiness is tracked separately from native
@@ -1021,8 +1042,9 @@ timeout. The same monotonic deadline covers viewer observation, control
 inspection/clicks, transition waits, and final readiness; initialization cannot
   return while the slider is later than position 1 for ordinary layouts or before
   the first body slider for the front-prefix-tail layout. The `dummy-single`
-  form normalizes to slider 2. The `two-front-double` and `dummy-front-full-back`
-  forms normalize to their two-area first spreads at sliders 3 and 2, respectively.
+  form normalizes to slider 2. The `two-front-double` and `two-front-half-back`
+  forms normalize to their first body pair at slider 3. The
+  `dummy-front-full-back` form normalizes to its first body pair at slider 2.
   These forms use the validated forward control once and leave front-link anchors untouched.
 
 The live granted viewer also has a non-body tail between content and the
