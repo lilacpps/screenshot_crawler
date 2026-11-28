@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from screenshot_crawler.core.errors import UnknownPageStateError, UnsupportedAccessStrategyError
-from screenshot_crawler.site_adapters.younganimal.adapter import YounganimalAdapter
+from screenshot_crawler.site_adapters.younganimal.adapter import (
+    HOME_PREFETCH_URL,
+    YounganimalAdapter,
+)
 
 WORK_ID = "aee4fa742b0fe"
 EPISODE_ID = "55889b8a851cb"
@@ -16,9 +22,11 @@ async def test_younganimal_batch_uses_catalog_identity_and_direct_episode_entry(
     adapter = YounganimalAdapter()
     await adapter.configure_target_identity(EXTERNAL_ID, "opaque-catalog-work-key")
 
-    await adapter.configure_run(object(), "direct")
+    page = SimpleNamespace(route=AsyncMock())
+    await adapter.configure_run(page, "direct")
     entry_url = adapter.resolve_initial_navigation_url(EPISODE_URL)
 
+    page.route.assert_awaited_once_with(HOME_PREFETCH_URL, adapter._route_home_prefetch)
     assert entry_url == EPISODE_URL
     assert adapter._work_id == WORK_ID
     assert adapter._target_url == EPISODE_URL

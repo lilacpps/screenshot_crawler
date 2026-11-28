@@ -9,7 +9,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from playwright.async_api import ElementHandle, Locator, Page
+from playwright.async_api import ElementHandle, Locator, Page, Route
 from playwright.async_api import Error as PlaywrightError
 
 from screenshot_crawler.core.access_guard import AccessProfile
@@ -78,6 +78,7 @@ from screenshot_crawler.site_adapters.younganimal.premium_access import (
 )
 
 BASE_URL = "https://younganimal.com"
+HOME_PREFETCH_URL = re.compile(rf"^{re.escape(BASE_URL)}/\?_rsc=[A-Za-z0-9_-]+$")
 SEEK_SELECTOR = "#xCVSeekBar"
 
 OBSERVATION_TIMEOUT_SECONDS = 4.0
@@ -539,18 +540,37 @@ class YounganimalAdapter(SiteAdapter):
         page.on("response", record_access_stop)
 
     async def configure_run(self, page: Page, access_strategy: AccessStrategy) -> None:
-        del page
         self._access_strategy = access_strategy
         if self._batch_expected_work_id is not None:
             if access_strategy not in {"direct", "quota"}:
                 raise UnsupportedAccessStrategyError(
                     "Younganimal configured Batch supports direct or quota access only"
                 )
+            if access_strategy == "direct":
+                await page.route(HOME_PREFETCH_URL, self._route_home_prefetch)
             return
         if access_strategy != "auto":
             raise UnsupportedAccessStrategyError(
                 "Younganimal manual crawl currently supports access_strategy='auto' only"
             )
+
+    async def _route_home_prefetch(self, route: Route) -> None:
+        request = route.request
+        try:
+            frame = request.frame
+        except PlaywrightError:
+            await route.fallback()
+            return
+        if (
+            self._target_url is not None
+            and request.method == "GET" and request.resource_type == "fetch"
+            and not request.is_navigation_request() and request.headers.get("rsc") == "1"
+            and frame.parent_frame is None and frame.url == self._target_url
+        ):
+            # The homepage RSC prefetch is unnecessary on the dedicated episode Page.
+            await route.abort()
+            return
+        await route.fallback()
 
     async def configure_quota_resource(self, page: Page, quota_resource: str | None) -> None:
         if self._access_strategy != "quota":

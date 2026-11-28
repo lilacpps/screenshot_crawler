@@ -17,6 +17,7 @@ from playwright.async_api import ElementHandle
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from screenshot_crawler.batch import (
+    BatchExecutionError,
     BatchExecutor,
     BatchInterruptedError,
     BatchPlanner,
@@ -874,6 +875,17 @@ async def test_younganimal_direct_batch_completes_from_one_canonical_episode_nav
         browser_page, rental=rental, episode_target_label="" if rental else "無料",
         no_top_pr=no_top_pr, native_source_slots=tuple(range(1, 17)) if no_top_pr else (),
     )
+    home_requests = []
+
+    async def reject_home_prefetch(route) -> None:
+        home_requests.append(route.request.url)
+        await route.fulfill(status=403, body="")
+
+    await browser_page.route(re.compile(r"^https://younganimal\.com/\?_rsc="), reject_home_prefetch)
+    await browser_page.add_init_script(
+        """window.homePrefetch = fetch('/?_rsc=fixture-prefetch', {headers: {rsc: '1'}})
+          .then(response => response.status, () => 'blocked');"""
+    )
     monkeypatch.setattr(younganimal_adapter_module, "INITIAL_QUIET_MS", 50)
     monkeypatch.setattr(younganimal_adapter_module, "INITIAL_QUIET_DEADLINE_MS", 1_000)
     monkeypatch.setattr(younganimal_adapter_module, "INITIAL_QUIET_POLL_MS", 20)
@@ -894,6 +906,8 @@ async def test_younganimal_direct_batch_completes_from_one_canonical_episode_nav
     )
 
     assert _content_document_paths(requested) == [f"/episodes/{EPISODE_ID}"]
+    assert await browser_page.evaluate("window.homePrefetch") == "blocked"
+    assert home_requests == []
     assert await browser_page.locator("button").count() == 0
     assert result.page_count == 16
     assert result.stop_reason == "end"
@@ -913,6 +927,32 @@ async def test_younganimal_direct_batch_completes_from_one_canonical_episode_nav
     assert "Catalog Work" in result.archive_path.name
     with zipfile.ZipFile(result.archive_path) as archive:
         assert len(archive.namelist()) == 16
+
+
+@pytest.mark.parametrize("path", ["/?_rsc=fixture", "/api/book/contentsInfo"])
+async def test_younganimal_direct_batch_still_stops_on_other_relevant_403(
+    browser_page, tmp_path: Path, path: str,
+) -> None:
+    await _install_fixture(browser_page)
+    denied_requests = []
+
+    async def reject_request(route) -> None:
+        denied_requests.append(route.request.url)
+        await route.fulfill(status=403, body="")
+
+    await browser_page.route(f"{BASE}{path}", reject_request)
+    await browser_page.add_init_script(f"fetch({json.dumps(path)}).catch(() => {{}});")
+    catalog, executor, candidate = _make_younganimal_batch(tmp_path)
+
+    with pytest.raises(BatchExecutionError, match="http_403"):
+        await executor.execute_candidate(
+            browser_page, candidate, output_root=tmp_path / "batch",
+            library_dir=tmp_path / "library", max_pages=20, now=NOW,
+        )
+
+    assert denied_requests == [f"{BASE}{path}"]
+    assert catalog.get_item(candidate.item_id).status == "pending"
+    assert catalog.list_artifacts(item_id=candidate.item_id) == []
 
 
 async def test_younganimal_work_ticket_batch_clicks_once_then_uses_same_page_capture(

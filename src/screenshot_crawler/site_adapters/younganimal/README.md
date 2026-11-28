@@ -8,6 +8,12 @@ manifest, and packager. Discovery recognizes authenticated work-bound wait-free
 candidates, active manual grants, and coin-only paid episodes from naturally
 emitted listing responses; it does not click or consume tickets.
 
+Configured direct Batch cancels the homepage RSC prefetch before dispatch
+when it originates from the selected episode's main frame. The page still
+uses the shared AccessGuard for any relevant 403/429 response. The
+[site note](../../../../note/11_younganimal.md#homepage-prefetch-during-direct-batch-2026-11-28)
+records the live result for Item 58581.
+
 Premium uses the account-wide すぐ無料チケット stock. Its site-owned resolver
 visits home, closes the optional campaign `popClose` or legacy `closeCpPop`
 (including delayed home/gacha popups, once per route and popup kind), and spins the daily native

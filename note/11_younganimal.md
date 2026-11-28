@@ -1,3 +1,27 @@
+## Homepage prefetch during direct Batch (2026-11-28)
+
+Item 58581 / Source 58888 (第14話①) stopped with `http_403` on both the
+40th candidate of one run and the first candidate of the next. The exact
+episode document and `/api/book/contentsInfo` returned 200 in both runs.
+The denied response belonged to a same-origin homepage `GET /?_rsc=…`
+fetch. The logs do not identify the server's reason for rejecting it.
+
+Configured direct Batch installs a filter on the dedicated Page before episode
+navigation. It aborts a homepage fetch with a single nonempty `_rsc` value
+and `rsc: 1` only from the selected episode's main frame, before dispatch.
+Ordinary home navigation, episode and reader requests, and the existing
+AccessGuard stops retain their normal behavior. No pacing or CLI setting
+changes.
+
+The isolated shared-CDP Runner verified the exact episode through END with
+10 captured pages and a 10-member ZIP passing CRC and WebP decode (960x1376).
+The Page aborted one
+homepage RSC fetch and observed zero homepage RSC responses. The target
+document and both contentsInfo requests returned 200. All non-read requests
+were blocked for the verification. The normal Catalog and library were not
+modified. Scoped verification passed 155 Unit and 5 local browser Integration
+cases. The full suite and Research tests were outside the site-local change.
+
 ## Initial blank, even body and three PRs (2026-11-22)
 
 Item 52178 / Source 52485 (`5ab62712681e2`, 3月のライオン / Chapter.7 ひな)
