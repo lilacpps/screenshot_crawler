@@ -426,12 +426,14 @@ def _viewer_html(
     extra_tail: bool = False,
     extra_tail_unlinked_pair: bool = False,
     extra_tail_linked_pair: bool = False,
+    four_extra_tail: bool = False,
+    skip_last_extra: bool = False,
     no_extra_tail: bool = False,
     latest_end: str = "none",
     stuck_extra_tail: bool = False,
     native_subtitle: str = "",
 ) -> str:
-    if no_extra_tail and (extra_tail or extra_tail_unlinked_pair):
+    if no_extra_tail and (extra_tail or extra_tail_unlinked_pair or four_extra_tail):
         raise ValueError("no-extra tail cannot be combined with an extra-image tail")
     encoded = base64.b64encode(jpeg).decode("ascii")
     next_data = (
@@ -487,7 +489,10 @@ def _viewer_html(
             image_groups[last_state].append(body_descriptor_count)
         if not first_pair_mode and missing_second_page:
             image_groups[1] = [1]
-        if extra_tail_linked_pair:
+        if four_extra_tail:
+            image_groups[last_state + 1] = [body_descriptor_count + 1, body_descriptor_count + 2]
+            image_groups[last_state + 2] = [body_descriptor_count + 3]
+        elif extra_tail_linked_pair:
             image_groups[last_state + 1] = [
                 index for index in range(body_descriptor_count, body_descriptor_count + 2)
                 if index not in image_groups[last_state]
@@ -505,7 +510,7 @@ def _viewer_html(
                 image_groups[max(image_groups) + 1] = remaining_extras[start:start + 2]
     terminal_state = max(image_groups) + 1 if image_groups else 0
     native_page_count = body_descriptor_count + (
-        2 if no_extra_tail else (
+        6 if four_extra_tail else 2 if no_extra_tail else (
             4 if extra_tail_linked_pair else (5 if extra_tail or extra_tail_unlinked_pair else 3)
         )
     )
@@ -537,7 +542,15 @@ def _viewer_html(
         const pageDescriptors = Array.from({{length:{body_descriptor_count}}}, (_, index) => ({{
           image:{{imageWidth:{97 if descriptor_width_mismatch else 96},imageHeight:144}}
         }}));
-        if ({str(extra_tail_unlinked_pair).lower()}) {{
+        if ({str(four_extra_tail).lower()}) {{
+          pageDescriptors.push(
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=999'}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=998'}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=997'}}}},
+            {{googleAds:{{}}}}, {{lastPage:{{}}}}
+          );
+        }} else if ({str(extra_tail_unlinked_pair).lower()}) {{
           pageDescriptors.push(
             {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true}}}},
             {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true}}}},
@@ -705,6 +718,7 @@ def _viewer_html(
               return;
             }}
             window.leftTurns = (window.leftTurns || 0) + 1;
+            if ({str(skip_last_extra).lower()} && state === {terminal_state} - 2) state++;
             event.preventDefault(); state=Math.min(
               {terminal_state - 1 if stuck_extra_tail else terminal_state},state+1);
             counter.textContent = counterValues[state];
@@ -860,6 +874,8 @@ async def _route_comicfuz(
     extra_tail: bool = False,
     extra_tail_unlinked_pair: bool = False,
     extra_tail_linked_pair: bool = False,
+    four_extra_tail: bool = False,
+    skip_last_extra: bool = False,
     no_extra_tail: bool = False,
     latest_end: str = "none",
     stuck_extra_tail: bool = False,
@@ -896,6 +912,8 @@ async def _route_comicfuz(
         extra_tail=extra_tail,
         extra_tail_unlinked_pair=extra_tail_unlinked_pair,
         extra_tail_linked_pair=extra_tail_linked_pair,
+        four_extra_tail=four_extra_tail,
+        skip_last_extra=skip_last_extra,
         no_extra_tail=no_extra_tail,
         latest_end=latest_end,
         stuck_extra_tail=stuck_extra_tail,
@@ -2584,6 +2602,47 @@ async def test_comicfuz_discovery_to_batch_zip_completes_and_rerun_preserves_art
     assert len(catalog.list_artifacts(item_id=candidate.item_id)) == 1
     assert all(entry.item_id != candidate.item_id for entry in replanned.candidates)
     assert sum(candidate.external_id == "1970:80641" for candidate in plan.candidates) == 1
+
+
+@pytest.mark.parametrize(
+    ("first_page_blank", "skip_last_extra", "expected_error"),
+    [
+        (False, False, None),
+        (False, True, "skipped the final extra"),
+        (True, False, "four extra pages conflict with the first-page layout"),
+    ],
+    ids=["reaches-end", "skipped-last-extra", "unverified-opening-layout"],
+)
+async def test_comicfuz_batch_four_extra_tail(
+    browser_page, tmp_path: Path, sync_legacy_unscoped_work,
+    first_page_blank: bool, skip_last_extra: bool, expected_error: str | None,
+) -> None:
+    body_count = 5
+    catalog, _, _, _, candidate, executor, _, _ = await _comicfuz_batch_fixture(
+        browser_page, tmp_path, sync_legacy_unscoped_work,
+        four_extra_tail=True,
+        skip_last_extra=skip_last_extra,
+        first_page_blank=first_page_blank,
+        first_mode_body_page_count=body_count,
+        true_mode_body_page_count=body_count,
+    )
+    operation = executor.execute_candidate(
+        browser_page, candidate, output_root=tmp_path / "capture",
+        library_dir=tmp_path / "library", max_pages=body_count, now=NOW,
+    )
+    if expected_error:
+        with pytest.raises(CandidateExecutionError, match=expected_error):
+            await operation
+        assert catalog.get_item(candidate.item_id).status == "pending"
+        assert catalog.list_artifacts(item_id=candidate.item_id) == []
+        return
+    result = await operation
+    assert result.stop_reason == "end" and result.page_count == body_count
+    assert catalog.get_item(candidate.item_id).status == "completed"
+    assert await browser_page.evaluate("window.leftTurns") == 5
+    with zipfile.ZipFile(result.archive_path) as archive:
+        assert len(archive.namelist()) == body_count
+        assert archive.testzip() is None
 
 
 @pytest.mark.parametrize(
