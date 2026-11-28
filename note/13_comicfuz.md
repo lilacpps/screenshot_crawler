@@ -85,6 +85,30 @@ The accepted row-root pairs are `Chapter_chapter__wJPBe` with `Chapter_chapter__
 
 For the same target, a live observation recorded the zero-cost viewer request 9 ms after `DOMContentLoaded`. The direct rental route guard now stays active after that event while awaiting its one matched request and response within the existing 15-second response budget. Missing, conflicting, or consuming requests fail closed. The Batch browser fixture sends the matched request after page load to cover this timing.
 
+Work1906/chapter51450 (item 57770, source 58077) reached the canonical viewer
+with HTTP 200 and populated Next.js data, then failed before saving any pages
+in normal Batch metric run `5e2c52a0873e4564aaaf86c8fa00abb8`. The old
+readiness check could pass with one matching React object even if other
+same-work objects were still present when the strict snapshot ran. A local
+Chromium fixture with two such objects reproduced the reported
+`viewer_work_data_missing_or_ambiguous` error. The saved production HTML
+does not retain the React references at the failing poll, so the actual count
+and duration of the gap are unverified.
+
+After the matched zero-cost response, direct rental now polls the strict
+snapshot in the existing 15-second readiness window. One evaluation checks
+the exact viewer URL, the populated or exact-empty Next.js shell, one same-work
+runtime object, and one exact chapter. The returned fields still have to agree
+with the current listing and matched response. If the runtime state remains
+ambiguous, the adapter stops before capture. The local browser fixture verifies
+END after the ambiguity clears and a bounded stop when it persists, with one
+zero-cost request and zero ticket consumption in both cases. The authenticated
+live replay was blocked by automatic approval review due to potential ticket
+consumption. All 392 ComicFUZ Unit and local browser Integration cases passed
+with zero skips. Changed Python files passed Ruff. Repository-wide Ruff
+reports two existing `DTZ001` findings in ComicFUZ policy tests. Full pytest
+and Research tests were outside this site-local change.
+
 Work409/chapter2920 has a nonblank first spread and an odd contiguous body prefix followed by two linked extras, `google_ads`, and `last_page`. The live turns reached body indices 0–9 in pairs, then (10 body, 11 linked extra), (12 linked extra), and positive END. The final standalone linked extra may advance once after the expected mixed spread and complete body capture. END requires that advance. The live direct Runner and packager saved 11 body PNGs through END. The isolated verification ZIP matched the manifest entry order and every page hash, with CRC valid and no ticket consumption. Work409/chapter2919 verifies the blank-first alignment of this tail in the public-free path below.
 
 

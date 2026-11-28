@@ -1615,6 +1615,8 @@ async def test_comicfuz_empty_ssr_manifest_cache_is_end_only_and_bound(
         (False, False, 0, 0, "\u6b8b\u308a2\u65e5", 0, "wrong_chapter"),
         (True, False, 0, 0, "\u6b8b\u308a2\u65e5", 0, "rental_mismatch"),
         (False, False, 0, 0, "\u6b8b\u308a2\u65e5", 0, "missing_point"),
+        (False, False, 0, 0, "\u6b8b\u308a2\u65e5", 0, "runtime_settles"),
+        (False, False, 0, 0, "\u6b8b\u308a2\u65e5", 0, "runtime_ambiguous"),
     ],
     ids=[
         "zero_cost_ticket_unavailable", "zero_cost_ticket_available",
@@ -1624,11 +1626,13 @@ async def test_comicfuz_empty_ssr_manifest_cache_is_end_only_and_bound(
         "nonpositive_rental_unavailable", "nonpositive_rental_available",
         "nonzero_chapter_cost_unavailable", "nonzero_chapter_cost_available",
         "response_wrong_chapter", "response_rental_mismatch", "response_missing_point",
+        "runtime_settles", "runtime_ambiguous",
     ],
 )
 async def test_comicfuz_direct_past_ticket_revalidates_relative_rental_without_ticket(
     browser_page,
     browser_context,
+    monkeypatch: pytest.MonkeyPatch,
     ticket_available: bool,
     use_ticket: bool,
     point_free: int,
@@ -1665,6 +1669,25 @@ async def test_comicfuz_direct_past_ticket_revalidates_relative_rental_without_t
         chapter_label=chapter_label,
         relative_rental=True,
     )
+    if response_variant in {"runtime_settles", "runtime_ambiguous"}:
+        remove_alternate = (
+            "setTimeout(() => duplicate.remove(), 800);"
+            if response_variant == "runtime_settles" else ""
+        )
+        viewer_html = viewer_html.replace("</body>", f"""<script>(() => {{
+          const image = document.querySelector('img.G54Y0W_page');
+          const data = image['__reactFiber$fixture'].memoizedProps.webMangaViewerData;
+          const duplicate = document.createElement('img');
+          duplicate.className = image.className;
+          duplicate.hidden = true;
+          duplicate['__reactFiber$fixture'] = {{
+            memoizedProps: {{webMangaViewerData: {{...data}}}}, return: null
+          }};
+          document.body.append(duplicate);
+          {remove_alternate}
+        }})();</script></body>""")
+        if response_variant == "runtime_ambiguous":
+            monkeypatch.setattr(work_ticket_module, "ACTION_TIMEOUT_MS", 1_500)
     viewer_html_js = json.dumps(viewer_html).replace("</", "<\\/")
     bootstrap_html = f'''<!doctype html><html><head><title>Viewer bootstrap</title></head>
       <body><script>(()=>{{
@@ -1753,12 +1776,19 @@ async def test_comicfuz_direct_past_ticket_revalidates_relative_rental_without_t
         assert adapter.get_access_consumption().consumed is False
         assert adapter._ticket_entry is None
         return
-    if response_variant != "valid":
+    if response_variant in {"wrong_chapter", "rental_mismatch", "missing_point"}:
         with pytest.raises(UnknownPageStateError):
             await adapter.initialize(browser_page)
         assert api_requests == [request_body]
         assert adapter.get_access_consumption().consumed is False
         assert adapter._ticket_entry is None
+        return
+    if response_variant == "runtime_ambiguous":
+        with pytest.raises(UnknownPageStateError, match="exact viewer runtime data did not become available"):
+            await adapter.initialize(browser_page)
+        assert api_requests == [request_body]
+        assert adapter.get_access_consumption().consumed is False
+        assert await browser_page.evaluate("window.leftTurns || 0") == 0
         return
     await adapter.initialize(browser_page)
 

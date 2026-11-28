@@ -545,9 +545,20 @@ async def read_native_ticket_snapshot(
     work_id: str,
     chapter_id: str,
     page_mode: str = "listing",
+    direct_viewer_wait_ms: int | None = None,
 ) -> NativeTicketSnapshot:
-    """Read an allowlisted projection from hydrated first-party React data."""
+    """Read an allowlisted projection from hydrated first-party React data.
 
+    After a matched direct rental response, poll until the canonical viewer
+    exposes one matching work object and one selected chapter.
+    """
+
+    if direct_viewer_wait_ms is not None and (
+        page_mode != "ticket_post"
+        or type(direct_viewer_wait_ms) is not int
+        or direct_viewer_wait_ms < 1
+    ):
+        raise ValueError("ComicFUZ direct viewer readiness wait is invalid")
     if page_mode in {"listing", "rental_listing"}:
         parsed_page = urlparse(page.url)
         query = parse_qsl(parsed_page.query, keep_blank_values=True, strict_parsing=True)
@@ -570,16 +581,37 @@ async def read_native_ticket_snapshot(
             "ComicFUZ ticket snapshot is outside the target viewer route"
         )
 
-    value = await page.evaluate(
-        r"""({workId, chapterId, pageMode, ticketAvailableLabels, recoveryLabels,
-            availableFallback, recoveryFallback, chargeAlt, rentalRootClassPairs,
-            rentalRootCosmeticToken}) => {
+    script = r"""({workId, chapterId, pageMode, ticketAvailableLabels, recoveryLabels,
+                   availableFallback, recoveryFallback, chargeAlt, rentalRootClassPairs,
+                   rentalRootCosmeticToken, waitForDirectViewer}) => {
           const fiberOf = element => {
             const key = Object.keys(element || {}).find(name => name.startsWith('__reactFiber$'));
             return key ? element[key] : null;
           };
           const normalizeLabel = value => String(value ?? '').split(/\s+/).filter(Boolean).join(' ');
-          const next = JSON.parse(document.querySelector('#__NEXT_DATA__')?.textContent || 'null');
+          const scripts = document.querySelectorAll('#__NEXT_DATA__');
+          const nextScript = scripts[0];
+          if (waitForDirectViewer) {
+            if (location.href !== `https://comic-fuz.com/manga/viewer/${chapterId}`)
+              return {state:'direct_viewer_route_not_exact'};
+            if (!nextScript) return null;
+            if (scripts.length !== 1 || nextScript.tagName !== 'SCRIPT'
+                || nextScript.type !== 'application/json')
+              return {state:'direct_viewer_shell_not_exact'};
+          }
+          const next = JSON.parse(nextScript?.textContent || 'null');
+          if (waitForDirectViewer) {
+            const emptyObject = value => !!value
+              && Object.getPrototypeOf(value) === Object.prototype
+              && Object.keys(value).length === 0;
+            const props = next?.props?.pageProps;
+            const emptyViewer = emptyObject(next?.query) && emptyObject(props);
+            if (next?.page !== '/manga/viewer/[chapterId]' || (!emptyViewer && (
+                String(props?.chapterId ?? '') !== chapterId
+                || (next.query?.chapterId != null
+                  && String(next.query.chapterId) !== chapterId))))
+              return {state:'direct_viewer_shell_not_exact'};
+          }
           const nextChapters = (next?.props?.pageProps?.chapters || [])
             .flatMap(group => Array.isArray(group?.chapters) ? group.chapters : []);
           let chapter = null;
@@ -993,13 +1025,16 @@ async def read_native_ticket_snapshot(
                 }
               }
             }
-            if (webData.length !== 1) return {state:'viewer_work_data_missing_or_ambiguous'};
+            if (webData.length !== 1)
+              return waitForDirectViewer ? null : {state:'viewer_work_data_missing_or_ambiguous'};
             const web = webData[0];
             viewerChapterId = String(web.chapterId ?? '');
             const groups = Array.isArray(web.chapters) ? web.chapters : [];
             const chapters = groups.flatMap(group => Array.isArray(group?.chapters) ? group.chapters : []);
             const selected = chapters.filter(candidate => String(candidate?.chapterId ?? '') === chapterId);
-            if (selected.length !== 1) return {state:'viewer_target_chapter_missing_or_ambiguous'};
+            if (selected.length !== 1)
+              return waitForDirectViewer ? null : {state:'viewer_target_chapter_missing_or_ambiguous'};
+            if (waitForDirectViewer && viewerChapterId !== chapterId) return null;
             chapter = selected[0];
             manga = web.manga;
             mangaId = String(manga.mangaId ?? '');
@@ -1092,16 +1127,37 @@ async def read_native_ticket_snapshot(
             rentalRowValidated,
             rowRootClassTokens
           };
-        }""",
-        {"workId": work_id, "chapterId": chapter_id, "pageMode": page_mode,
-         "ticketAvailableLabels": sorted(TICKET_AVAILABLE_LABELS),
-         "recoveryLabels": sorted(TICKET_RECOVERY_LABELS),
-         "availableFallback": TICKET_AVAILABLE_UI_FALLBACK,
-         "recoveryFallback": TICKET_RECOVERY_UI_FALLBACK,
-         "chargeAlt": TICKET_CHARGE_ALT,
-         "rentalRootClassPairs": _RENTAL_ROW_ROOT_CLASS_PAIRS,
-         "rentalRootCosmeticToken": _RENTAL_ROW_COSMETIC_ROOT_TOKEN},
-    )
+        }"""
+    args = {
+        "workId": work_id,
+        "chapterId": chapter_id,
+        "pageMode": page_mode,
+        "ticketAvailableLabels": sorted(TICKET_AVAILABLE_LABELS),
+        "recoveryLabels": sorted(TICKET_RECOVERY_LABELS),
+        "availableFallback": TICKET_AVAILABLE_UI_FALLBACK,
+        "recoveryFallback": TICKET_RECOVERY_UI_FALLBACK,
+        "chargeAlt": TICKET_CHARGE_ALT,
+        "rentalRootClassPairs": _RENTAL_ROW_ROOT_CLASS_PAIRS,
+        "rentalRootCosmeticToken": _RENTAL_ROW_COSMETIC_ROOT_TOKEN,
+        "waitForDirectViewer": direct_viewer_wait_ms is not None,
+    }
+    if direct_viewer_wait_ms is None:
+        value = await page.evaluate(script, args)
+    else:
+        # Poll the strict projection itself. A separate presence check can pass
+        # while React still exposes multiple same-work objects.
+        try:
+            handle = await page.wait_for_function(
+                script, arg=args, timeout=direct_viewer_wait_ms, polling=100,
+            )
+            try:
+                value = await handle.json_value()
+            finally:
+                await handle.dispose()
+        except (PlaywrightError, TimeoutError) as exc:
+            raise UnknownPageStateError(
+                "ComicFUZ exact viewer runtime data did not become available"
+            ) from exc
     if not isinstance(value, Mapping) or value.get("state") != "ok":
         state = value.get("state") if isinstance(value, Mapping) else "malformed_projection"
         raise UnknownPageStateError(
@@ -1269,72 +1325,6 @@ async def read_native_ticket_snapshot(
         rental_row_validated=value.get("rentalRowValidated") is True,
         row_root_class_tokens=tuple(value.get("rowRootClassTokens") or ()),
     )
-
-
-async def wait_for_native_viewer_presence(
-    page: Page,
-    *,
-    work_id: str,
-    chapter_id: str,
-    timeout_ms: int = ACTION_TIMEOUT_MS,
-) -> None:
-    """Wait for the exact viewer runtime message after the matched zero-cost response.
-
-    A client-rendered shell can omit SSR chapter identity. The runtime target
-    still has to match here, and the caller validates the rental and point state.
-    """
-
-    if type(timeout_ms) is not int or timeout_ms < 1:
-        raise ValueError("ComicFUZ viewer readiness timeout is invalid")
-    try:
-        await page.wait_for_function(
-            r"""({workId, chapterId}) => {
-              const current = new URL(location.href);
-              if (current.protocol !== 'https:' || current.hostname !== 'comic-fuz.com'
-                  || current.port || current.username || current.password
-                  || current.pathname !== `/manga/viewer/${chapterId}`
-                  || current.search || current.hash) return false;
-              const scripts = document.querySelectorAll('#__NEXT_DATA__');
-              if (scripts.length !== 1 || scripts[0].tagName !== 'SCRIPT'
-                  || scripts[0].type !== 'application/json') return false;
-              let next = null;
-              try { next = JSON.parse(scripts[0].textContent || 'null'); }
-              catch (_) { return false; }
-              if (next?.page !== '/manga/viewer/[chapterId]') return false;
-              const emptyObject = value => !!value
-                && Object.getPrototypeOf(value) === Object.prototype
-                && Object.keys(value).length === 0;
-              const pageProps = next.props?.pageProps;
-              const emptyViewer = emptyObject(next.query) && emptyObject(pageProps);
-              if (!emptyViewer && (
-                  String(pageProps?.chapterId ?? '') !== chapterId
-                  || (next.query?.chapterId != null
-                    && String(next.query.chapterId) !== chapterId))) return false;
-              for (const image of document.querySelectorAll('img[class*="G54Y0W_page"]')) {
-                let key = Object.keys(image).find(name => name.startsWith('__reactFiber$'));
-                let fiber = key ? image[key] : null;
-                for (let depth = 0; fiber && depth < 35; depth++, fiber = fiber.return) {
-                  const data = fiber.memoizedProps?.webMangaViewerData;
-                  if (!data || typeof data !== 'object'
-                      || String(data.manga?.mangaId ?? '') !== workId
-                      || String(data.chapterId ?? '') !== chapterId
-                      || !Array.isArray(data.chapters)) continue;
-                  const chapters = data.chapters.flatMap(group =>
-                    Array.isArray(group?.chapters) ? group.chapters : []);
-                  if (chapters.filter(chapter =>
-                    String(chapter?.chapterId ?? '') === chapterId).length === 1) return true;
-                }
-              }
-              return false;
-            }""",
-            arg={"workId": work_id, "chapterId": chapter_id},
-            timeout=timeout_ms,
-            polling=100,
-        )
-    except (PlaywrightError, TimeoutError) as exc:
-        raise UnknownPageStateError(
-            "ComicFUZ exact viewer runtime data did not become available"
-        ) from exc
 
 
 async def open_direct_relative_rental_viewer(
@@ -1514,16 +1504,12 @@ async def open_direct_relative_rental_viewer(
             raise UnknownPageStateError("ComicFUZ direct viewer response does not match its rental")
         if not is_canonical_viewer_url(page.url, chapter_id=chapter_id):
             raise UnknownPageStateError("ComicFUZ direct viewer did not reach the canonical target")
-        await wait_for_native_viewer_presence(
-            page,
-            work_id=work_id,
-            chapter_id=chapter_id,
-        )
         post_state = await read_native_ticket_snapshot(
             page,
             work_id=work_id,
             chapter_id=chapter_id,
             page_mode="ticket_post",
+            direct_viewer_wait_ms=ACTION_TIMEOUT_MS,
         )
         if not (
             post_state.work_id == work_id
