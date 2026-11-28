@@ -360,6 +360,7 @@ def _viewer_html(
             '<span>あと22:04で無料</span></div></div>'
         ),
         "latest_author": latest_author_control,
+        "latest_author_disabled_next": latest_author_control,
         "latest_author_nonlatest": latest_author_control,
         "latest_author_missing": "",
         "missing": "",
@@ -504,6 +505,14 @@ def _viewer_html(
     initial_page = 1 if single_page else 5 if even_terminal_only else 1 if first_page_overlay else 4
     menu_initial_display = "block" if first_page_overlay else "none"
     menu_after_roundtrip = "none" if menu_hideable else "block"
+    menu_next_link = ""
+    if terminal_control == "latest_author_disabled_next":
+        menu_next_link = '<a id="next_story" class="button-episode" title="次の話" href="" style="opacity: 0.3;">次の話</a>'
+    elif not terminal_control.startswith("latest_author") or terminal_control == "latest_author_nonlatest":
+        menu_next_link = (
+            '<a id="next_story" class="button-episode" title="次の話" '
+            f'href="{WORK_URL}/{NEXT_EPISODE_ID}">次の話</a>'
+        )
     edge_overlay = '<div id="edge-obstruction"></div>' if edge_obstruction else ""
     first_free_notice = (
         "<div>" + "".join(map(chr, (0x7121, 0x6599, 0x30ec, 0x30f3, 0x30bf, 0x30eb,
@@ -552,7 +561,7 @@ def _viewer_html(
       <span id="menu_header_parent_title">テスト作品</span><span id="menu_header_tittle">第1話</span>
       <a id="detail_story" class="button-episode" href="{WORK_URL}">作品詳細</a>
       <a href="/mypage">マイページ</a>
-      {'' if terminal_control.startswith('latest_author') and terminal_control != 'latest_author_nonlatest' else f'<a id="next_story" class="button-episode" title="次の話" href="{WORK_URL}/{NEXT_EPISODE_ID}">次の話</a>'}
+      {menu_next_link}
     </div><div id="menu_controller"></div>
       {f'<div id="menu_seekbar"><div id="menu_slidercaption_base"><div id="menu_slidercaption">{"1/1" if single_page else "-/4" if even_terminal_only else "-/3"}</div></div></div>' if odd_terminal_only or even_terminal_only or single_page else ''}
     </div>
@@ -2464,10 +2473,12 @@ async def test_yanmaga_single_page_hides_native_menu_then_requires_terminal_proo
     ("terminal_control", "terminal_geometry", "access_gate", "accepted"),
     [
         ("latest_author", "valid", False, True),
+        ("latest_author_disabled_next", "valid", False, True),
         ("latest_author_nonlatest", "valid", False, False),
         ("latest_author_missing", "valid", False, False),
         ("latest_author", "valid", True, False),
         ("latest_author", "obstructed", False, False),
+        ("latest_author_disabled_next", "obstructed", False, False),
     ],
 )
 async def test_yanmaga_latest_listed_author_card_is_a_bounded_end_signal(
@@ -2871,7 +2882,7 @@ async def test_yanmaga_runner_fails_closed_on_unproven_reader_state(
 
 @pytest.mark.parametrize("mutation", [
     "missing_work", "foreign_detail", "duplicate_title", "foreign_next", "missing_next_href",
-    "missing_next_href_with_gate", "missing_next_href_without_body", "unowned_next", "foreign_viewer",
+    "missing_next_href_with_gate", "missing_next_href_without_body", "empty_active_next", "unowned_next", "foreign_viewer",
 ])
 async def test_yanmaga_batch_continues_when_current_episode_is_readable_after_unknown(
     browser_page, tmp_path, monkeypatch, mutation
@@ -2889,6 +2900,7 @@ async def test_yanmaga_batch_continues_when_current_episode_is_readable_after_un
           if(mutation==='duplicate_title')document.querySelector('#menu_header_tittle').after(document.querySelector('#menu_header_tittle').cloneNode(true));
           if(mutation==='foreign_next')document.querySelector('#next_story').href='https://example.invalid/next';
           if(mutation.startsWith('missing_next_href'))document.querySelector('#next_story').removeAttribute('href');
+          if(mutation==='empty_active_next')document.querySelector('#next_story').setAttribute('href','');
           if(mutation==='missing_next_href_without_body')document.querySelectorAll('[id^="content-p"]').forEach(node => node.remove());
           if(mutation==='unowned_next')document.body.append(document.querySelector('#next_story'));
         }""",mutation)

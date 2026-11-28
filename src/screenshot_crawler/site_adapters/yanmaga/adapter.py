@@ -9,7 +9,7 @@ from hashlib import sha256
 from itertools import pairwise
 from math import isfinite
 from time import monotonic
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
@@ -1143,11 +1143,13 @@ class YanmagaAdapter(SiteAdapter):
           const episode = one('#menu_header_tittle'), detail = one('a#detail_story.button-episode');
           const nexts = [...document.querySelectorAll('#next_story')];
           const next = nexts.length === 1 ? nexts[0] : null;
+          const nextHref = next?.getAttribute('href');
           return {work:work?.textContent.trim(),episode:episode?.textContent.trim(),
             detail:detail?.href,
             owned:!!menu && !!work && !!episode && !!detail &&
               [work,episode,detail].every(e => e.closest('#menu') === menu),
-            nextCount:nexts.length,next:next?.getAttribute('href'),
+            nextCount:nexts.length,next:nextHref,
+            nextDisabled:nextHref === '' && next?.style?.opacity === '0.3',
             nextExact:!!next && next.matches('a.button-episode[title="次の話"]') &&
               next.closest('#menu') === menu};
         }""")
@@ -1163,15 +1165,15 @@ class YanmagaAdapter(SiteAdapter):
             raise UnknownPageStateError(
                 "Yanmaga reader metadata is not bound to the requested work"
             )
-        if value["nextCount"]:
-            from urllib.parse import urljoin
-
+        if value["nextCount"] and value.get("nextExact") is not True:
+            raise UnknownPageStateError("Yanmaga reader next episode identity is ambiguous")
+        # The reader retains a dimmed, empty-href placeholder when it offers no next link.
+        if value["nextCount"] and value.get("nextDisabled") is not True:
             following = parse_yanmaga_episode_url(
                 urljoin(self._work_url or "", value.get("next") or "")
             )
             if (
-                value.get("nextExact") is not True
-                or following is None
+                following is None
                 or following.slug != expected.slug
                 or following == expected
             ):

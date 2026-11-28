@@ -21,6 +21,11 @@ the exact current viewer, visible body, absence of access gates,
 and known first-free entry state. It records the failure and advances after
 Page closure. This check is independent of next links and terminal proof.
 
+The native menu can show a disabled next link with an empty href and inline
+opacity 0.3. The adapter treats this exact control as having no next link.
+Completion still requires all body pages and the expected current-episode
+terminal evidence.
+
 A public episode GET may itself start first-free rental. This is an intentional
 entry operation, including for manual `auto`/`direct`. The Adapter never retries
 that GET or selects another resource. When the exact first-free completion notice
