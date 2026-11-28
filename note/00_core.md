@@ -482,6 +482,22 @@ external_id)` keys, complete graph counts, ZIP/byte totals, roots, blockers,
 warnings, operation ID and manifest. Non-ready or uncertain operations are
 blocked/nonzero; no browser, quota, or live-site access is involved.
 
+Apply failures include a `failure` record in the terminal manifest and CLI JSON.
+It records the latest attempted checkpoint, manifest write attempts, elapsed
+time since the locked preview completed and since the last successful manifest write, current
+ZIP/status move and Python call site. OS failures include
+`errno`, `winerror` and the paths supplied by the OS. CLI stderr and the GUI show
+the error, call site and manifest path. If updating the failure checkpoint also
+fails, CLI JSON includes `journal_failure` and reports `RECOVERY_REQUIRED` with
+the existing recovery marker retained. Diagnostics are gathered in memory
+before the terminal checkpoint. Apply and explicit recovery retry the atomic
+`manifest.json` replacement on WinError 5 or 32 with five waits of 50, 100, 200,
+400 and 800 ms per checkpoint. Each attempt uses the same already synced
+temporary file under the existing deletion locks. Continuation requires the
+checkpoint to succeed, and exhaustion follows the existing failure handling.
+The write count in diagnostics counts checkpoint attempts. ZIP moves and other
+writes keep their existing failure handling.
+
 The Work and registered key context menus open a QRunnable-backed dialog. Preview
 is read-only and confirmation is required before Apply. Paths are resolved to
 absolute values when the owner/worker is constructed, so a later CWD change

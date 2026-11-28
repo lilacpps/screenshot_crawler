@@ -153,6 +153,8 @@ class WorkDeletionWorker(QRunnable):
                     return
         except WorkDeletionCancelled:
             self.signals.cancelled.emit()
+        except WorkDeletionApplyError as exc:
+            self.signals.failed.emit(exc.diagnostic_message())
         except Exception as exc:  # noqa: BLE001 - GUI worker boundary
             self.signals.failed.emit(str(exc) or type(exc).__name__)
         else:
@@ -213,6 +215,9 @@ class WorkDeletionDialog(QDialog):
         self.confirm.toggled.connect(self._update_buttons)
         layout.addWidget(self.confirm)
         self.status = QLabel("プレビュー中…", self)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         self.apply_button = self.buttons.addButton("削除を実行", QDialogButtonBox.ButtonRole.AcceptRole)

@@ -15,6 +15,7 @@ import sqlite3
 import stat
 import threading
 import time
+import traceback
 from collections.abc import Iterable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
@@ -38,6 +39,8 @@ _TABLES = (
 _ACTIVE_JOB_STATES = {"queued", "planning", "running"}
 _FINISHED_JOB_STATES = (TERMINAL_JOB_STATES - {"interrupted"}) | {"completed", "aborted"}
 _REPARSE_POINT = 0x400
+_MANIFEST_REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+_MANIFEST_REPLACE_RETRY_WINERRORS = {5, 32}  # Access denied, sharing violation.
 
 
 def _unknown_catalog_schema(connection: sqlite3.Connection) -> tuple[str, ...]:
@@ -209,6 +212,35 @@ class WorkDeletionPlan:
 
 class WorkDeletionApplyError(RuntimeError):
     """Raised when an apply cannot safely complete."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        manifest_path: Path | None = None,
+        recovery_required: bool = False,
+        diagnostics: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.manifest_path = manifest_path
+        self.recovery_required = recovery_required
+        self.diagnostics = diagnostics or {}
+
+    def diagnostic_message(self) -> str:
+        lines = [str(self)]
+        for label, failure in self.diagnostics.items():
+            lines.append(f"{label}: {failure['message']}")
+            if "checkpoint" in failure:
+                context = f"checkpoint={failure['checkpoint']}, manifest writes attempted={failure['manifest_write_attempts']}"
+                if failure["move"] is not None:
+                    context += f", file {failure['move']['index']}/{failure['move']['total']}"
+                lines.append(context)
+            if failure["call_stack"]:
+                frame = failure["call_stack"][-1]
+                lines.append(f"{frame['function']}:{frame['line']} {frame['code'] or ''}")
+        if self.manifest_path is not None:
+            lines.append(f"manifest: {self.manifest_path}")
+        return "\n".join(lines)
 
 
 class WorkDeletionCancelled(RuntimeError):
@@ -550,7 +582,6 @@ class WorkDeletionPreviewService:
         trash_root = Path(next(value for label, value, _device in plan.root_identities if label == "trash"))
         namespace = _namespace(catalog)
         admission_path = catalog.parent / ".work-deletion" / namespace / "admission"
-        moved: list[tuple[Path, Path]] = []
         operation_dir: Path | None = None
         manifest: Path | None = None
         operation_reserved = False
@@ -598,6 +629,43 @@ class WorkDeletionPreviewService:
             }
             operation_dir = trash_root / fresh.plan_token
             manifest = operation_dir / "manifest.json"
+            checkpoint: str | None = None
+            manifest_write_attempts = 0
+            last_manifest_write: float | None = None
+            move: dict[str, Any] | None = None
+            diagnostics: dict[str, Any] = {}
+            started = time.monotonic()
+
+            def write_checkpoint(path: Path, value: dict[str, Any]) -> None:
+                nonlocal checkpoint, manifest_write_attempts, last_manifest_write
+                checkpoint = value["phase"]
+                manifest_write_attempts += 1
+                _write_manifest(path, value)
+                last_manifest_write = time.monotonic()
+
+            def describe_failure(error: BaseException) -> dict[str, Any]:
+                now = time.monotonic()
+                return {
+                    **_deletion_failure(error),
+                    "checkpoint": checkpoint,
+                    "manifest_write_attempts": manifest_write_attempts,
+                    "elapsed_ms": round((now - started) * 1000),
+                    "since_last_manifest_write_ms": (
+                        round((now - last_manifest_write) * 1000) if last_manifest_write is not None else None
+                    ),
+                    "move": move,
+                }
+
+            def write_failure(path: Path, value: dict[str, Any]) -> None:
+                try:
+                    write_checkpoint(path, {**value, **diagnostics})
+                except OSError as error:
+                    diagnostics["journal_failure"] = describe_failure(error)
+                    raise WorkDeletionApplyError(
+                        "work deletion requires recovery: failure checkpoint could not be written",
+                        manifest_path=path, recovery_required=True, diagnostics=diagnostics,
+                    ) from error
+
             try:
                 trash_root.mkdir(parents=True, exist_ok=True)
                 # Reserve the operation namespace before any snapshot or
@@ -628,7 +696,7 @@ class WorkDeletionPreviewService:
                 active_reserved = True
                 _hook(failure_hook, "after_active_reservation")
                 _fsync_directory(trash_root)
-                _write_manifest(manifest, {
+                write_checkpoint(manifest, {
                     **manifest_binding,
                     "operation_id": fresh.plan_token,
                     "phase": "PREPARED",
@@ -655,7 +723,7 @@ class WorkDeletionPreviewService:
                 if catalog.exists():
                     backup_catalog(catalog, operation_dir / "catalog-before.sqlite")
                     catalog_backup = _file_fact(operation_dir / "catalog-before.sqlite")
-                    _write_manifest(manifest, {
+                    write_checkpoint(manifest, {
                         **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "BACKUP_READY",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -669,11 +737,16 @@ class WorkDeletionPreviewService:
                         "watchlist_after": None, "intents": intents,
                     })
                     _hook(failure_hook, "after_backup")
-                for intent in intents:
+                for move_index, intent in enumerate(intents, start=1):
                     source = Path(intent["source"])
                     destination = Path(intent["destination"])
+                    move = {
+                        "index": move_index, "total": len(intents), "kind": intent["kind"],
+                        "artifact_id": intent["artifact_id"],
+                        "source": intent["source"], "destination": intent["destination"],
+                    }
                     intent["state"] = "INTENT"
-                    _write_manifest(manifest, {
+                    write_checkpoint(manifest, {
                         **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "FILE_INTENT",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -689,9 +762,10 @@ class WorkDeletionPreviewService:
                     _hook(failure_hook, "before_each_move")
                     try:
                         _move_no_clobber(source, destination, int(intent["size"]), str(intent["sha256"]), intent.get("device"), intent.get("inode"))
-                    except BaseException:
+                    except BaseException as move_error:
+                        move_failure = describe_failure(move_error)
                         intent["state"] = "MOVE_UNCERTAIN"
-                        _write_manifest(manifest, {
+                        value = {
                             **manifest_binding,
                             "operation_id": fresh.plan_token, "phase": "FILE_UNCERTAIN",
                             "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -703,11 +777,17 @@ class WorkDeletionPreviewService:
                             "watchlist_expected_revision": fresh.watchlist_revision,
                             "watchlist_expected_after": None, "watchlist_after": None,
                             "intents": intents,
-                        })
+                        }
+                        try:
+                            write_checkpoint(manifest, value)
+                        except BaseException:
+                            diagnostics["move_failure"] = move_failure
+                            raise
+                        diagnostics["failure"] = move_failure
                         raise
                     _hook(failure_hook, "after_move_before_verified")
                     intent["state"] = "VERIFIED"
-                    _write_manifest(manifest, {
+                    write_checkpoint(manifest, {
                         **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "FILE_VERIFIED",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -720,9 +800,9 @@ class WorkDeletionPreviewService:
                         "watchlist_expected_after": None, "watchlist_after": None,
                         "intents": intents,
                     })
-                    moved.append((source, destination))
                     _hook(failure_hook, "after_each_move")
-                _write_manifest(manifest, {
+                move = None
+                write_checkpoint(manifest, {
                     **manifest_binding,
                     "operation_id": fresh.plan_token, "phase": "FILES_MOVED",
                     "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -754,7 +834,7 @@ class WorkDeletionPreviewService:
                         )
                     _hook(failure_hook, "catalog_commit_returned")
                     catalog_committed = True
-                    _write_manifest(manifest, {
+                    write_checkpoint(manifest, {
                         **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "CATALOG_COMMITTED",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -778,7 +858,7 @@ class WorkDeletionPreviewService:
                 else:
                     watchlist_after = None
                 _hook(failure_hook, "after_watchlist_replace")
-                _write_manifest(manifest, {
+                write_checkpoint(manifest, {
                     **manifest_binding,
                     "operation_id": fresh.plan_token, "phase": "DONE",
                     "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -813,6 +893,8 @@ class WorkDeletionPreviewService:
                         _release_active(active_marker)
                         active_reserved = False
                     raise WorkDeletionApplyError("work deletion operation directory could not be reserved") from exc
+                if "failure" not in diagnostics:
+                    diagnostics["failure"] = describe_failure(exc)
                 catalog_state = _apply_catalog_state(catalog, fresh)
                 commit_uncertain = catalog_state == "other"
                 if catalog_state == "deleted":
@@ -826,7 +908,7 @@ class WorkDeletionPreviewService:
                 elif watchlist_state == "deleted":
                     watchlist_committed = True
                 if commit_uncertain or catalog_committed or watchlist_committed:
-                    _write_manifest(manifest, {
+                    write_failure(manifest, {
                         **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "RECOVERY_REQUIRED",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -845,11 +927,15 @@ class WorkDeletionPreviewService:
                         "watchlist_expected_after": watchlist_after,
                         "intents": intents,
                     })
-                    raise WorkDeletionApplyError("work deletion requires recovery") from exc
+                    raise WorkDeletionApplyError(
+                        "work deletion requires recovery", manifest_path=manifest,
+                        recovery_required=True, diagnostics=diagnostics,
+                    ) from exc
                 try:
                     _restore_intents(intents)
                 except BaseException as restore_error:
-                    _write_manifest(manifest, {
+                    diagnostics["restore_failure"] = _deletion_failure(restore_error)
+                    write_failure(manifest, {
                         **manifest_binding,
                         "operation_id": fresh.plan_token, "phase": "RECOVERY_REQUIRED",
                         "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -868,8 +954,11 @@ class WorkDeletionPreviewService:
                         "watchlist_expected_after": watchlist_after,
                         "intents": intents,
                     })
-                    raise WorkDeletionApplyError("work deletion requires recovery") from restore_error
-                _write_manifest(manifest, {
+                    raise WorkDeletionApplyError(
+                        "work deletion requires recovery", manifest_path=manifest,
+                        recovery_required=True, diagnostics=diagnostics,
+                    ) from restore_error
+                write_failure(manifest, {
                     **manifest_binding,
                     "operation_id": fresh.plan_token, "phase": "ROLLED_BACK",
                     "work_key": fresh.work_key, "work_id": fresh.work_id,
@@ -891,7 +980,9 @@ class WorkDeletionPreviewService:
                 if active_reserved:
                     _release_active(active_marker)
                     active_reserved = False
-                raise WorkDeletionApplyError("work deletion rolled back") from exc
+                raise WorkDeletionApplyError(
+                    "work deletion rolled back", manifest_path=manifest, diagnostics=diagnostics,
+                ) from exc
 
     def recover(
         self,
@@ -2123,8 +2214,37 @@ def _write_manifest(path: Path, value: dict[str, Any]) -> None:
         stream.write(encoded)
         stream.flush()
         os.fsync(stream.fileno())
-    os.replace(temporary, path)
+    # A Windows reader can briefly block replacement. Retry publication of the same synced checkpoint.
+    for delay in (*_MANIFEST_REPLACE_RETRY_DELAYS, None):
+        try:
+            os.replace(temporary, path)
+        except OSError as error:
+            if delay is None or getattr(error, "winerror", None) not in _MANIFEST_REPLACE_RETRY_WINERRORS:
+                raise
+            time.sleep(delay)
+        else:
+            break
     _fsync_directory(path.parent)
+
+
+def _deletion_failure(error: BaseException) -> dict[str, Any]:
+    failure: dict[str, Any] = {
+        "error_type": type(error).__name__,
+        "message": str(error),
+        "call_stack": [
+            {"function": frame.name, "line": frame.lineno, "code": frame.line}
+            for frame in traceback.extract_tb(error.__traceback__)
+            if frame.filename == __file__
+        ],
+    }
+    if isinstance(error, OSError):
+        failure.update({
+            "errno": error.errno,
+            "winerror": getattr(error, "winerror", None),
+            "filename": os.fsdecode(error.filename) if error.filename is not None else None,
+            "filename2": os.fsdecode(error.filename2) if error.filename2 is not None else None,
+        })
+    return failure
 
 
 def _write_registry(path: Path, value: dict[str, Any]) -> None:

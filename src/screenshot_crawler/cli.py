@@ -1443,10 +1443,14 @@ def _run_work(args: argparse.Namespace) -> None:
                 applied = service.apply(plan)
             except WorkDeletionApplyError as exc:
                 payload.update({
-                    "status": "RECOVERY_REQUIRED" if "recovery" in str(exc).casefold() else "BLOCKED",
+                    "status": "RECOVERY_REQUIRED" if exc.recovery_required else "BLOCKED",
                     "details": [str(exc)],
                     "applied": False,
                 })
+                if exc.manifest_path is not None:
+                    payload["operation_id"] = exc.manifest_path.parent.name
+                    payload["manifest_path"] = str(exc.manifest_path)
+                payload.update(exc.diagnostics)
                 if args.json:
                     print(json.dumps(payload, ensure_ascii=False, indent=2))
                 raise
@@ -3347,7 +3351,7 @@ def main() -> None:
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
     except WorkDeletionApplyError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Error: {exc.diagnostic_message()}", file=sys.stderr)
         raise SystemExit(2) from exc
     except BatchPlanningError as exc:
         print(f"Error: {exc}", file=sys.stderr)

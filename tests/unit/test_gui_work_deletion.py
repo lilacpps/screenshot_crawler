@@ -106,8 +106,10 @@ def test_work_deletion_dialog_blocked_and_recovery_statuses(
     assert not blocked.apply_button.isEnabled()
     blocked.close()
 
+    manifest = tmp_path / "trash" / "operation" / "manifest.json"
+
     def fail_preview(*_args, **_kwargs):
-        raise WorkDeletionApplyError("recovery required: synthetic fault")
+        raise WorkDeletionApplyError("recovery required: synthetic fault", manifest_path=manifest)
 
     monkeypatch.setattr(WorkDeletionPreviewService, "preview", fail_preview)
     recovery = WorkDeletionDialog(
@@ -118,6 +120,7 @@ def test_work_deletion_dialog_blocked_and_recovery_statuses(
     recovery.show()
     _wait(lambda: recovery.worker is None, qt_app)
     assert "RECOVERY_REQUIRED" in recovery.status.text()
+    assert str(manifest) in recovery.status.text()
     recovery.close()
     assert not (tmp_path / "trash").exists()
 

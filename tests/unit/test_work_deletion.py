@@ -1329,6 +1329,137 @@ def test_apply_normal_exception_restores_files_and_leaves_rollback_manifest(tmp_
     assert json.loads((operations[0] / "manifest.json").read_text(encoding="utf-8"))["phase"] == "ROLLED_BACK"
 
 
+@pytest.mark.parametrize("locked_file", ["manifest_transient", "manifest", "zip", "manifest_through_rollback"])
+def test_cli_apply_handles_windows_file_operation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], locked_file: str,
+) -> None:
+    from screenshot_crawler.cli import main
+
+    paths = _setup(tmp_path)
+    archive = paths["target_a"][5]
+    sidecar = paths["target_a"][6]
+    plan = _preview(paths, target_key="a-1")
+    manifest = paths["trash"] / plan.plan_token / "manifest.json"
+    active = paths["catalog_path"].parent / ".work-deletion" / plan.operation_namespace / "active.json"
+    watchlist_before = paths["watchlist"].read_bytes()
+    replace_file = os.replace
+    rename_file = os.rename
+    waits: list[float] = []
+
+    def replace_with_open_manifest(source, destination):
+        if destination == manifest and locked_file != "zip":
+            pending = json.loads(Path(source).read_bytes())
+            phase = pending["phase"]
+            if locked_file == "manifest_transient":
+                if phase == "FILE_INTENT" and len(waits) < 2:
+                    assert archive.is_file()
+                    assert json.loads(manifest.read_bytes())["phase"] == "BACKUP_READY"
+                    with manifest.open("rb"):
+                        return replace_file(source, destination)
+            elif phase == "FILE_VERIFIED" or (phase == "ROLLED_BACK" and locked_file == "manifest_through_rollback"):
+                with manifest.open("rb"):
+                    return replace_file(source, destination)
+        return replace_file(source, destination)
+
+    def rename_with_open_zip(source, destination):
+        if source == archive and locked_file == "zip":
+            with archive.open("rb"):
+                return rename_file(source, destination)
+        return rename_file(source, destination)
+
+    monkeypatch.setattr(os, "replace", replace_with_open_manifest)
+    monkeypatch.setattr(os, "rename", rename_with_open_zip)
+    monkeypatch.setattr(work_deletion_module.time, "sleep", waits.append)
+    monkeypatch.setattr(sys, "argv", [
+        "screenshot-crawler", "work", "delete", "--key", "a-1", "--apply", "--json",
+        "--catalog", str(paths["catalog_path"]), "--watchlist", str(paths["watchlist"]),
+        "--library-root", str(paths["library"]), "--status-root", str(paths["status"]),
+        "--trash-root", str(paths["trash"]), "--management", str(paths["management"]),
+    ])
+    if locked_file == "manifest_transient":
+        main()
+        output = capsys.readouterr()
+        payload = json.loads(output.out)
+        assert payload["status"] == "DONE" and payload["applied"]
+        assert waits == [0.05, 0.1]
+        assert not archive.exists() and not sidecar.exists() and not active.exists()
+        logged = json.loads(manifest.read_bytes())
+        assert logged["phase"] == "DONE"
+        assert all(Path(intent["destination"]).is_file() for intent in logged["intents"])
+        assert "a-1" not in {source.discovery_key for source in paths["catalog"].list_sources()}
+        assert "a-1" not in {target["key"] for target in yaml.safe_load(paths["watchlist"].read_bytes())["targets"]}
+        return
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2
+    output = capsys.readouterr()
+    payload = json.loads(output.out)
+    assert payload["manifest_path"] == str(manifest)
+    assert payload["operation_id"] == plan.plan_token
+    failure = payload["failure"]
+    assert 0 <= failure["since_last_manifest_write_ms"] <= failure["elapsed_ms"]
+    assert failure["move"] == {
+        "index": 1, "total": 2, "kind": "artifact", "artifact_id": paths["target_a"][4].id,
+        "source": str(archive), "destination": str(manifest.parent / "Books" / "site-a" / archive.name),
+    }
+    if locked_file == "zip":
+        assert waits == []
+        assert (failure["checkpoint"], failure["manifest_write_attempts"], failure["winerror"]) == ("FILE_INTENT", 3, 32)
+        assert failure["call_stack"][-1]["code"] == "os.rename(source, destination)"
+        assert failure["filename"] == str(archive)
+    else:
+        assert (failure["checkpoint"], failure["manifest_write_attempts"], failure["winerror"]) == ("FILE_VERIFIED", 4, 5)
+        assert failure["call_stack"][-1]["code"] == "os.replace(temporary, path)"
+        assert failure["filename2"] == str(manifest)
+    assert f"[WinError {failure['winerror']}]" in output.err
+    assert f"checkpoint={failure['checkpoint']}" in output.err
+    logged = json.loads(manifest.read_bytes())
+    if locked_file == "manifest_through_rollback":
+        assert waits == [0.05, 0.1, 0.2, 0.4, 0.8] * 2
+        assert payload["status"] == "RECOVERY_REQUIRED" and active.exists()
+        assert logged["phase"] == "FILE_INTENT"
+        assert payload["journal_failure"]["checkpoint"] == "ROLLED_BACK"
+        assert payload["journal_failure"]["winerror"] == 5
+    else:
+        if locked_file == "manifest":
+            assert waits == [0.05, 0.1, 0.2, 0.4, 0.8]
+        assert payload["status"] == "BLOCKED" and not active.exists()
+        assert logged["phase"] == "ROLLED_BACK"
+        assert logged["failure"] == failure
+    assert archive.is_file() and sidecar.is_file()
+    assert paths["watchlist"].read_bytes() == watchlist_before
+    assert paths["catalog"].find_work("work-a") is not None
+
+
+@pytest.mark.parametrize("winerror", [2, 32])
+def test_manifest_replace_only_retries_selected_windows_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int,
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    replace_file = os.replace
+    waits: list[float] = []
+    error = OSError("injected replace error")
+    error.winerror = winerror
+
+    def replace_once_failed(source, destination):
+        if not waits:
+            raise error
+        return replace_file(source, destination)
+
+    monkeypatch.setattr(os, "replace", replace_once_failed)
+    monkeypatch.setattr(work_deletion_module.time, "sleep", waits.append)
+    if winerror == 32:
+        work_deletion_module._write_manifest(manifest, {"phase": "PREPARED"})
+        assert waits == [0.05]
+        assert json.loads(manifest.read_bytes()) == {"phase": "PREPARED"}
+    else:
+        with pytest.raises(OSError) as captured:
+            work_deletion_module._write_manifest(manifest, {"phase": "PREPARED"})
+        assert captured.value is error
+        assert waits == []
+        assert not manifest.exists()
+
+
 def test_apply_after_catalog_commit_reports_recovery_required(tmp_path: Path) -> None:
     paths = _setup(tmp_path)
     service = WorkDeletionPreviewService()
