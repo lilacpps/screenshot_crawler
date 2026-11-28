@@ -57,6 +57,7 @@ from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
     is_ticket_viewer_url,
     open_direct_relative_rental_viewer,
     parse_rental_expiry,
+    preload_ticket_viewer_data,
     read_native_ticket_snapshot,
 )
 from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
@@ -535,6 +536,13 @@ class ComicFuzAdapter(SiteAdapter):
             and native.charge_status in {"\u30c1\u30e3\u30fc\u30b8\u5b8c\u4e86!"}
         ):
             self._ticket_not_attempted("work_ticket_unavailable")
+
+        # ComicFUZ can return 404 on the CTA's viewer navigation until the
+        # site's Next.js cache is populated by a GET of the chapter JSON.
+        if not await preload_ticket_viewer_data(
+            page, work_id=self._work_id, chapter_id=self._chapter_id
+        ):
+            self._ticket_not_attempted("ticket_viewer_data_unconfirmed")
 
         heading = page.locator('h3[class*="Chapter_chapter__name__"]').nth(row.index)
         if (

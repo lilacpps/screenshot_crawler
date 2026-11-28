@@ -182,6 +182,13 @@ def _work_html(
       <style>body{{min-height:1200px}}</style></body></html>'''
 
 
+def _ticket_viewer_data(work_id: str, chapter_id: str) -> dict[str, object]:
+    return {
+        "__N_SSG": True,
+        "pageProps": {"chapterId": chapter_id, "data": {"mangaId": int(work_id)}},
+    }
+
+
 def _work_ticket_listing_html(
     *,
     work_id: str,
@@ -196,6 +203,7 @@ def _work_ticket_listing_html(
 ) -> str:
     next_data = {
         "page": "/manga/[mangaId]",
+        "buildId": "ticket-fixture",
         "query": {"mangaId": work_id},
         "props": {
             "pageProps": {
@@ -1022,7 +1030,7 @@ async def _comicfuz_batch_fixture(
 
 
 @pytest.mark.parametrize(
-    ("grant_only", "relative_rental", "ticket_query", "body_count", "no_extra_tail", "viewer_404"),
+    ("grant_only", "relative_rental", "ticket_query", "body_count", "no_extra_tail", "entry_fault"),
     [
         (False, False, False, 2, False, None),
         (False, False, True, 2, False, None),
@@ -1035,6 +1043,10 @@ async def _comicfuz_batch_fixture(
         (False, True, False, 11, True, None),
         (True, False, False, 2, False, "before_request"),
         (True, False, False, 2, False, "after_request"),
+        (True, False, False, 2, False, "data_404"),
+        (True, False, False, 2, False, "data_wrong_work"),
+        (True, False, False, 2, False, "data_wrong_chapter"),
+        (True, False, False, 2, False, "data_redirect"),
     ],
     ids=[
         "normal_absolute_canonical",
@@ -1048,6 +1060,10 @@ async def _comicfuz_batch_fixture(
         "normal_relative_empty_ssr_no_extra_11_body_blank_first",
         "grant_only_canonical_viewer_document_404",
         "grant_only_canonical_viewer_document_404_after_request",
+        "grant_only_viewer_data_404",
+        "grant_only_viewer_data_wrong_work",
+        "grant_only_viewer_data_wrong_chapter",
+        "grant_only_viewer_data_redirect",
     ],
 )
 async def test_comicfuz_work_ticket_batch_entry_and_capture(
@@ -1061,7 +1077,7 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
     ticket_query: bool,
     body_count: int,
     no_extra_tail: bool,
-    viewer_404: str | None,
+    entry_fault: str | None,
 ) -> None:
     work_id, chapter_id = "3667", "76630"
     work_url = f"{BASE}/manga/{work_id}"
@@ -1096,7 +1112,7 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
         ticket_query=ticket_query,
     )
     viewer_html_js = json.dumps(viewer_html).replace("</", "<\\/")
-    on_viewer_api_error = "location.reload()" if viewer_404 == "after_request" else ""
+    on_viewer_api_error = "location.reload()" if entry_fault == "after_request" else ""
     viewer_bootstrap_html = f'''<!doctype html><html><head><title>ComicFUZ viewer bootstrap</title></head>
       <body><script>(()=>{{
         const body=new Uint8Array({json.dumps(list(request_body))});
@@ -1107,11 +1123,16 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
       }})();</script></body></html>'''
     api_requests: list[bytes] = []
     work_page_visits: list[str] = []
+    home_visits: list[str] = []
     viewer_document_visits: list[str] = []
-    if viewer_404:
+    viewer_data_url = f"{BASE}/_next/data/ticket-fixture/manga/viewer/{chapter_id}.json"
+    viewer_data_requests: list[str] = []
+    viewer_data_ready = False
+    if entry_fault in {"before_request", "after_request"}:
         monkeypatch.setattr(work_ticket_module, "ACTION_TIMEOUT_MS", 2_000)
 
     async def comicfuz_route(route) -> None:
+        nonlocal viewer_data_ready
         path = route.request.url.split("?", 1)[0]
         if path == work_url:
             work_page_visits.append(path)
@@ -1120,10 +1141,22 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
                 content_type="text/html; charset=utf-8",
                 body=listing_html,
             )
+        elif path == viewer_data_url:
+            viewer_data_requests.append(route.request.method)
+            if entry_fault == "data_404":
+                await route.fulfill(status=404)
+            elif entry_fault == "data_redirect":
+                await route.fulfill(status=302, headers={"location": f"{BASE}/"})
+            else:
+                viewer_data_ready = True
+                await route.fulfill(json=_ticket_viewer_data(
+                    "9999" if entry_fault == "data_wrong_work" else work_id,
+                    "9999" if entry_fault == "data_wrong_chapter" else chapter_id,
+                ))
         elif path == f"{BASE}/manga/viewer/{chapter_id}":
             viewer_document_visits.append(path)
-            if viewer_404 == "before_request" or (
-                viewer_404 == "after_request" and len(viewer_document_visits) == 2
+            if not viewer_data_ready or entry_fault == "before_request" or (
+                entry_fault == "after_request" and len(viewer_document_visits) == 2
             ):
                 await route.fulfill(
                     status=404, content_type="text/html; charset=utf-8",
@@ -1135,6 +1168,7 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
                     body=viewer_bootstrap_html,
                 )
         elif path == f"{BASE}/":
+            home_visits.append(path)
             await route.fulfill(status=200, body="ComicFUZ home")
         elif path in {
             f"{BASE}/assets/manga_detail/charged.svg",
@@ -1150,7 +1184,7 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
 
     async def api_route(route) -> None:
         api_requests.append(route.request.post_data_buffer or b"")
-        if viewer_404 == "after_request":
+        if entry_fault == "after_request":
             await route.abort("failed")
             return
         await route.fulfill(
@@ -1207,8 +1241,23 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
         watchlist=watchlist,
         access_attempt_sink=attempt_observations.append,
     )
-    if viewer_404:
-        before_request = viewer_404 == "before_request"
+    if entry_fault and entry_fault.startswith("data_"):
+        with pytest.raises(
+            ComicFuzTicketNotAttemptedError, match="ticket_viewer_data_unconfirmed"
+        ):
+            await executor.execute_grant_only_candidate(
+                browser_page, candidate, output_root=tmp_path / "grant-only-output", now=now,
+            )
+        assert viewer_data_requests == ["GET"]
+        assert browser_page.url == work_url
+        assert not await browser_page.locator("#ticket-modal").first.is_visible()
+        assert home_visits == viewer_document_visits == api_requests == []
+        assert [observation.status for observation in attempt_observations] == ["not_attempted"]
+        assert catalog.get_source(candidate.source_id).quota_started_at is None
+        assert catalog.get_item(candidate.item_id).status == "pending"
+        return
+    if entry_fault:
+        before_request = entry_fault == "before_request"
         error_type = ComicFuzTicketNotAttemptedError if before_request else CandidateExecutionError
         reason = "ticket_viewer_document_404" if before_request else "ticket_request_or_response_missing"
         with pytest.raises(error_type, match=reason) as caught:
@@ -1239,6 +1288,7 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
         assert source.access_granted_until is None
         assert adapter.get_access_consumption().consumed is False
         assert api_requests == ([] if before_request else [request_body])
+        assert viewer_data_requests == ["GET"]
         return
     if grant_only:
         result = await executor.execute_grant_only_candidate(
@@ -1319,6 +1369,8 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
     if relative_rental:
         assert catalog.get_source(candidate.source_id).access_granted_until is None
     assert api_requests == [request_body]
+    assert viewer_data_requests == ["GET"]
+    assert viewer_document_visits == ([] if ticket_query else [f"{BASE}/manga/viewer/{chapter_id}"])
     assert len(work_page_visits) == 2
     assert [observation.status for observation in attempt_observations] == [
         "attempting",
@@ -2360,7 +2412,9 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
         )
     work_page_visits: list[str] = []
     viewer_navigations: list[str] = []
+    viewer_data_requests: list[str] = []
     api_requests: list[bytes] = []
+    eligible_data_url = f"{BASE}/_next/data/ticket-fixture/manga/viewer/49007.json"
 
     async def comicfuz_route(route) -> None:
         path = route.request.url.split("?", 1)[0]
@@ -2371,6 +2425,9 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
                 content_type="text/html; charset=utf-8",
                 body=listings[path],
             )
+        elif path == eligible_data_url:
+            viewer_data_requests.append(path)
+            await route.fulfill(json=_ticket_viewer_data("3152", "49007"))
         elif path.startswith(f"{BASE}/manga/viewer/"):
             viewer_navigations.append(path)
             await route.fulfill(status=404, body="unexpected viewer navigation")
@@ -2517,6 +2574,7 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
         )
         assert catalog.get_source(candidates[0].source_id).quota_started_at is None
     assert viewer_navigations == []
+    assert viewer_data_requests == [eligible_data_url]
     assert set(work_page_visits) == {target.url for target in targets}
     replanned = BatchPlanner(catalog, policies, watchlist=watchlist).plan(
         site="comicfuz", now=now + timedelta(minutes=1)

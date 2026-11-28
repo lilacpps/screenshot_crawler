@@ -58,7 +58,15 @@ matching `/v1/web_manga_viewer_2` request/response pair. Normal Batch continues
 through the existing viewer/capture/END path; grant-only stops before source
 image observation, image read/save, ZIP, Artifact, or Completed status. Premium
 Ticket, coins, medals, and paid actions remain unsupported. No Catalog schema
-change was made. Phase 02 live listing work 3667 matched between a logged-in
+change was made.
+
+Before selecting an eligible quota row, both entry paths fetch the target's
+public Next.js viewer JSON once from the build ID on the Work page. The
+response must bind the selected Work and chapter. This prepares the site's
+viewer HTML cache before the modal click. An unconfirmed result skips the
+candidate as `ticket_viewer_data_unconfirmed`.
+
+Phase 02 live listing work 3667 matched between a logged-in
 context and an isolated anonymous context (25 rows: free 1, paid 1, quota 23);
 no ticket was used. A later canonical free-viewer probe confirmed the native
 React fields used for the controller's pre/post state, also without a ticket.

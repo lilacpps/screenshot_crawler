@@ -539,6 +539,48 @@ def is_target_viewer_url(url: str, *, chapter_id: str) -> bool:
     )
 
 
+async def preload_ticket_viewer_data(page: Page, *, work_id: str, chapter_id: str) -> bool:
+    """Fetch and validate the public Next.js data for the selected chapter."""
+    try:
+        ready = await asyncio.wait_for(
+            page.evaluate(
+                r"""async ({workId, chapterId}) => {
+                    const scripts = document.querySelectorAll('script#__NEXT_DATA__');
+                    if (location.origin !== 'https://comic-fuz.com' ||
+                        location.pathname !== `/manga/${workId}` ||
+                        scripts.length !== 1 || !/^[0-9]+$/.test(chapterId)) return false;
+                    const next = JSON.parse(scripts[0].textContent);
+                    const buildId = next?.buildId;
+                    if (next?.page !== '/manga/[mangaId]' || next.query?.mangaId !== workId ||
+                        typeof buildId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(buildId))
+                        return false;
+
+                    const response = await fetch(
+                        `/_next/data/${buildId}/manga/viewer/${chapterId}.json`,
+                        {
+                            method: 'GET',
+                            credentials: 'omit',
+                            cache: 'no-store',
+                            redirect: 'error',
+                            signal: AbortSignal.timeout(4000),
+                        },
+                    );
+                    const mime = response.headers.get('content-type')?.split(';', 1)[0];
+                    if (response.status !== 200 || mime !== 'application/json') return false;
+                    const data = await response.json();
+                    return data?.__N_SSG === true &&
+                        data.pageProps?.chapterId === chapterId &&
+                        data.pageProps?.data?.mangaId === Number(workId);
+                }""",
+                {"workId": work_id, "chapterId": chapter_id},
+            ),
+            timeout=5,
+        )
+    except (PlaywrightError, TimeoutError):
+        return False
+    return ready is True
+
+
 async def read_native_ticket_snapshot(
     page: Page,
     *,
