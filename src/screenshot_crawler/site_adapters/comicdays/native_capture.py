@@ -206,11 +206,13 @@ COMICDAYS_CAPTURE_HOOK = r"""
       isFrontArea(areas[1])&&isFrontArea(areas[2])&&areas.slice(3,last-2).every(isBodyAreaShell)&&
       pageChild(areas[last-2],isBackHalfPage)&&isAdArea(areas[last-1])&&isColophonArea(areas[last]);
     // One front page shares slider 1 with the first body canvas. At later
-    // odd sliders the visible spread is [now-1, now], including the last pair.
-    const singleFrontBody=Number.isInteger(last)&&last>=8&&last%2===0&&last===areas.length&&colophon===last-1&&
+    // odd sliders the visible spread is [now-1, now]. With an odd total the
+    // final single body canvas shares its spread with the full back link.
+    const singleFrontBody=Number.isInteger(last)&&last>=8&&last===areas.length&&colophon===last-1&&
       areas[0].children.length===1&&isFrontArea(areas[0])&&areas.slice(1,colophon-3).every(isBodyAreaShell)&&
       areas.slice(colophon-3,colophon).every(area=>area.children.length===1)&&
-      pageChild(areas[colophon-3],isBackFullPage)&&pageChild(areas[colophon-2],isBackHalfPage)&&isAdArea(areas[colophon-1]);
+      pageChild(areas[colophon-3],isBackFullPage)&&pageChild(areas[colophon-2],isBackHalfPage)&&
+      (last%2===1?pageChild(areas[colophon-1],isSpreadAdPage):isAdArea(areas[colophon-1]));
     // At the last body slider the full back link shares the spread with a single canvas.
     const dummyFrontFullBack=Number.isInteger(last)&&last>=8&&last%2===0&&last===colophon&&areas.length===last+1&&
       isDummyArea(areas[0])&&areas[0].children[0].children.length===0&&areas[1].children.length===1&&isFrontArea(areas[1])&&
@@ -265,6 +267,7 @@ COMICDAYS_CAPTURE_HOOK = r"""
     else if(layout.name==='front-prefix-tail'&&singleFrontBody){
       if(now===1)expected=[firstBody];
       else if(now%2===1&&now<=bodyEnd)expected=[now-1,now];
+      else if(last%2===1&&now===bodyEnd+1&&visible(areas[layout.backFull]))expected=[bodyEnd];
       else reason='non_body_slider';
     }
     else if(layout.name==='front-prefix-tail'&&frontPrefixMode==='two-front-double'){

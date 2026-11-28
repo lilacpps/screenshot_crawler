@@ -176,11 +176,16 @@ produce END. Both non-body spreads use the normal forward control.
 In the `single-front-body` form, one full front-link area shares slider 1 with
 the first body canvas at area 1. Initialization waits for that canvas at slider
 1. Later odd sliders select the two body areas at `now-1` and `now` and require
-both to be render-ready. The structure requires an odd, contiguous body run,
-full and half back links, ad and Colophon, with total areas equal to `sliderLast`.
-The full/half back-link spread at `sliderLast-3` must be confirmed after the last
-body spread before the ad/Colophon spread at `sliderLast-1` can end the run.
-This layout was verified on item 22001. See `note/08_comicdays.md` for results.
+both to be render-ready. The structure requires contiguous body areas followed
+by full and half back links, an ad and the Colophon. Total areas equal
+`sliderLast`. With an even `sliderLast`, the full/half back-link spread at
+`sliderLast-3` must be confirmed before the ad/Colophon spread at
+`sliderLast-1` can end the run (item 22001). With an odd `sliderLast`, the
+last body canvas shares `sliderLast-4` with the full back link. The half
+back link and ad must be confirmed at `sliderLast-2` before the Colophon alone
+can end the run at `sliderLast` (item 21997). The odd layout requires
+two-position advances and uses clipping-aware tail visibility.
+See `note/08_comicdays.md` for live verification.
 The `dummy-front-double` mode handles the separately observed leading-area tail
 with one empty dummy, one exact full front-link page, a contiguous body
 run, one half back-link, ad and validated Colophon. Slider 1 is the prefix; one

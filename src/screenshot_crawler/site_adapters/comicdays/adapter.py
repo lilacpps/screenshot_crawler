@@ -71,6 +71,7 @@ from screenshot_crawler.site_adapters.comicdays.native_capture import (
 )
 
 _FORBIDDEN = re.compile(r"(?:購入|ポイント|チケット|レンタル|ログイン|会員登録|purchase|point|ticket|rental|login)", re.IGNORECASE)
+_SINGLE_FRONT_BODY = "single-front-body"
 _DUMMY_FRONT_FULL_BACK = "dummy-front-full-back"
 _STRICT_PREFIX_MODES = {_DUMMY_FRONT_FULL_BACK, TWO_FRONT_HALF_BACK_MODE, TWO_FRONT_SERIES_LIKE_MODE}
 _FRONT_PREFIX_FIRST_SLIDER = {
@@ -82,6 +83,10 @@ _FRONT_PREFIX_FIRST_SLIDER = {
     TWO_FRONT_HALF_BACK_MODE: 3,
     TWO_FRONT_SERIES_LIKE_MODE: 3,
 }
+
+
+def _is_odd_single_front(mode: object, last: object) -> bool:
+    return mode == _SINGLE_FRONT_BODY and isinstance(last, int) and last % 2 == 1
 
 
 class ComicDaysAdapter(SiteAdapter):
@@ -925,7 +930,8 @@ class ComicDaysAdapter(SiteAdapter):
                     raise PageChangeTimeoutError("Comic DAYS first spread exposed an invalid slider")
                 mode = state.get("frontPrefixMode")
                 if current == 1 or (front_prefix_advanced and _FRONT_PREFIX_FIRST_SLIDER.get(mode) == current):
-                    self._normalized_strict_prefix_mode = mode if mode in _STRICT_PREFIX_MODES else None
+                    if mode in _STRICT_PREFIX_MODES or _is_odd_single_front(mode, last):
+                        self._normalized_strict_prefix_mode = mode
                     return
                 await self._rewind_to_first(page, deadline=deadline)
                 continue
@@ -1369,7 +1375,7 @@ class ComicDaysAdapter(SiteAdapter):
             twoFrontBodyShell &&
             !areas.slice(2).some(area => area.querySelector('.front-link-page')) &&
             ![...areas[2].children].some(element => element.classList.contains('page') && element.classList.contains('js-page'));
-          const singleFrontBody = Number.isInteger(sliderLast) && sliderLast >= 8 && sliderLast % 2 === 0 &&
+          const singleFrontBody = Number.isInteger(sliderLast) && sliderLast >= 8 &&
             sliderLast === areas.length && colophonIndex === sliderLast - 1 &&
             areas[0].children.length === 1 && isFrontLink(areas[0].children[0]) &&
             areas.slice(1, colophonIndex - 3).every(isBodyAreaShell) &&
@@ -1419,8 +1425,9 @@ class ComicDaysAdapter(SiteAdapter):
           const exactSpreadLayout = twoFrontSeriesLike || twoFrontHalfBack;
           const layout = exactSpreadLayout || layouts.find(layoutFor) || null;
           // Neighboring tail pages can intersect the viewport while clipped outside the spread.
-          useSpreadVisibility = !!exactSpreadLayout || (dummyFrontFullBack && layout?.name === 'front-prefix-tail');
-          const tailVisibility = exactSpreadLayout ? visibleSpreadElement : visibleOnScreen;
+          const oddSingleFront = singleFrontBody && sliderLast % 2 === 1 && layout?.name === 'front-prefix-tail';
+          useSpreadVisibility = !!exactSpreadLayout || oddSingleFront || (dummyFrontFullBack && layout?.name === 'front-prefix-tail');
+          const tailVisibility = exactSpreadLayout || oddSingleFront ? visibleSpreadElement : visibleOnScreen;
           const backArea = areas[layout?.back];
           const seriesLikeArea = areas[layout?.seriesLike];
           const backFullArea = areas[layout?.backFull];
@@ -1608,7 +1615,9 @@ class ComicDaysAdapter(SiteAdapter):
             if not all(isinstance(value, int) for value in expected) or expected != tuple(range(expected[0], expected[0] + 3)):
                 return False
             mode = observation.get("frontPrefixMode")
-            half_back_with_ad = mode == _DUMMY_FRONT_FULL_BACK
+            odd_single_front = _is_odd_single_front(mode, observation.get("sliderLast"))
+            half_back_with_ad = mode == _DUMMY_FRONT_FULL_BACK or odd_single_front
+            tail_slider = expected[2] if odd_single_front else expected[1]
             colophon = observation.get("colophon")
             return (
                 all(isinstance(item, dict) for item in (full_item, half_item, ad_item))
@@ -1616,8 +1625,8 @@ class ComicDaysAdapter(SiteAdapter):
                 and half_item.get("areaIndex") == expected[1]
                 and ad_item.get("areaIndex") == expected[2]
                 and (
-                    mode not in {"single-front-body", _DUMMY_FRONT_FULL_BACK}
-                    or observation.get("sliderNow") == expected[1]
+                    mode not in {_SINGLE_FRONT_BODY, _DUMMY_FRONT_FULL_BACK}
+                    or observation.get("sliderNow") == tail_slider
                 )
                 and full_item.get("onScreen") is (not half_back_with_ad)
                 and (
@@ -1722,6 +1731,9 @@ class ComicDaysAdapter(SiteAdapter):
                 return False
             full_item, half_item, ad_item = full[0], half[0], ads[0]
             mode = observation.get("frontPrefixMode")
+            last = observation.get("sliderLast")
+            odd_single_front = _is_odd_single_front(mode, last)
+            colophon_slider = last if odd_single_front else indices.get("colophon")
             resources_valid = (
                 isinstance(full_item, dict) and isinstance(half_item, dict) and isinstance(ad_item, dict)
                 and full_item.get("areaIndex") == indices.get("backFull")
@@ -1733,11 +1745,11 @@ class ComicDaysAdapter(SiteAdapter):
                 and half_item.get("linkSlotCount") == 2
                 and (ad_item.get("iframeCount") == 2 or ad_item.get("adContainerCount") == 2)
                 and (
-                    mode not in {"single-front-body", _DUMMY_FRONT_FULL_BACK}
-                    or observation.get("sliderNow") == indices.get("colophon")
+                    mode not in {_SINGLE_FRONT_BODY, _DUMMY_FRONT_FULL_BACK}
+                    or observation.get("sliderNow") == colophon_slider
                 )
                 and (
-                    mode != _DUMMY_FRONT_FULL_BACK
+                    (mode != _DUMMY_FRONT_FULL_BACK and not odd_single_front)
                     or all(item.get("onScreen") is False for item in (full_item, half_item, ad_item))
                 )
             )
@@ -1993,7 +2005,7 @@ class ComicDaysAdapter(SiteAdapter):
                     tail_indices = observation.get("tailIndices") if isinstance(observation, dict) else None
                     mode = observation.get("frontPrefixMode") if observation is not None else None
                     tail_from, colophon_from = {
-                        "single-front-body": (last - 5, last - 3),
+                        _SINGLE_FRONT_BODY: (last - 4, last - 2) if last % 2 == 1 else (last - 5, last - 3),
                         _DUMMY_FRONT_FULL_BACK: (last - 4, last - 2),
                         TWO_FRONT_SERIES_LIKE_MODE: (current - 2, last - 2),
                     }.get(mode, (None, None))

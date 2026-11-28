@@ -31,7 +31,7 @@ zero skips. The 10 new browser cases cover rewind, delayed canvas mount,
 clipped neighbors, malformed structures and a skipped tail. Full pytest and
 Research tests were outside the scope of this site-local correction.
 
-## First body canvas beside a single front link (2026-11-25)
+## First body canvas beside a single front link (2026-11-25 / 2026-11-28)
 
 Item/source 22001 (`3269754496662918439`, スキップとローファー Scene 37)
 timed out during direct initialization on both Batch attempts, before any page
@@ -40,28 +40,47 @@ area 0, body areas 1..15, full and half back links at 16/17, ad at 18 and
 Colophon at 19 with `sliderLast=20`. At slider 1 the first body canvas was already
 visible beside the front link. The next slider was 3 and displayed areas 2/3.
 
-The `single-front-body` layout requires that ordered structure, an odd contiguous
-body run and exact area/slider count agreement. Initialization waits at slider 1
-for area 1 to render. Later odd body sliders select `now-1, now`, using the existing
-visibility and canvas readiness proof. Structural body indices survive lazy
-unmounting. The adapter confirms the full/half back-link spread as `AD` at
-`sliderLast-3` after the final body pair, then accepts the ad/Colophon spread as
-`END` at `sliderLast-1`. An unproved start or tail reaches the existing bounded
-failure. Normal Batch uses this path automatically with the existing CLI,
-configuration, access checks and output format.
+Item/source 21997 (`3269754496770608140`, スキップとローファー Scene 39)
+timed out twice in Batch run `f2e655b27752448d8ffa2023eb71c7f0`, with zero
+saved pages. Both diagnostics recorded slider 1 of 19. The saved DOM and a
+shared-CDP probe found one full front link at area 0, body areas 1..14,
+full/half back links at 15/16, an ad at 17 and the Colophon at 18. The former
+even-`sliderLast` requirement rejected this layout during initialization.
 
-Shared-CDP production direct verification on the same episode reached `END`
-in 19 seconds and saved each body area 1..15 once in order as PNG. The isolated
-15-entry ZIP matched the manifest and passed CRC validation. The run reported
-`resource_consumed=false` and made no operational Catalog or library writes.
-The 19-candidate Batch was not rerun.
+The `single-front-body` layout requires that ordered structure, contiguous body
+shells and exact area/slider count agreement. Initialization waits at slider 1
+for area 1 to render. Later odd body sliders select `now-1, now`, using the
+existing visibility and canvas readiness proof. Structural body indices
+survive lazy unmounting. The sequence at the end depends on `sliderLast`.
 
-Comic DAYS Unit and browser Integration coverage passed 440 cases with zero
-skips. The final eight-case regression subset also passed, including the added
-case rejecting a jump directly from the last body spread to Colophon. Changed
-files passed Ruff and diff checks. Full Ruff reports two existing `DTZ001`
-findings in the ComicFUZ policy tests. Full pytest and Research tests were not
-run because the correction is site-local and the research tools did not change.
+- Even `sliderLast`. The last body pair is followed by the full/half back-link
+  spread (`AD` at `sliderLast-3`) and the ad/Colophon spread
+  (`END` at `sliderLast-1`).
+- Odd `sliderLast`. The final single body canvas shares `sliderLast-4` with
+  the full back link. The half back link and ad form `AD` at
+  `sliderLast-2`. The Colophon alone confirms `END` at `sliderLast`
+  after that spread. Advances must move two slider positions, and
+  clipping-aware visibility separates the tail panels from their neighbors.
+
+An unproved start or tail reaches the existing bounded failure. Normal Batch
+uses this path automatically with the existing CLI, access checks and output
+format. Browser regressions cover both count parities, rewind from Colophon,
+clipped neighbors, unproven starts and skipping the required tail.
+
+Shared-CDP production direct verification reached `END` for both episodes.
+Item 22001 saved body areas 1..15 as PNG. Item 21997 was live-free and saved
+areas 1..14 in order as PNG, with the first and last areas saved individually.
+Both isolated ZIPs had the expected entry counts and passed CRC validation.
+The runs reported `resource_consumed=false`. The item 21997 report is in
+`.tmp/comicdays-21997-20261128-c5radjfh/report.json`. The isolated runs used
+dedicated Pages and separate output paths. They did not change operational
+Catalog state or rerun the quota candidates.
+
+The focused regression passed 16 cases. All 483 Comic DAYS Unit and local
+browser Integration cases passed with zero skips using a workspace-local
+pytest temporary directory. Changed Python files passed Ruff. Repository-wide
+Ruff still reports two existing `DTZ001` findings in the ComicFUZ policy tests.
+Full pytest and Research tests were outside this site-local change.
 
 ## Forward-click timeout recovery (2026-11-23)
 
@@ -1003,7 +1022,9 @@ clipped neighbors. At the tail boundary, the observed single final body area
 is accepted only when it is the structural last body area immediately before
 the full/half back-link pair; ordinary body states remain two-area spreads.
 The `single-front-body` form starts with body area 1 already visible beside one
-front link and uses `now-1, now` to select later two-area body spreads.
+front link and uses `now-1, now` to select later two-area body spreads. With an
+odd `sliderLast`, it keeps the remaining single body area beside the full back
+link, then confirms the half back link and ad before the Colophon.
 The `dummy-front-full-back` form selects `now, now+1` at even body sliders and
 keeps the last single body area beside the full back link. Its known tail is
 the half back link and ad at `last-2`, followed by the Colophon at `last`.

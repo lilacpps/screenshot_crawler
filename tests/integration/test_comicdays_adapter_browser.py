@@ -1047,7 +1047,7 @@ async def test_comicdays_malformed_dummy_front_prefix_never_advances(
     assert await browser_page.evaluate("window.frontLinkClicks") == 0
 
 
-def _single_front_body_html() -> str:
+def _single_front_body_html(*, odd_last: bool) -> str:
     markup = "\n".join(
         line for line in FRONT_PREFIX_TAIL_HTML.split("<script>", 1)[0].splitlines()
         if 'id="dummy"' not in line and 'id="front-two"' not in line
@@ -1060,21 +1060,41 @@ def _single_front_body_html() -> str:
     )
     return markup + """
     <script>
+      const oddLast = __ODD_LAST__;
       const now = document.querySelector('.js-viewer-slider-pagenum-now');
       const forward = document.querySelector('.js-slide-forward');
       const backward = document.querySelector('.js-slide-backward');
+      const root = document.querySelector('.js-viewer-content');
       const spreads = {
         1: ['front-one', 'body-one'], 3: ['body-two', 'body-three'],
         5: ['body-four', 'body-five'], 7: ['back-full', 'back-half'],
         9: ['tail-ad', 'viewer-colophon'],
       };
+      const clipped = {7: 'back-full', 9: 'tail-ad'};
+      if (oddLast) {
+        document.querySelector('#body-five').remove();
+        document.querySelector('.js-viewer-slider-pagenum-last').textContent = '9';
+        root.style.cssText = 'position:relative;width:640px;height:320px;overflow:hidden';
+        spreads[5] = ['body-four', 'back-full'];
+        spreads[7] = ['back-half', 'tail-ad'];
+        spreads[9] = ['viewer-colophon'];
+      }
       window.forwardClicks = 0;
       window.frontLinkClicks = 0;
       window.showSpread = (slider) => {
         now.textContent = String(slider);
         backward.disabled = slider === 1;
-        for (const area of document.querySelectorAll('.js-page-area')) {
-          area.style.display = spreads[slider].includes(area.id) ? 'block' : 'none';
+        for (const area of root.children) {
+          const index = spreads[slider].indexOf(area.id);
+          if (oddLast) {
+            const box = 'position:absolute;top:0;width:300px;height:300px';
+            area.style.cssText = index >= 0 ? `${box};left:${320 - index * 310}px` :
+              area.id === clipped[slider] ? `${box};left:-260px` : 'display:none';
+            area.firstElementChild?.style.setProperty('width', '300px');
+            area.firstElementChild?.style.setProperty('height', '300px');
+          } else {
+            area.style.display = index >= 0 ? 'block' : 'none';
+          }
         }
       };
       forward.onclick = () => { window.forwardClicks++; showSpread(Number(now.textContent) + 2); };
@@ -1084,10 +1104,12 @@ def _single_front_body_html() -> str:
       };
       showSpread(1);
     </script>
-    """
+    """.replace("__ODD_LAST__", str(odd_last).lower())
 
 
-async def _single_front_body_page(browser_page, monkeypatch: pytest.MonkeyPatch) -> ComicDaysAdapter:
+async def _single_front_body_page(
+    browser_page, monkeypatch: pytest.MonkeyPatch, *, odd_last: bool = False,
+) -> ComicDaysAdapter:
     monkeypatch.setattr(adapter_module, "parse_comicdays_episode_url", lambda _url: "1")
     monkeypatch.setattr(adapter_module, "canonical_comicdays_episode_url", lambda _url: "https://comic-days.com/episode/1")
     monkeypatch.setattr(adapter_module, "_series_id_from_page", lambda _page: _completed("series"))
@@ -1095,16 +1117,17 @@ async def _single_front_body_page(browser_page, monkeypatch: pytest.MonkeyPatch)
     adapter = ComicDaysAdapter()
     await adapter.prepare_page(browser_page)
     await browser_page.reload()
-    await browser_page.set_content(_single_front_body_html())
+    await browser_page.set_content(_single_front_body_html(odd_last=odd_last))
     await _paint_sources(browser_page, "canvas.page-image")
     return adapter
 
 
 @pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("odd_last", [False, True])
 async def test_comicdays_single_front_with_first_body_preserves_every_page(
-    browser_page, monkeypatch: pytest.MonkeyPatch, resumed: bool,
+    browser_page, monkeypatch: pytest.MonkeyPatch, resumed: bool, odd_last: bool,
 ) -> None:
-    adapter = await _single_front_body_page(browser_page, monkeypatch)
+    adapter = await _single_front_body_page(browser_page, monkeypatch, odd_last=odd_last)
     if resumed:
         await browser_page.evaluate("""() => {
           showSpread(9);
@@ -1123,7 +1146,8 @@ async def test_comicdays_single_front_with_first_body_preserves_every_page(
     adapter.page_change_timeout_ms = 2_000
     await adapter.initialize(browser_page)
     assert await browser_page.evaluate("window.forwardClicks") == 0
-    for slider, indices in [(1, {"1"}), (3, {"2", "3"}), (5, {"4", "5"})]:
+    final_body = {"4"} if odd_last else {"4", "5"}
+    for slider, indices in [(1, {"1"}), (3, {"2", "3"}), (5, final_body)]:
         assert await adapter.detect_state(browser_page) is PageState.CONTENT
         identity = await adapter.get_content_identity(browser_page)
         assert identity.page_number == slider
@@ -1140,14 +1164,15 @@ async def test_comicdays_single_front_with_first_body_preserves_every_page(
 @pytest.mark.parametrize("mutation", [
     "document.querySelector('#body-one canvas').remove()",
     "document.querySelector('#front-one').append(document.createElement('iframe'))",
-    "document.querySelector('#body-five').append(document.createElement('button'))",
+    "document.querySelector('#body-four').append(document.createElement('button'))",
     "document.querySelector('#back-full img').remove()",
     "document.querySelector('.js-viewer-slider-pagenum-last').textContent = '11'",
 ])
+@pytest.mark.parametrize("odd_last", [False, True])
 async def test_comicdays_single_front_with_first_body_rejects_unproven_start(
-    browser_page, monkeypatch: pytest.MonkeyPatch, mutation: str,
+    browser_page, monkeypatch: pytest.MonkeyPatch, mutation: str, odd_last: bool,
 ) -> None:
-    adapter = await _single_front_body_page(browser_page, monkeypatch)
+    adapter = await _single_front_body_page(browser_page, monkeypatch, odd_last=odd_last)
     await browser_page.evaluate(mutation)
     adapter.page_change_timeout_ms = 250
     with pytest.raises(PageChangeTimeoutError):
@@ -1155,10 +1180,11 @@ async def test_comicdays_single_front_with_first_body_rejects_unproven_start(
     assert await browser_page.evaluate("[window.forwardClicks, window.frontLinkClicks]") == [0, 0]
 
 
+@pytest.mark.parametrize("odd_last", [False, True])
 async def test_comicdays_single_front_with_first_body_requires_tail_before_end(
-    browser_page, monkeypatch: pytest.MonkeyPatch,
+    browser_page, monkeypatch: pytest.MonkeyPatch, odd_last: bool,
 ) -> None:
-    adapter = await _single_front_body_page(browser_page, monkeypatch)
+    adapter = await _single_front_body_page(browser_page, monkeypatch, odd_last=odd_last)
     await adapter.initialize(browser_page)
     await browser_page.evaluate("""() => {
       showSpread(5);
