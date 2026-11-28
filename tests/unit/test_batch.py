@@ -1224,7 +1224,8 @@ def test_quota_is_reserved_in_memory_only(tmp_path: Path) -> None:
     assert service.path.read_bytes() == before_bytes
 
 
-def test_new_quota_is_allocated_to_oldest_episode_first(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exclude_oldest", [False, True])
+def test_new_quota_is_allocated_to_oldest_episode_first(tmp_path: Path, exclude_oldest: bool) -> None:
     service = CatalogService(tmp_path / "catalog.sqlite")
     work = service.create_work(WorkInput(work_key="quota-work", title="Quota work"))
     for index in range(2):
@@ -1247,17 +1248,19 @@ def test_new_quota_is_allocated_to_oldest_episode_first(tmp_path: Path) -> None:
         for order in inserted_order
     }
 
-    plan = plan_for(service)
+    watchlist = synchronized_legacy_watchlist(service)
+    plan = BatchPlanner(service, make_registry(), watchlist=watchlist).plan(
+        site="mangaone", now=NOW, excluded_item_ids={items["01"].id} if exclude_oldest else (),
+    )
 
     assert plan.quota_available == 2
-    assert [plan_item.order_key for plan_item in (service.get_item(c.item_id) for c in plan.candidates)] == [
-        "01",
-        "02",
-    ]
+    planned_ids = [candidate.item_id for candidate in plan.candidates]
+    expected_order = ("02", "03") if exclude_oldest else ("01", "02")
+    assert planned_ids == [items[order].id for order in expected_order]
     assert Counter(skipped.reason for skipped in plan.skipped) == Counter(
-        {"completed": 2, "quota_exhausted": 3}
+        {"completed": 2, "quota_exhausted": 2 if exclude_oldest else 3}
     )
-    assert all(items[order].id not in {c.item_id for c in plan.candidates} for order in ["05", "04", "03"])
+    assert service.get_item(items["01"].id).status == "pending"
 
 
 def test_new_quota_is_allocated_by_discovery_group_then_item_order(tmp_path: Path) -> None:

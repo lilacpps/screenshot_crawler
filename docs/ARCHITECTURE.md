@@ -14,9 +14,11 @@ confirmed consumption, and prepares a retry for the same target using current
 Catalog/Policy and existing identity/output guards. Core Runner has no Catalog or
 site-name retry branch; it preserves late AccessGuard stops through failure cleanup.
 SitePolicy.allows_automatic_candidate_retry() lets integrations prohibit entry replay;
-Yanmaga opts out. Successful retry forwards an earlier confirmed resource-pass stop.
-Metrics and job events distinguish attempt evidence from the single final candidate
-result. No Catalog migration, new browser session or generic resume is added.
+Yanmaga opts out. The retry forwards an earlier confirmed resource-pass stop.
+A final eligible timeout after confirmed Page cleanup and failure recording
+excludes that Item from the remaining phases of the current Batch or GUI job.
+The planner applies the exclusion before resource allocation. Metrics and job
+events retain both attempts and the failed candidate result while later sites run.
 
 ## Resource-specific grant expiry (2026-11-21)
 
@@ -825,7 +827,7 @@ site固有の作品一覧・話一覧・access状態の観測だけを担当す�
 - crawl + packaging + Artifact persistence成功後だけItemをcompletedにする
 - archive pathはItemへ置かずArtifact locatorへ保存する
 - crawl、viewer、packaging、Catalog persistenceの失敗時はitemをcompletedにせず、quota stateは保持する
-- 取得attemptごとに一意なrun directoryを使う。通常Batchの取得timeoutは安全なdirect再検証後に1回だけ再試行し、最終失敗で後続を停止する
+- 取得attemptごとに一意なrun directoryを使う。通常Batchの取得timeoutは安全なdirect再検証後に1回だけ再試行する。両試行とも対象timeoutで、Page終了と失敗履歴を確認できた場合はそのItemを除外して後続へ進む
 - 現行Web Executorは`backend=web` targetだけを実行し、`target_id / backend / target_key / locator`を保持する
 - `locator`を既存`RunConfig.source_url`へ変換し、実行直前にtarget identity/stateを再検証する
 - Adapterはbody/URLを含めないtyped access-attempt observationを、同期sinkへ消費可能操作前に報告できる。Executorは現在candidateのsite/source/resource identityを検証し、durable sinkが失敗したら操作前に停止する

@@ -303,12 +303,14 @@ def test_worker_runs_multi_site_request_with_per_site_resources(
         (1, "local_skip", ["magapoke", "piccoma"], [1, 1], False),
         (1, "empty", ["magapoke", "piccoma"], [1, 1], False),
         (2, "failure", ["magapoke"], [2], True),
+        (2, "episode_failure", ["magapoke", "piccoma"], [2, 2], False),
         (1, "multiple_phases", ["magapoke", "piccoma"], [1, 1], False),
         (None, "started", ["magapoke", "piccoma"], [None, None], False),
     ],
     ids=[
         "first-site-at-limit", "same-limit-each-site", "local-skip",
-        "empty-plan", "failure-stops-later-site", "multiple-phases", "unlimited",
+        "empty-plan", "failure-stops-later-site", "episode-failure-continues",
+        "multiple-phases", "unlimited",
     ],
 )
 @pytest.mark.parametrize("action", ["batch", "grant_only"])
@@ -335,6 +337,7 @@ def test_worker_mixed_batch_applies_limit_independently_per_site(
         url="https://piccoma.com/web/product/23222", label="Piccoma",
     )
     calls: list[tuple[str, int | None, bool]] = []
+    continued_failure = action == "batch" and first_outcome == "episode_failure"
 
     async def fake_batch(args, _catalog) -> None:
         calls.append((args.site, args.limit, args.allow_quota_access))
@@ -350,7 +353,12 @@ def test_worker_mixed_batch_applies_limit_independently_per_site(
             elif first_outcome == "failure":
                 args.event_sink("candidate_started", item_id=1)
                 raise RuntimeError("site attempt failed")
+            elif continued_failure:
+                args.failed_item_ids.add(1)
+                args.event_sink("batch_finished", result="failed", reason="candidate_failed")
+                return
         elif args.limit:
+            assert args.failed_item_ids == ({1} if continued_failure else set())
             for item_id in range(args.limit):
                 args.event_sink("candidate_started", item_id=item_id + 10)
         args.event_sink("batch_finished", result="succeeded", payload={})
@@ -389,6 +397,12 @@ def test_worker_mixed_batch_applies_limit_independently_per_site(
     if fails:
         with pytest.raises(RuntimeError, match="site attempt failed"):
             run_worker()
+    elif continued_failure:
+        with pytest.raises(RuntimeError, match="1 failed candidate"):
+            run_worker()
+        assert [fields["result"] for name, fields in events if name == "task_finished"] == [
+            "failed", "succeeded",
+        ]
     else:
         run_worker()
 

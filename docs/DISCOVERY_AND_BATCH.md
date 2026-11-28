@@ -32,9 +32,13 @@ is introduced.
 Normal CLI/GUI Batch gives an eligible acquisition timeout one fresh-page retry:
 initial attempt plus one retry, at most two attempts of the same Item/Source/Target.
 No error-message or page-position equality comparison is required. A successful
-retry continues the Batch; a failed retry stops later candidates and sites.
-Unavailable on the retry is also a final failure, not a skip that hides the
-initial failure. Expected first-attempt unavailability keeps its existing skip behavior.
+retry continues the Batch. If both attempts end in eligible acquisition timeouts,
+the continuation gate requires both Pages to be closed and both failed CrawlRuns
+to be recorded. Leave the Item pending, keep its failed candidate result, and
+continue to later eligible candidates and sites. Exclude that Item for the rest
+of the current Batch, including existing resource passes and later sites in the
+same GUI job. A retry that becomes unavailable or fails outside this gate stops
+the Batch. Expected first-attempt unavailability keeps its existing skip behavior.
 Grant-only, Discovery and manual single-URL crawl do not acquire this retry loop.
 
 Only an exact PageChangeTimeoutError, Playwright TimeoutError or built-in TimeoutError
@@ -62,14 +66,15 @@ Before the retry, apply the site's existing inter_candidate_delay_ms once (defau
 The retry opens a fresh Page and Adapter, restarts acquisition from the beginning,
 and uses a new output directory and CrawlRun. First-attempt files/diagnostics and
 all confirmed consumption remain. Only successful packaging/finalization completes
-the Item. A confirmed resource-pass stop survives successful direct retry.
+the Item. An earlier confirmed resource-pass stop applies even when the direct
+retry ends in a candidate-local failure.
 
 The logical candidate, GUI progress and --limit count once. Each actual acquisition
 attempt has its own CrawlRun; candidate_retry events and retry_scheduled/retry_started
 metrics retain the first error, CrawlRun ID and diagnostic directory. Only the final
 candidate result changes success/failure counts. retry_count is 1 only after the
-second attempt starts, including when that attempt fails. No retry setting or
-Catalog schema change is introduced.
+second attempt starts, including when that attempt fails. The CLI and GUI job
+retain a failure outcome after the remaining eligible work finishes.
 
 ## Younganimal Premium stock passes (2026-11-21)
 
@@ -1198,8 +1203,9 @@ lower bound, not an exact rental expiry.
 Phase 5A plan in stable order, creates a site-neutral `RunConfig`, runs the
 existing crawler, packages successful output, and then marks the item
 completed. It is sequential; eligible normal acquisition timeouts receive the
-single retry specified above before a final failure stops the Batch. The plan command
-remains fully read-only, while `batch run` may update local quota fields before
+single retry specified above. A second eligible timeout leaves the Item pending
+and allows later candidates after verified Page cleanup and failure recording.
+The plan command remains read-only, while `batch run` may update local quota fields before
 a quota crawl and item completion fields after successful packaging.
 
 ## 1. Status
@@ -2477,7 +2483,7 @@ GUIの複数サイト実行では、最大件数を各サイトへ独立に適�
 `--limit`として渡し、先行サイトのcandidate開始数・成功数を後続サイトの枠から引かない。
 通常Batchは取得スロット、Grant-onlyは試行数というサイト内の意味を維持し、
 同サイトの複数resource passでは従来どおり一つの上限を共有する。0（GUI）は無制限。
-失敗・中断時に後続サイトを開始しない動作は維持する。
+通常Batchで続行可能な取得timeoutは後続サイトへ進む。Batchを停止するエラーと中断では後続サイトを開始しない。
 
 名称は実装時に既存CLIとの整合を確認するが、最低限のcapabilityは次とする。
 

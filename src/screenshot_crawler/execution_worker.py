@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from screenshot_crawler.auth.env import read_env_file
+from screenshot_crawler.batch import BatchExecutionError
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.cli import (
     BatchInterruptedError,
@@ -525,6 +526,7 @@ async def _run(
             if current != expected:
                 raise RuntimeError("Catalog/Watchlist changed after confirmation")
         catalog = CatalogService(catalog_path)
+        failed_item_ids: set[int] = set()
         for site, keys in sorted(keys_by_site.items()):
             checkpoint()
             emit("task_started", phase="site", payload={"site": site, "keys": list(keys)})
@@ -551,6 +553,7 @@ async def _run(
 
             args.event_sink = batch_event
             args.cancel_check = cancel_check
+            args.failed_item_ids = failed_item_ids
             from screenshot_crawler.cli import _run_batch_run_locked
 
             try:
@@ -580,6 +583,10 @@ async def _run(
                 result=str(batch_summary.get("result") or "succeeded"),
                 reason=batch_summary.get("reason"),
                 payload=summary_payload,
+            )
+        if failed_item_ids:
+            raise BatchExecutionError(
+                f"Batch finished with {len(failed_item_ids)} failed candidate(s)"
             )
 
 

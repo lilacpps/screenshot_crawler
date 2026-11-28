@@ -134,7 +134,7 @@ async def test_batch_retries_one_real_click_timeout_with_a_fresh_page(
     integration_browser: Browser, tmp_path: Path, persistent: bool,
 ) -> None:
     from screenshot_crawler import cli
-    from screenshot_crawler.batch import BatchExecutor, BatchPlanner, CandidateExecutionError
+    from screenshot_crawler.batch import BatchExecutor, BatchPlanner
     from screenshot_crawler.batch.metrics import BatchMetricsWriter
     from screenshot_crawler.catalog import (
         CatalogService,
@@ -150,10 +150,16 @@ async def test_batch_retries_one_real_click_timeout_with_a_fresh_page(
 
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     work = catalog.create_work(WorkInput(work_key="retry-fixture", title="Retry fixture", genre="manga"))
-    item = catalog.create_item(ItemInput(order_label="1"), work_id=work.id)
+    item = catalog.create_item(ItemInput(order_key="01", order_label="1"), work_id=work.id)
     source = catalog.create_source(SourceInput(site="mangaone", external_id="1", access_mode="free"), item_id=item.id)
     url = "https://local-viewer.test/episode"
     catalog.create_source_target(SourceTargetInput(backend="web", locator=url), source_id=source.id)
+    next_item = catalog.create_item(ItemInput(order_key="02", order_label="2"), work_id=work.id)
+    next_source = catalog.create_source(
+        SourceInput(site="mangaone", external_id="2", access_mode="free"), item_id=next_item.id,
+    )
+    next_url = "https://local-viewer.test/episode-2"
+    catalog.create_source_target(SourceTargetInput(backend="web", locator=next_url), source_id=next_source.id)
     watchlist = synchronized_legacy_watchlist(catalog)
     policies = SitePolicyRegistry()
     policies.register("mangaone", MangaOneSitePolicy)
@@ -174,20 +180,21 @@ async def test_batch_retries_one_real_click_timeout_with_a_fresh_page(
         runtime_settings=SiteRuntimeSettings(page_turn_delay_ms=0),
     )
     plan = BatchPlanner(catalog, policies, watchlist=watchlist, library_dir=tmp_path / "Books").plan(site="mangaone")
-    assert len(plan.candidates) == 1
+    assert [candidate.item_id for candidate in plan.candidates] == [item.id, next_item.id]
     context = await integration_browser.new_context()
 
-    async def route(request):
+    async def route(route):
         html = local_viewer_html([
             {"state": "content", "identity": "p1"},
             {"state": "content", "identity": "p2", "image": _IMAGE_ALT},
             {"state": "end"},
         ])
-        if persistent or len(pages) == 1:
+        if route.request.url == url and (persistent or len(pages) == 1):
             html += '<div style="position:fixed;inset:0;z-index:99999;background:transparent"></div>'
-        await request.fulfill(body=html, content_type="text/html")
+        await route.fulfill(body=html, content_type="text/html")
 
     await context.route(url, route)
+    await context.route(next_url, route)
 
     class Session:
         async def new_page(self):
@@ -204,23 +211,23 @@ async def test_batch_retries_one_real_click_timeout_with_a_fresh_page(
     )
     metrics = BatchMetricsWriter(tmp_path / "metrics", site="mangaone")
     try:
-        execute = cli._execute_batch_candidates(
+        assert await cli._execute_batch_candidates(
             args, Session(), executor, plan.candidates, phase="fixture",
             metrics=metrics, inter_candidate_delay_ms=0,
-        )
-        if persistent:
-            with pytest.raises(CandidateExecutionError):
-                await execute
-        else:
-            assert await execute == (1, True)
+        ) == (2, True)
         metrics.finish()
     finally:
         metrics.close()
         await context.close()
-    assert len(pages) == 2 and all(page.is_closed() for page in pages)
+    assert len(pages) == 3 and all(page.is_closed() for page in pages)
     runs = catalog.list_crawl_runs(source_id=source.id)
     assert [run.status for run in runs] == ["failed", "failed" if persistent else "succeeded"]
     assert len(catalog.list_artifacts(item_id=item.id)) == (0 if persistent else 1)
+    assert catalog.get_item(item.id).status == ("pending" if persistent else "completed")
+    assert [run.status for run in catalog.list_crawl_runs(source_id=next_source.id)] == ["succeeded"]
+    assert catalog.get_item(next_item.id).status == "completed"
+    with ZipFile(catalog.list_artifacts(item_id=next_item.id)[0].locator) as archive:
+        assert len([name for name in archive.namelist() if name.endswith(".png")]) == 2
     outputs = list((tmp_path / "batch" / "mangaone").iterdir())
     # Successful packaging removes only its own run directory; failed attempts remain.
     assert len(outputs) == (2 if persistent else 1)

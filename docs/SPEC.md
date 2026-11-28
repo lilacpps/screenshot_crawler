@@ -3,10 +3,12 @@
 ## Normal Batch retry (2026-11-22)
 
 Normal Batch may retry an eligible acquisition timeout once, on a fresh Page,
-against the same validated target with non-consuming direct access. Two failed
-attempts stop the Batch; explicit access rejection and safety/rights uncertainty
-stop immediately. Grant-only and BookWalker quota/resume retain their existing
-no-auto-retry rules; Yanmaga entry replay remains prohibited by its Site Policy.
+against the same validated target with non-consuming direct access. If the retry
+also ends in an eligible acquisition timeout, both Pages close and both failures
+are saved, leave the Item pending and continue with later candidates. Explicit
+access rejection and safety/rights uncertainty stop immediately. Grant-only and
+BookWalker quota/resume retain their no-auto-retry rules. Yanmaga entry replay
+remains prohibited by its Site Policy.
 Candidate counts and --limit count the logical target once; CrawlRuns retain both
 attempts. The complete contract is in docs/DISCOVERY_AND_BATCH.md, "Normal Batch
 single retry". This does not change Adapter navigation algorithms or capture proof.

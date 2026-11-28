@@ -94,7 +94,9 @@ HERO'S WEB inherits the generic Normal Batch retry policy; its Site Policy does
 not add or override retry behavior. An eligible acquisition timeout may receive
 one retry on a fresh Page for the same Item/Source/Target after the configured
 inter-candidate pacing, for at most two attempts total. The retry rechecks the
-exact target and current direct/free eligibility before entry. AccessGuard
+exact target and current direct/free eligibility before entry. If both attempts
+time out within the shared eligibility rules, both Pages close, and both failed
+CrawlRuns are saved, the Item remains pending and the Batch continues. AccessGuard
 403/429/challenge/CAPTCHA stops, UNKNOWN state, same-content/max-pages failures,
 capture/native-proof failures and other non-eligible errors do not retry. The
 contract is defined in `docs/DISCOVERY_AND_BATCH.md`. Local merge validation is

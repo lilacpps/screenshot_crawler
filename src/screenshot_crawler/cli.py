@@ -1638,6 +1638,9 @@ def _planner_plan(
     selected_keys = _selected_keys(args)
     if selected_keys is not None:
         kwargs["selected_keys"] = selected_keys
+    failed_item_ids = getattr(args, "failed_item_ids", None)
+    if failed_item_ids and kwargs.get("output_mode") != "grant_only":
+        kwargs["excluded_item_ids"] = failed_item_ids
     return planner.plan(site=args.site, **kwargs)
 
 
@@ -2188,7 +2191,9 @@ async def _run_batch_run(args: argparse.Namespace) -> None:
     _validate_piccoma_auto_ticket_request(args)
     catalog = CatalogService(args.catalog)
     with catalog.job_lock():
-        await _run_batch_run_locked(args, catalog)
+        failed = await _run_batch_run_locked(args, catalog)
+    if failed:
+        raise BatchExecutionError(f"Batch finished with {failed} failed candidate(s)")
 
 
 def _validate_piccoma_auto_ticket_request(args: argparse.Namespace) -> bool:
@@ -2204,7 +2209,13 @@ def _validate_piccoma_auto_ticket_request(args: argparse.Namespace) -> bool:
     return value
 
 
-async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogService) -> None:
+async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogService) -> int:
+    """Run the site's phases and return the number of failures that allowed continuation."""
+
+    failed_item_ids = getattr(args, "failed_item_ids", None)
+    if failed_item_ids is None:
+        failed_item_ids = args.failed_item_ids = set()
+    previous_failures = len(failed_item_ids)
     allow_quota_access = _validate_piccoma_auto_ticket_request(args)
     grant_only = getattr(args, "grant_only", None)
     watchlist = WatchlistService(args.watchlist)
@@ -2346,7 +2357,7 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
             payload={"metrics_path": str(metrics.path), "candidate_count": 0},
         )
         print(f"  metrics: {metrics.path}")
-        return
+        return 0
     if grant_only_all and not any(
         resource_plan.candidates
         for resource_plan in grant_only_all_preflight.values()
@@ -2364,7 +2375,7 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
             payload={"metrics_path": str(metrics.path), "candidate_count": 0},
         )
         print(f"  metrics: {metrics.path}")
-        return
+        return 0
 
     session = None
     primary_error: BaseException | None = None
@@ -2537,8 +2548,9 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
                 metrics=metrics,
             )
             phase_a_completed = _completed_candidate_count(catalog, candidates)
+            phase_a_failed = len(failed_item_ids) - previous_failures
             remaining_limit = (
-                None if limit is None else max(0, limit - phase_a_completed)
+                None if limit is None else max(0, limit - phase_a_completed - phase_a_failed)
             )
             grant_attempt_limit = remaining_limit
             if should_continue and remaining_limit != 0 and deferred_candidates:
@@ -2573,7 +2585,7 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
                     post_remaining_limit = (
                         None
                         if limit is None
-                        else max(0, limit - post_completed)
+                        else max(0, limit - post_completed - phase_a_failed)
                     )
                     if post_remaining_limit != 0 and post_candidates:
                         if post_remaining_limit is not None:
@@ -2703,16 +2715,21 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
             metrics.close()
             raise cleanup_interruption
         metrics.finish()
+        failed = len(failed_item_ids) - previous_failures
         _execution_event(
             args,
             "batch_finished",
             phase="batch",
-            result="succeeded" if primary_error is None else "failed",
-            reason=(type(primary_error).__name__ if primary_error is not None else None),
+            result="failed" if primary_error is not None or failed else "succeeded",
+            reason=(
+                type(primary_error).__name__ if primary_error is not None
+                else "candidate_failed" if failed else None
+            ),
             payload={"metrics_path": str(metrics.path)},
         )
         print(f"  metrics: {metrics.path}")
         metrics.close()
+    return failed
 
 
 def _grant_only_resource_passes(policy: object) -> tuple[str, ...]:
@@ -2780,12 +2797,14 @@ async def _execute_normal_candidate_with_retry(
     active = candidate
     confirmed_consumption = False
     stop_resource_pass = False
+    first_attempt_closed_and_recorded = False
     try:
         for attempt in (1, 2):
             _execution_checkpoint(args)
             page = None
             failure: BaseException | None = None
             cleanup_ok = True
+            page_closed = False
             try:
                 if not getattr(active, "local_completion", False):
                     page = await session.new_page()
@@ -2820,12 +2839,23 @@ async def _execute_normal_candidate_with_retry(
                         cleanup_ok = await _best_effort_cleanup(session.close_page(page))
                         is_closed = getattr(page, "is_closed", None)
                         if cleanup_ok and callable(is_closed):
-                            cleanup_ok = is_closed()
+                            page_closed = cleanup_ok = is_closed()
                     except (KeyboardInterrupt, asyncio.CancelledError):
                         if failure is None:
                             raise
                         cleanup_ok = False
-            if attempt == 2 or not cleanup_ok:
+            if attempt == 2:
+                _execution_checkpoint(args)
+                failure.stop_resource_pass = stop_resource_pass
+                failure.can_continue_batch = (
+                    failure.retryable and first_attempt_closed_and_recorded
+                    and failure.crawl_run_id is not None and page_closed
+                    and failure.access_stop is None
+                    and active.access_strategy == "direct"
+                    and not getattr(active, "consumes_quota", False)
+                )
+                raise failure
+            if not cleanup_ok:
                 raise failure
             prepare_retry = getattr(executor, "prepare_retry_candidate", None)
             try:
@@ -2836,6 +2866,7 @@ async def _execute_normal_candidate_with_retry(
                 raise failure
             if retry is None:
                 raise failure
+            first_attempt_closed_and_recorded = page_closed and failure.crawl_run_id is not None
             root = _candidate_failure_root(failure)
             print(
                 f"  Attempt 1/2 failed: {root}. Retrying this episode once "
@@ -2900,6 +2931,7 @@ async def _execute_batch_candidates(
     """Execute a sequential resource phase; return attempts and continue flag."""
 
     attempts = 0
+    failed_item_ids = getattr(args, "failed_item_ids", set())
     resolved_pools: dict[tuple[str, int, str], set[int]] = {}
 
     def pool_key(candidate: BatchCandidate) -> tuple[str, int, str] | None:
@@ -2910,6 +2942,8 @@ async def _execute_batch_candidates(
         return candidate.site, candidate.work_id, candidate.quota_resource
 
     def still_selected(candidate: BatchCandidate) -> bool:
+        if not grant_only and candidate.item_id in failed_item_ids:
+            return False
         key = pool_key(candidate)
         return key not in resolved_pools or candidate.source_id in resolved_pools[key]
 
@@ -2917,10 +2951,15 @@ async def _execute_batch_candidates(
         _execution_checkpoint(args)
         if attempt_limit is not None and attempts >= attempt_limit:
             break
+        if not grant_only and candidate.item_id in failed_item_ids:
+            continue
         key = pool_key(candidate)
         if key is not None:
             if key not in resolved_pools:
-                pool = [future for future in candidates[index - 1:] if pool_key(future) == key]
+                pool = [
+                    future for future in candidates[index - 1:]
+                    if pool_key(future) == key and still_selected(future)
+                ]
                 try:
                     selected = await _resolve_access_resource_candidates(
                         session, executor, pool, resource=candidate.quota_resource,
@@ -3203,7 +3242,9 @@ async def _execute_batch_candidates(
                     )
             continue_after_candidate = True
         except CandidateExecutionError as exc:
-            primary_error = exc
+            continue_after_candidate = not grant_only and exc.can_continue_batch
+            if not continue_after_candidate:
+                primary_error = exc
             if grant_report is not None:
                 grant_report.failure(candidate, exc)
             root = _candidate_failure_root(exc)
@@ -3217,7 +3258,11 @@ async def _execute_batch_candidates(
                     crawl_run_id=exc.crawl_run_id,
                     diagnostics_dir=exc.diagnostics_dir,
                 )
-            print("FAILED (stopping batch):", file=sys.stderr)
+            print(
+                "FAILED (continuing batch):" if continue_after_candidate
+                else "FAILED (stopping batch):",
+                file=sys.stderr,
+            )
             print(f"  item={candidate.item_id}", file=sys.stderr)
             print(f"  source={candidate.source_id}", file=sys.stderr)
             print(f"  error={exc}", file=sys.stderr)
@@ -3233,7 +3278,13 @@ async def _execute_batch_candidates(
             consumption_note = _resource_consumption_failure_note(candidate, exc)
             if consumption_note is not None:
                 print(consumption_note, file=sys.stderr)
-            raise
+            if not continue_after_candidate:
+                raise
+            failed_item_ids.add(candidate.item_id)
+            if exc.stop_resource_pass:
+                continue_after_candidate = False
+                print("  Stopping this resource pass after confirmed consumption.")
+                return attempts, False
         except BaseException as exc:
             primary_error = exc
             if grant_report is not None:

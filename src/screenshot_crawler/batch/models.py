@@ -29,7 +29,7 @@ class BatchExecutionError(RuntimeError):
 
 
 class CandidateExecutionError(BatchExecutionError):
-    """A candidate failed, but the surrounding Batch may continue."""
+    """A candidate failed during execution."""
 
     def __init__(
         self, message: str, *, resource_consumed: bool | None = None,
@@ -41,6 +41,7 @@ class CandidateExecutionError(BatchExecutionError):
         self.crawl_run_id = crawl_run_id
         self.diagnostics_dir = diagnostics_dir
         self.stop_resource_pass = stop_resource_pass
+        self.can_continue_batch = False
 
 
 class BatchInterruptedError(BatchExecutionError):

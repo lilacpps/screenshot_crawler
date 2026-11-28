@@ -11,6 +11,9 @@ CrawlRun ID, diagnostics path) and retry_started (attempt 2 of 2). The candidate
 Batch retry_count are 1 only when retry starts; requests/time include both attempts
 and retry waiting. Confirmed consumption stays true even if direct retry fails or
 is cancelled. A retry success is one completed candidate, zero failed candidates.
+If the retry also ends in an eligible acquisition timeout, continue with later
+candidates after confirming both Pages closed and both CrawlRuns were recorded.
+Keep the final candidate failed and preserve any earlier resource-pass stop.
 
 ## 1. Status
 
@@ -824,11 +827,12 @@ Not part of this work:
 
 ## 14. Candidate failure and operator interruption
 
-Site-operation failures isolated to one candidate are recorded as failed and
-stop the surrounding sequential Batch after the current candidate is cleaned
-up. The original exception type and message remain visible in candidate
-metrics and CrawlRun records. Expected resource-unavailable and local cooldown
-outcomes remain skips and may continue within the explicit resource pass.
+A normal Batch continues after the second eligible acquisition timeout only
+when both failed CrawlRuns are recorded and both Pages closed. Other failures
+stop the surrounding sequential Batch after cleanup. The original exception
+type and message remain in candidate metrics and CrawlRun records. Expected
+resource-unavailable and local cooldown outcomes remain skips and may continue
+within the explicit resource pass.
 AccessGuard stops, stale-plan/configuration errors, and Catalog persistence
 errors remain fatal to the Batch.
 

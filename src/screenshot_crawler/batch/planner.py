@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -75,6 +75,7 @@ class BatchPlanner:
         quota_resource: str | None = None,
         output_mode: Literal["capture", "grant_only"] = "capture",
         allow_quota_access: bool = False,
+        excluded_item_ids: Collection[int] = (),
     ) -> BatchPlan:
         if output_mode not in {"capture", "grant_only"}:
             raise BatchPlanningError(f"Unsupported output mode: {output_mode!r}")
@@ -261,7 +262,8 @@ class BatchPlanner:
             plan.quota_available = quota_available
             selections: list[_Selection] = []
             for item in items:
-                if item.id not in site_item_ids:
+                # Run-local exclusions leave site-wide quota accounting intact.
+                if item.id not in site_item_ids or item.id in excluded_item_ids:
                     continue
                 if item.status != "pending" and not (item.status == "completed" and capture_manager is not None):
                     plan.skipped.append(BatchSkipped(item.id, None, item.status))

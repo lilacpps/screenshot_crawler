@@ -1769,10 +1769,14 @@ def test_batch_run_replans_premium_after_work_pass_and_stops_at_zero_balance(
     assert "FAILED" not in output.out
 
 
+@pytest.mark.parametrize("episode_failure", [False, True])
 def test_batch_run_limit_spans_initial_and_premium_phases(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    episode_failure: bool,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.asyncio, "sleep", _no_cli_pacing_wait)
     initial = [
         SimpleNamespace(item_id=1, source_id=11, metadata={}, access_strategy="direct", quota_resource=None),
@@ -1790,9 +1794,11 @@ def test_batch_run_limit_spans_initial_and_premium_phases(
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             pass
 
-        def plan(self, *, site: str, quota_resource: str | None = None) -> object:
+        def plan(self, *, site: str, quota_resource: str | None = None, excluded_item_ids=()) -> object:
             assert site == "magapoke"
             plans.append(quota_resource)
+            if quota_resource is not None:
+                assert set(excluded_item_ids) == ({1} if episode_failure else set())
             return SimpleNamespace(candidates=initial if quota_resource is None else premium, skipped=[])
 
     class FakeSession:
@@ -1801,7 +1807,7 @@ def test_batch_run_limit_spans_initial_and_premium_phases(
             return cls()
 
         async def new_page(self) -> object:
-            return object()
+            return SimpleNamespace(is_closed=lambda: True)
 
         async def close_page(self, _page: object) -> None:
             pass
@@ -1815,7 +1821,14 @@ def test_batch_run_limit_spans_initial_and_premium_phases(
 
         async def execute_candidate(self, _page: object, candidate: object, **_kwargs: object) -> object:
             calls.append(candidate.item_id)
+            if candidate.item_id == 1 and episode_failure:
+                raise cli.CandidateExecutionError(
+                    "viewer timeout", retryable=True, crawl_run_id=len(calls),
+                ) from PageChangeTimeoutError("viewer timeout")
             return SimpleNamespace(archive_path=Path(f"item-{candidate.item_id}.zip"))
+
+        def prepare_retry_candidate(self, candidate, _error, **_kwargs):
+            return candidate
 
     monkeypatch.setattr(cli, "CatalogService", lambda *_args: SimpleNamespace(job_lock=lambda: nullcontext()))
     monkeypatch.setattr(
@@ -1840,29 +1853,36 @@ def test_batch_run_limit_spans_initial_and_premium_phases(
         ["screenshot-crawler", "batch", "run", "--site", "magapoke", "--limit", "3"],
     )
 
-    cli.main()
+    if episode_failure:
+        with pytest.raises(SystemExit) as failure:
+            cli.main()
+        assert failure.value.code == 2
+    else:
+        cli.main()
 
     output = capsys.readouterr()
     assert plans == [None, "premium_ticket"]
-    assert calls == [1, 2, 3]
+    assert calls == ([1, 1, 2, 3] if episode_failure else [1, 2, 3])
     assert "item=4" not in output.out
     assert "item=5" not in output.out
     assert "FAILED" not in output.out
-    assert "FAILED" not in output.err
+    assert ("FAILED (continuing batch)" in output.err) is episode_failure
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("limit", "phase_a_has_direct", "phase_a_fails"),
-    [(None, True, False), (1, True, False), (1, False, False), (3, True, False), (None, True, True)],
-    ids=["unlimited", "limit_one", "phase_a_empty_limit_one", "remaining_slot", "direct_failure"],
+    ("limit", "phase_a_has_direct", "phase_a_failure"),
+    [(None, True, None), (1, True, None), (1, False, None), (3, True, None),
+     (None, True, "fatal"), (1, True, "timeout")],
+    ids=["unlimited", "limit_one", "phase_a_empty_limit_one", "remaining_slot",
+         "direct_failure", "exhausted_retry_fills_limit"],
 )
 async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     limit: int | None,
     phase_a_has_direct: bool,
-    phase_a_fails: bool,
+    phase_a_failure: str | None,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
@@ -1994,6 +2014,12 @@ async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
         def finish_candidate(self, **_kwargs: object) -> None:
             pass
 
+        def schedule_retry(self, _error: BaseException) -> None:
+            pass
+
+        def start_retry(self) -> None:
+            pass
+
         def record_access_event(self, _event: object) -> None:
             pass
 
@@ -2012,7 +2038,7 @@ async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
             return cls()
 
         async def new_page(self) -> object:
-            return object()
+            return SimpleNamespace(is_closed=lambda: True)
 
         async def close_page(self, _page: object) -> None:
             pass
@@ -2041,8 +2067,18 @@ async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
 
         async def execute_candidate(self, _page: object, candidate: object, **_kwargs: object) -> object:
             events.append(f"crawl:{candidate.item_id}")
-            if phase_a_fails:
+            if phase_a_failure == "fatal":
                 raise cli.CandidateExecutionError("synthetic direct failure")
+            if phase_a_failure == "timeout":
+                run = catalog.create_crawl_run(
+                    item_id=candidate.item_id, source_id=candidate.source_id,
+                    target_id=candidate.target_id, access_strategy="direct",
+                    started_at=datetime.now(JST),
+                )
+                catalog.mark_crawl_run_failed(run.id, error_type="TimeoutError")
+                raise cli.CandidateExecutionError(
+                    "viewer timeout", retryable=True, crawl_run_id=run.id,
+                ) from PageChangeTimeoutError("viewer timeout")
             if candidate.item_id == quota_item.id:
                 run = catalog.create_crawl_run(
                     item_id=candidate.item_id,
@@ -2068,6 +2104,9 @@ async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
             else:
                 catalog.mark_item_completed(candidate.item_id)
             return SimpleNamespace(archive_path=Path(f"item-{candidate.item_id}.zip"), stop_reason="end")
+
+        def prepare_retry_candidate(self, candidate, error, **_kwargs):
+            return candidate if error.retryable else None
 
         async def execute_grant_only_candidate(
             self, _page: object, candidate: object, **_kwargs: object
@@ -2113,8 +2152,11 @@ async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
     if limit is not None:
         argv.extend(["--limit", str(limit)])
     args = _parser().parse_args(argv)
-    if phase_a_fails:
+    if phase_a_failure == "fatal":
         with pytest.raises(cli.CandidateExecutionError, match="synthetic direct failure"):
+            await cli._run_batch_run(args)
+    elif phase_a_failure == "timeout":
+        with pytest.raises(cli.BatchExecutionError, match="Batch finished with 1 failed candidate"):
             await cli._run_batch_run(args)
     else:
         await cli._run_batch_run(args)
@@ -2131,10 +2173,17 @@ async def test_zeblack_batch_runs_direct_grant_and_post_grant_phases(
     assert f"  executing direct: {expected_executing_direct}" in output
     assert "  executing: 2" not in output
 
-    if phase_a_fails:
+    if phase_a_failure == "fatal":
         assert "Grant results:" in output and "stopped" in output
         assert "未実行" in output and "[Catalog" in output
         assert events == [f"crawl:{direct_candidates[0].item_id}"]
+        assert catalog.get_item(quota_item.id).status == "pending"
+        return
+    if phase_a_failure == "timeout":
+        first_item_id = direct_candidates[0].item_id
+        assert events == [f"crawl:{first_item_id}", "sleep:0.017", f"crawl:{first_item_id}"]
+        assert plans == [None]
+        assert resolver_resources == []
         assert catalog.get_item(quota_item.id).status == "pending"
         return
     if limit is None or limit > len(direct_candidates):
@@ -3403,7 +3452,12 @@ async def test_cleanup_cancellation_does_not_replace_candidate_failure(
     assert "リソース消費" not in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("outcome", ["success", "failure", "unavailable", "cancel", "cleanup-failure", "cleanup-open", "fatal"])
+@pytest.mark.parametrize("outcome", [
+    "success", "failure", "failure-at-limit", "unavailable", "cancel",
+    "cleanup-failure", "cleanup-open", "fatal", "retry-fatal",
+    "retry-cleanup-failure", "retry-cleanup-open", "retry-unrecorded", "retry-unsafe",
+    "retry-cancel", "last-resource",
+])
 async def test_normal_batch_single_retry_lifecycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
 ) -> None:
@@ -3415,7 +3469,9 @@ async def test_normal_batch_single_retry_lifecycle(
 
     class Page(str):
         def is_closed(self):
-            return outcome != "cleanup-open"
+            return outcome != "cleanup-open" and not (
+                self == "page-2" and outcome == "retry-cleanup-open"
+            )
 
     class Session:
         async def new_page(self):
@@ -3424,27 +3480,41 @@ async def test_normal_batch_single_retry_lifecycle(
             return page
 
         async def close_page(self, page):
+            nonlocal cancelled
             operations.append(f"close:{page}")
-            if outcome == "cleanup-failure":
+            if outcome == "cleanup-failure" or (
+                page == "page-2" and outcome == "retry-cleanup-failure"
+            ):
                 raise OSError("page cleanup failed")
+            if page == "page-2" and outcome == "retry-cancel":
+                cancelled = True
 
     class Executor:
         async def execute_candidate(self, page, candidate, **kwargs):
             operations.append(f"execute:{page}")
+            if (page == "page-1" and outcome == "fatal") or (
+                page == "page-2" and outcome == "retry-fatal"
+            ):
+                raise cli.BatchExecutionError(
+                    "fatal", access_stop=cli.AccessStopError(
+                        reason="http_429", site="test", url="https://example.invalid",
+                    ),
+                )
             if page == "page-1":
-                if outcome == "fatal":
-                    raise cli.BatchExecutionError(
-                        "fatal", access_stop=cli.AccessStopError(
-                            reason="http_429", site="test", url="https://example.invalid",
-                        ),
-                    )
                 raise cli.CandidateExecutionError(
                     "first timeout", retryable=True, crawl_run_id=11,
                     diagnostics_dir=tmp_path / "first-diagnostics",
+                    resource_consumed=True if outcome == "last-resource" else None,
+                    stop_resource_pass=outcome == "last-resource",
                 ) from PageChangeTimeoutError("first timeout")
-            if outcome == "failure":
+            if page != "page-2":
+                assert candidate.item_id == 2
+                return SimpleNamespace(archive_path=tmp_path / "success.zip")
+            if outcome not in {"success", "unavailable"}:
                 raise cli.CandidateExecutionError(
-                    "different second failure", retryable=True, crawl_run_id=12,
+                    "different second failure", retryable=outcome != "retry-unsafe",
+                    crawl_run_id=None if outcome == "retry-unrecorded" else 12,
+                    diagnostics_dir=tmp_path / "second-diagnostics",
                 ) from TimeoutError("different second failure")
             if outcome == "unavailable":
                 raise cli.AccessResourceUnavailableError("no longer available")
@@ -3453,6 +3523,8 @@ async def test_normal_batch_single_retry_lifecycle(
         def prepare_retry_candidate(self, candidate, error, **kwargs):
             operations.append("revalidate")
             assert error.retryable
+            if outcome == "last-resource":
+                return SimpleNamespace(**{**vars(candidate), "access_strategy": "direct", "consumes_quota": False})
             return candidate
 
     async def sleep(seconds):
@@ -3467,38 +3539,55 @@ async def test_normal_batch_single_retry_lifecycle(
         max_pages=100, max_same_content=3, keep_open=False,
         cancel_check=lambda: cancelled,
         event_sink=lambda name, **fields: events.append((name, fields)),
+        failed_item_ids=set(),
     )
-    candidates = [SimpleNamespace(
-        item_id=i, source_id=i, target_id=i, site="test", metadata={},
-        access_strategy="direct", quota_resource=None,
-    ) for i in (1, 2)]
+    first, second = [
+        SimpleNamespace(
+            item_id=i, source_id=i, target_id=i, site="test", metadata={},
+            access_strategy="direct", quota_resource=None,
+        ) for i in (1, 2)
+    ]
+    if outcome == "last-resource":
+        first.access_strategy = "quota"
+        first.consumes_quota = True
     metrics = BatchMetricsWriter(tmp_path / "metrics", site="test")
     try:
+        session, executor = Session(), Executor()
         operation = cli._execute_batch_candidates(
-            args, Session(), Executor(), candidates, phase="test", metrics=metrics,
-            inter_candidate_delay_ms=17, attempt_limit=1,
+            args, session, executor, [first, second], phase="test", metrics=metrics,
+            inter_candidate_delay_ms=17, attempt_limit=1 if outcome == "failure-at-limit" else None,
         )
-        if outcome == "success":
-            assert await operation == (1, True)
+        if outcome in {"success", "failure"}:
+            assert await operation == (2, True)
+        elif outcome in {"failure-at-limit", "last-resource"}:
+            assert await operation == (1, outcome == "failure-at-limit")
         else:
-            expected = cli.BatchInterruptedError if outcome == "cancel" else cli.BatchExecutionError
+            expected = (
+                cli.BatchInterruptedError if outcome in {"cancel", "retry-cancel"}
+                else cli.BatchExecutionError
+            )
             with pytest.raises(expected):
                 await operation
+        if outcome == "failure":
+            assert await cli._execute_batch_candidates(
+                args, session, executor, [first], phase="later", metrics=metrics,
+                inter_candidate_delay_ms=17,
+            ) == (0, True)
         metrics.finish()
     finally:
         metrics.close()
     records = [json.loads(line) for line in metrics.path.read_text(encoding="utf-8").splitlines()]
     summary = records[-1]
-    assert summary["candidates_started"] == 1
-    assert summary["candidates_completed"] == (outcome == "success")
+    continued = outcome in {"success", "failure"}
+    retried = outcome not in {"cancel", "cleanup-failure", "cleanup-open", "fatal"}
+    assert summary["candidates_started"] == 1 + continued
+    assert summary["candidates_completed"] == (2 if outcome == "success" else int(continued))
     assert summary["candidates_failed"] == (outcome != "success")
-    assert summary["retry_count"] == (outcome in {"success", "failure", "unavailable"})
-    assert len([x for x in operations if x.startswith("new:")]) == (
-        2 if outcome in {"success", "failure", "unavailable"} else 1
-    )
-    assert len([x for x in events if x[0] == "candidate_started"]) == 1
-    assert len([x for x in events if x[0] == "candidate_finished"]) == 1
-    if outcome in {"success", "failure", "unavailable", "cancel"}:
+    assert summary["retry_count"] == retried
+    assert len([x for x in operations if x.startswith("new:")]) == 1 + retried + continued
+    assert len([x for x in events if x[0] == "candidate_started"]) == 1 + continued
+    assert len([x for x in events if x[0] == "candidate_finished"]) == 1 + continued
+    if retried or outcome == "cancel":
         assert operations[:4] == [
             "new:page-1", "execute:page-1", "close:page-1", "revalidate",
         ]
@@ -3508,6 +3597,13 @@ async def test_normal_batch_single_retry_lifecycle(
     if outcome == "failure":
         result = next(x for x in records if x.get("event") == "result")
         assert result["error_message"] == "different second failure"
+        assert result["crawl_run_id"] == 12
+        assert result["diagnostics_dir"] == str(tmp_path / "second-diagnostics")
+        assert operations[operations.index("close:page-2") + 1:][:2] == ["sleep:0.017", "new:page-3"]
+    if outcome == "last-resource":
+        result = next(x for x in records if x.get("event") == "result")
+        assert result["resource_consumed"] is True
+    assert args.failed_item_ids == ({1} if outcome in {"failure", "failure-at-limit", "last-resource"} else set())
 
 
 @pytest.mark.parametrize(

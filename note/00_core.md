@@ -105,9 +105,12 @@ Catalog, Watchlist, runtime settings, Chrome profile or archive was modified.
 Normal CLI/GUI Batch gives an eligible acquisition timeout one fresh-page retry:
 initial attempt plus one retry, at most two attempts of the same Item/Source/Target.
 No error-message or page-position equality comparison is required. A successful
-retry continues the Batch; a failed retry stops later candidates and sites.
-Unavailable on the retry is also a final failure, not a skip that hides the
-initial failure. Expected first-attempt unavailability keeps its existing skip behavior.
+retry continues the Batch. If both attempts end in eligible acquisition timeouts,
+both Pages close, and both failed CrawlRuns are recorded, keep the Item pending
+and continue to later candidates and sites. The Item stays excluded for the
+current Batch or GUI job, including later resource passes. Retry unavailability
+and failures outside this boundary stop the Batch. Expected first-attempt
+unavailability keeps its existing skip behavior.
 Grant-only, Discovery and manual single-URL crawl do not acquire this retry loop.
 
 Only an exact PageChangeTimeoutError, Playwright TimeoutError or built-in TimeoutError
@@ -135,21 +138,31 @@ Before the retry, apply the site's existing inter_candidate_delay_ms once (defau
 The retry opens a fresh Page and Adapter, restarts acquisition from the beginning,
 and uses a new output directory and CrawlRun. First-attempt files/diagnostics and
 all confirmed consumption remain. Only successful packaging/finalization completes
-the Item. A confirmed resource-pass stop survives successful direct retry.
+the Item. A confirmed resource-pass stop applies even when the direct retry
+ends in a candidate-local failure.
 
 The logical candidate, GUI progress and --limit count once. Each actual acquisition
 attempt has its own CrawlRun; candidate_retry events and retry_scheduled/retry_started
 metrics retain the first error, CrawlRun ID and diagnostic directory. Only the final
 candidate result changes success/failure counts. retry_count is 1 only after the
 second attempt starts, including when that attempt fails. No retry setting or
-Catalog schema change is introduced.
+Catalog schema change is introduced. Existing JSONL paths, attempt records and
+candidate counts show failures, and the CLI and GUI retain a failure outcome
+when the remaining work completes.
 
 Current implementation: cli._execute_normal_candidate_with_retry,
-BatchExecutor.prepare_retry_candidate and BatchMetricsWriter retry events.
+cli._execute_batch_candidates, BatchExecutor.prepare_retry_candidate,
+BatchPlanner selection and BatchMetricsWriter retry events. The GUI worker
+shares the run-local failed Item IDs across its site tasks.
 Synthetic Unit and real local-browser tests cover recovery and repeated failure,
 rights/consumption, late fatal stops, cancellation, output/history and counters.
 New real-site retry verification is not performed; existing site evidence does
 not establish the recovery rate of this new orchestration.
+
+Continuation verification (2026-11-28): local Chromium recorded two failed runs
+and diagnostics for the timed-out Item and created a verified ZIP for the next
+Item. Regression coverage checks later resource phases, the logical limit,
+multi-site execution and the stop conditions. No new live consumption was used.
 
 Verification (2026-11-22): final affected Unit/component/browser coverage passed
 561 tests, 0 failed/errors/skipped (output/batch-retry-final-affected.xml).
@@ -3311,7 +3324,7 @@ Phase 5AのBatch Plannerは `pending` itemだけを対象にし、completed / un
 
 Manga ONE Policyはsite-wide local quotaを4枠、09:00/21:00 JSTのhalf-open window、24時間grantとして扱う。current window内の`quota_started_at`だけを数え、active grant（`access_granted_until > now`）はdirectでslotを減らさない。quota candidateはplanner内だけで仮予約し、Catalogは変更しない。手動・外部clientの実消費はCatalogから観測できない。
 
-CLIは `batch plan --site mangaone --catalog catalog.sqlite` と `batch run --site mangaone --catalog catalog.sqlite` を提供する。`batch plan`はread-onlyで、`batch run`はcandidateをsequentialに実行し、quota stateをCrawler開始直前に保存し、crawl + packaging成功後だけcompletedを更新する。`--limit N`は先頭N件に制限し、失敗時は後続を実行しない。
+CLIは `batch plan --site mangaone --catalog catalog.sqlite` と `batch run --site mangaone --catalog catalog.sqlite` を提供する。`batch plan`はread-onlyで、`batch run`はcandidateをsequentialに実行し、quota stateをCrawler開始直前に保存し、crawl + packaging成功後だけcompletedを更新する。`--limit N`は取得枠をN件に制限する。再試行まで対象timeoutで失敗して続行できる場合は、そのItemを一話分の失敗として記録して後続へ進む。
 
 BookWalker Discoveryはseries listから商品URLを列挙し、商品ページのreader controlを観測してCatalogへ反映する。BookWalker Site Policyはsite-wide 1 quota / 05:00 JST half-open windowを評価し、`access_granted_until`をdirect判定に使わない。Batch Executorはquota candidateの`quota_started_at`をCrawler開始前に保存し、`access_granted_until=NULL`を許容する。同一window内の失敗はrefundせず、Executorの現在Catalog再検証で同一candidateをCrawlerへ再投入しない。Manga ONEの24時間grant挙動は維持する。実サイトquota clickは自動検証していない。
 
@@ -3465,7 +3478,7 @@ diagnostics_dir = <run directory>/diagnostics
 ```
 
 実行はsequential。通常Batchの取得timeoutは先頭のsingle-retry契約に従い1回だけ再試行し、
-最終失敗で後続を停止する。candidate validation後、Crawler開始前に
+両試行とも対象timeoutで、Page終了と失敗履歴を確認できた場合は後続へ進む。candidate validation後、Crawler開始前に
 `CrawlRun(running)`を作成する。quota candidateだけはその後に`record_quota_access()`を呼び、
 Policyの`access_grant_until()`で計算したgrantを保存する。direct candidateはquota stateを
 変更しない。保存後にcrawl、viewer、packagingが失敗してもquota stateはrefundしない。
@@ -3629,7 +3642,9 @@ is **AUTOMATED VERIFIED / LIVE PARTIAL**.
 
 Batch site-operation errors are represented as candidate-scoped failures.
 Eligible normal acquisition timeouts receive the single retry described above;
-other errors and failed retries stop the Batch after candidate cleanup. The
+two eligible timeouts can leave the Item pending and allow later candidates
+once both Pages close and both failures are recorded. Other final errors stop
+the Batch after candidate cleanup. The
 original underlying error type and message remain in the CrawlRun and metrics.
 Expected cooldown/resource-unavailable outcomes continue as skips. AccessGuard
 stops and Catalog/configuration errors remain Batch-fatal.

@@ -52,7 +52,9 @@ have not been rerun or individually live-verified in this fix.
 
 Normal CLI/GUI Batch can retry an eligible acquisition timeout once on a fresh
 Page/Adapter, using the same target and freshly validated non-consuming direct
-access. Two failures stop the Batch. AccessGuard rejection, UNKNOWN/proof/guard
+access. If both attempts end in eligible acquisition timeouts, both Pages close,
+and both CrawlRun failures are saved, the Item remains pending and later
+candidates can run. AccessGuard rejection, UNKNOWN/proof/guard
 errors, cancellation, output/Catalog failures and grant-only never retry. New quota
 intent cannot replay; only confirmed observed consumption with a persisted grant
 can authorize direct recovery. First-attempt diagnostics/history remain; final

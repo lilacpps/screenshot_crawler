@@ -1974,7 +1974,7 @@ async def test_batch_retry_preserves_outputs_history_and_single_consumption(
 
     class Session:
         async def new_page(self):
-            page = object()
+            page = SimpleNamespace(is_closed=lambda: True)
             pages.append(page)
             return page
 
@@ -1986,6 +1986,7 @@ async def test_batch_retry_preserves_outputs_history_and_single_consumption(
         output_root=tmp_path / "batch", library_dir=tmp_path / "Books",
         max_pages=7, max_same_content=2, keep_open=False,
         event_sink=lambda name, **fields: events.append((name, fields)),
+        failed_item_ids=set(),
         cancel_check=lambda: retry_outcome == "cancel" and any(
             name == "candidate_retry" for name, _ in events
         ),
@@ -1996,11 +1997,11 @@ async def test_batch_retry_preserves_outputs_history_and_single_consumption(
             args, Session(), executor, [candidate], phase="test", metrics=metrics,
             inter_candidate_delay_ms=0,
         )
-        if retry_outcome == "success":
+        if retry_outcome in {"success", "failure"}:
             assert await operation == (1, not bool(resource))
+            assert args.failed_item_ids == ({candidate.item_id} if retry_outcome == "failure" else set())
         else:
-            error_type = BatchInterruptedError if retry_outcome == "cancel" else CandidateExecutionError
-            with pytest.raises(error_type) as raised:
+            with pytest.raises(BatchInterruptedError) as raised:
                 await operation
             assert raised.value.resource_consumed is (True if resource else None)
         metrics.finish()
