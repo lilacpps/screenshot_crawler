@@ -5,16 +5,21 @@ import pytest
 from screenshot_crawler.catalog.models import Work
 from screenshot_crawler.maintenance.volume_builder.piccoma_reference import find_reference
 from screenshot_crawler.registration.observation import ObservationUnavailable
-from screenshot_crawler.site_adapters.piccoma.volume_mapping import PiccomaReference
+from screenshot_crawler.site_adapters.piccoma.volume_mapping import make_reference
 from screenshot_crawler.site_adapters.piccoma.work_search import (
     SearchPage,
     WorkCandidate,
     _confirmed_search_page,
     exact_candidate,
 )
+from screenshot_crawler.volume_reference import ReferenceBook, ReferenceEpisode
 
 WORK = Work(1, "work", "試験作品", "著者", None, "", "")
-REFERENCE = PiccomaReference("7", WORK.title, WORK.author, "", (), (), (), (), "")
+REFERENCE = make_reference(
+    "7",
+    (WORK.title, WORK.author, (ReferenceEpisode("7:11", "第1話", 1, True, True, "episode-cover"),)),
+    (WORK.title, (ReferenceBook("7:21", "第1巻", 1, "book-cover"),)),
+)
 EXACT = WorkCandidate("7", WORK.title)
 EDITION = WorkCandidate("8", WORK.title + " 完全版")
 

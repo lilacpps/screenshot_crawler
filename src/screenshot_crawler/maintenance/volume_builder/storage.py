@@ -12,6 +12,7 @@ from screenshot_crawler.catalog.job_lock import CatalogJobLock
 
 from .inventory import FinalizationError, InputInventory, checked_path, digest, file_state
 from .planner import Boundary, Classification, MappingDraft, valid_volume
+from .reference_sources import SITE_LABELS
 
 
 def work_file(root: Path, directory: str, work_key: str) -> Path:
@@ -85,7 +86,7 @@ def load_draft(
             ids.append(draft.last_episode)
         if any(type(value) is not int or value <= 0 for value in ids):
             raise ValueError("invalid Source ID")
-        if any(not valid_volume(entry.volume) or entry.basis not in {"manual", "piccoma"}
+        if any(not valid_volume(entry.volume) or entry.basis != "manual" and entry.basis not in SITE_LABELS
                for entry in draft.boundaries):
             raise ValueError("invalid boundary")
         if (type(draft.last_episode_is_auto) is not bool

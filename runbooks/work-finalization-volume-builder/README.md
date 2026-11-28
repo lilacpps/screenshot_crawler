@@ -1,12 +1,12 @@
 # Work終了処理 — 巻統合・完成品生成 Runbook
 
 > Status: **実装済み。検証範囲は [PROGRESS.md](PROGRESS.md) を参照 — 2026-11-27**
-> 対象: Windows / PySide6、既存 Catalog・Watchlist・renumber、Piccomaの公開作品メタデータ。
+> 対象: Windows / PySide6、既存 Catalog・Watchlist・renumber、対応サイトの公開作品メタデータ。
 > 実装と検証の進捗・証拠・レビューは [PROGRESS.md](PROGRESS.md) に記録する。
 
 ## 0. 目的と範囲
 
-作品行の右クリック「作品の終了処理」から、正確な work_key 単位で保管用完成品を生成する。話ZIPは巻単位に統合、BookWalker/ebookjapan等の巻ZIPはバイト列を保持してコピーし、両者を一つの作品フォルダにまとめる。ピッコマの作品検索と巻境界情報を主力にし、得られない・曖昧な部分だけGUIで手動指定する。独立CLIは必須ではない。
+作品行の右クリック「作品の終了処理」から、正確な work_key 単位で保管用完成品を生成する。話ZIPは巻単位に統合、BookWalker/ebookjapan等の巻ZIPはバイト列を保持してコピーし、両者を一つの作品フォルダにまとめる。巻情報は対応する取得元（ピッコマ、ゼブラック、ヤングアニマルWeb、COMIC FUZ、花とゆめ＋）から確認し、該当がなければピッコマ、ゼブラックの順に作品名を検索する。曖昧な部分はGUIで手動指定する。独立CLIは必須ではない。
 
 今回の完了は**出力生成・検証**であって、作品の終了確定ではない。prepare_recrawl、再取得、Full Discovery、renumber実行、watchlistアーカイブ、欠損検査除外、元ZIP整理/削除は後続workstream。Catalog schema/status/Artifact、Watchlist、入力ZIP/status、取得権限、quotaを変更しない。外部DB、LLM、本文閲覧、表紙追加、広告除去、画像重複排除は対象外。
 
@@ -48,9 +48,9 @@ feature branch（例 feat/work-finalization-volume-builder）、単一production
 - output/management/finalization/<safe-work-key>.json: 操作ID、plan digest、入力Item/Source/Run/Artifact/locator/hash、各出力巻・ページ数・hash、未取得/除外の承認、生成日時・検証結果、出力先。公開と記録の不一致は復旧待ち。完成品フォルダに管理JSONは置かない。将来の終了確定の証拠用であって archived フラグではない。
 - gui/work_finalization.py + gui/volume_builder.py: 既存MainWindowから起動、UI/Worker。今回だけのタブで十分。
 - maintenance/volume_builder/: models, inventory, planner, matching, packaging, storage（必要最小限に整理可）。
-- site_adapters/piccoma/volume_mapping.py, work_search.py: サイト固有の読み取り専用処理。
+- site_adapters/ の各巻一覧・作品検索モジュール: サイト固有の読み取り専用処理。
 - tests/unit, tests/integration: 対応する契約を検証。
 
 ## 5. 最終受入
 
-GUIで1作品を選ぶ→renumber済み入力を表示→Piccoma自動探索/巻境界抽出/照合→必要時だけ手動修正→プレビュー→完成品生成・検証、または全手動経路が成立。巻のみのWorkは検索不要。混在Workは統合+コピー。入力/他Work/Catalog/Watchlist変更なし。正常、失敗、キャンセル、再実行、既存出力、古いplan、同名別Workのテストが通る。Phase 7に実サイトの観測数・取得率・境界正解率と未確認を記録。フルsuiteの要否はTEST_STRATEGYで決め、未実行をPASSとしない。完了時にdocs/note、テスト結果、未解決、運用制約を報告する。
+GUIで1作品を選ぶ→renumber済み入力を表示→公開巻情報の自動探索/巻境界抽出/照合→必要時だけ手動修正→プレビュー→完成品生成・検証、または全手動経路が成立。巻のみのWorkは検索不要。混在Workは統合+コピー。入力/他Work/Catalog/Watchlist変更なし。正常、失敗、キャンセル、再実行、既存出力、古いplan、同名別Workのテストが通る。Phase 7に実サイトの観測数・取得率・境界正解率と未確認を記録。フルsuiteの要否はTEST_STRATEGYで決め、未実行をPASSとしない。完了時にdocs/note、テスト結果、未解決、運用制約を報告する。

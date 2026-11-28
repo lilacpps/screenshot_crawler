@@ -31,6 +31,8 @@ from screenshot_crawler.watchlist.fingerprints import (
 )
 from screenshot_crawler.watchlist.service import WatchlistService
 
+from .reference_sources import acquisition_listing
+
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 
 
@@ -74,6 +76,7 @@ class InputInventory:
     revision: str
     layout_revision: str
     piccoma_urls: tuple[str, ...]
+    source_reference_urls: tuple[tuple[str, str], ...] = ()
 
 
 def digest(value: object) -> str:
@@ -332,7 +335,17 @@ def read_inventory(
         ],
         "blockers": blockers,
     })
+    # Successful episode ZIPs define the acquisition references in input order.
+    source_reference_urls = tuple(dict.fromkeys(
+        listing
+        for row in rows
+        if row.status == "ready" and row.kind == "episode"
+        and (target := by_key.get(row.source.discovery_key)) is not None
+        and row.source.site == target.site
+        and (listing := acquisition_listing(target.site, target.url, row.source.external_id)) is not None
+    ))
     return InputInventory(
         work, tuple(rows), tuple(blockers), revision, layout_revision,
         tuple(target.url for target in work_targets if target.site == "piccoma"),
+        source_reference_urls,
     )

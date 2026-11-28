@@ -33,10 +33,11 @@ class WorkCandidate:
     title: str
     author: str | None = None
     evidence: str = "公開検索結果"
+    listing_url: str | None = None
 
     @property
     def url(self) -> str:
-        return f"{ORIGIN}/web/product/{self.product}/episodes"
+        return self.listing_url or f"{ORIGIN}/web/product/{self.product}/episodes"
 
     @property
     def edition(self) -> str:

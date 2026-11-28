@@ -17,6 +17,7 @@ from playwright.async_api import Page
 
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.registration.observation import ObservationUnavailable, require_canonical
+from screenshot_crawler.volume_reference import ReferenceBook, ReferenceEpisode, ReferenceRange
 
 from .discovery import (
     ALLOWED_HOSTS,
@@ -49,32 +50,6 @@ _MONKEY_TURN_EVIDENCE = "d2801bc20b2b29d85b2f841a5e3b29a49f0ee0cf252a9529e8f119f
 
 
 @dataclass(frozen=True, slots=True)
-class ReferenceEpisode:
-    external_id: str
-    title: str
-    position: int
-    first: bool
-    last: bool
-    cover: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ReferenceBook:
-    external_id: str
-    label: str
-    number: int | None
-    cover: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class ReferenceRange:
-    volume: int | None
-    start: ReferenceEpisode
-    end: ReferenceEpisode
-    label: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class PiccomaReference:
     product: str
     title: str
@@ -85,6 +60,10 @@ class PiccomaReference:
     ranges: tuple[ReferenceRange, ...]
     issues: tuple[str, ...]
     evidence_digest: str
+
+    @property
+    def site(self) -> str:
+        return "piccoma"
 
     @property
     def url(self) -> str:

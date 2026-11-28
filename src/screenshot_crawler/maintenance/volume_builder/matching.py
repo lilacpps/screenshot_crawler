@@ -14,11 +14,16 @@ from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
     normalized,
     product_id,
 )
+from screenshot_crawler.volume_reference import NativeVolumeReference
 
 from .inventory import FinalizationError, InputArchive, InputInventory
-from .planner import Boundary, MappingDraft
+from .planner import Boundary, MappingDraft, row_label
+from .reference_sources import reference_location
 
-_CHAPTER = re.compile(r"^(?:第\s*([1-9][0-9]*)\s*話|#\s*([1-9][0-9]*))(?=\s|[（(]|$)\s*(.*)$")
+_CHAPTER = re.compile(
+    r"^(?:第\s*([1-9][0-9]*)\s*話|(?:#|act\.|episode\.)\s*([1-9][0-9]*))"
+    r"(?=\s|[（(]|$)\s*(.*)$", re.IGNORECASE,
+)
 _PART = re.compile(r"\(\s*([1-9][0-9]*)\s*\)$|\(?\s*(前編|中編|後編)\s*\)?$")
 _SPECIAL = re.compile(r"番外|外伝|特典|おまけ|試し読み|[0-9]+[./-][0-9]+|(?:第|#)\s*[0-9]+\s*話")
 _CIRCLED = re.compile("[①-⑳]$")
@@ -90,10 +95,15 @@ def clear_automatic(draft: MappingDraft) -> MappingDraft:
     )
 
 
-def reference_from_data(data: dict) -> PiccomaReference:
+def reference_from_data(data: dict) -> PiccomaReference | NativeVolumeReference:
     from screenshot_crawler.site_adapters.piccoma.volume_mapping import ReferenceBook
 
     try:
+        if "site" in data:
+            native = NativeVolumeReference.from_dict(data)
+            if reference_location(native.url) != (native.site, native.product, native.url):
+                raise ValueError("reference listing changed")
+            return native
         observed = make_reference(
             data["product"],
             (data["title"], data["author"], tuple(ReferenceEpisode(**row) for row in data["episodes"])),
@@ -106,15 +116,22 @@ def reference_from_data(data: dict) -> PiccomaReference:
     return replace(observed, observed_at=data["observed_at"])
 
 
+def registered_reference(inventory: InputInventory, reference: PiccomaReference | NativeVolumeReference) -> bool:
+    registered = {url for site, url in inventory.source_reference_urls if site == reference.site}
+    if registered:
+        return registered == {reference.url}
+    return reference.site == "piccoma" and {
+        product_id(url) for url in inventory.piccoma_urls
+    } == {reference.product}
+
+
 def match_reference(
-    inventory: InputInventory, draft: MappingDraft, reference: PiccomaReference,
+    inventory: InputInventory, draft: MappingDraft, reference: PiccomaReference | NativeVolumeReference,
     *, edition_confirmed: bool = False,
 ) -> tuple[MappingDraft, tuple[str, ...]]:
     base = clear_automatic(draft)
     work = inventory.work
-    matching_registration = {
-        product_id(url) for url in inventory.piccoma_urls
-    } == {reference.product}
+    matching_registration = registered_reference(inventory, reference)
     if (normalized(work.title) != normalized(reference.title)
             or work.author and reference.author and normalized(work.author) != normalized(reference.author)):
         return base, ("参照作品の作品名・著者・版に差があります。手動で設定してください。",)
@@ -149,11 +166,13 @@ def match_reference(
     fixed = {boundary.volume: row_positions[boundary.source_id] for boundary in base.boundaries
              if boundary.source_id in row_positions}
     fixed.update(copied)
+    reference_ids = {episode.external_id for episode in reference.episodes}
     same_product = {
         row.source.external_id: index
         for index, (row, kind) in enumerate(zip(active, kinds, strict=True))
-        if kind == "episode" and row.source.site == "piccoma"
-        and row.source.external_id.startswith(f"{reference.product}:")
+        if kind == "episode" and row.source.site == reference.site
+        and (row.source.external_id in reference_ids if reference.site == "zeblack"
+             else row.source.external_id.startswith(f"{reference.product}:"))
     }
     exclusively_exact = len(same_product) == sum(kind == "episode" for kind in kinds)
     matched = []
@@ -178,7 +197,7 @@ def match_reference(
         if exclusively_exact and not covered:
             continue
         index = exact if exact is not None else _cross_site_start(
-            area.start, active, actual_groups, reference_groups, episode_labels, reference_labels,
+            area.start, active, actual_groups, reference_groups, episode_labels, reference_labels, reference.site,
         )
         too_late_or_early = index is not None and any(
             (other < area.volume and at >= index)
@@ -192,10 +211,25 @@ def match_reference(
         if (index is None or too_late_or_early or active[index].status != "ready"
                 or incomplete_exact):
             unresolved.append(area.volume)
-            issues.append(f"第{area.volume}巻: 取得順で開始話 {area.start.title} を一意に確定できません。")
+            message = f"第{area.volume}巻: 取得順で開始話 {area.start.title} を一意に確定できません。"
+            expected_chapter = reference_labels[area.start.position - 1]
+            if exact is not None:
+                candidates = [exact]
+            elif expected_chapter is not None:
+                candidates = [at for at, _ in actual_groups.get(expected_chapter.number, ())]
+            else:
+                candidates = []
+            if candidates:
+                hints = "、".join(
+                    f"取得順{active[at].position or '不明'} {row_label(active[at])}" for at in candidates[:4]
+                )
+                if len(candidates) > 4:
+                    hints += f"、ほか{len(candidates) - 4}件"
+                message += f" 開始話の候補（手動確認） {hints}"
+            issues.append(message)
         else:
             fixed[area.volume] = index
-            matched.append(Boundary(active[index].source.id, area.volume, "piccoma"))
+            matched.append(Boundary(active[index].source.id, area.volume, reference.site))
     last_index = same_product.get(last_numbered.external_id)
     last = base.last_episode
     if last is None and exclusively_exact and last_index is not None and active[last_index].status == "ready":
@@ -211,7 +245,7 @@ def match_reference(
         ]
         if sources:
             separate_sources.extend(sources)
-            issues.append(f"別冊『{area.label}』の入力があります。本編の出力範囲を確認してください。")
+            issues.append(f"『{area.label}』の入力があります。本編の出力範囲を確認してください。")
     if last is None and (matched or unresolved):
         issues.append("最終収録話をGUIで指定してください。")
     return replace(
@@ -224,6 +258,7 @@ def match_reference(
 
 def _cross_site_start(
     start: ReferenceEpisode, rows: list[InputArchive], local_groups, ref_groups, local_labels, ref_labels,
+    reference_site: str,
 ) -> int | None:
     reference_chapter = chapter(start.title)
     if reference_chapter is None:
@@ -233,7 +268,7 @@ def _cross_site_start(
     if not _valid_group(local) or not _valid_group(reference) or reference[0][0] != start.position - 1:
         return None
     if (len({rows[index].source.site for index, _ in local}) != 1
-            or any(rows[index].source.site == "piccoma" for index, _ in local)
+            or any(rows[index].source.site == reference_site for index, _ in local)
             or any(rows[index].status != "ready" for index, _ in local)
             or not _compatible_subtitles(reference, local)):
         return None

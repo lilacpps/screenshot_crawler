@@ -18,7 +18,11 @@ from screenshot_crawler.catalog import (
 )
 from screenshot_crawler.maintenance.volume_builder import export
 from screenshot_crawler.maintenance.volume_builder.inventory import read_inventory
-from screenshot_crawler.maintenance.volume_builder.matching import chapter, match_reference
+from screenshot_crawler.maintenance.volume_builder.matching import (
+    chapter,
+    match_reference,
+    reference_from_data,
+)
 from screenshot_crawler.maintenance.volume_builder.planner import Boundary, MappingDraft, build_plan
 from screenshot_crawler.maintenance.volume_builder.storage import load_draft, save_draft
 from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
@@ -26,6 +30,7 @@ from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
     ReferenceEpisode,
     make_reference,
 )
+from screenshot_crawler.volume_reference import native_reference
 
 
 @pytest.fixture
@@ -364,7 +369,7 @@ def test_zip_member_order_and_safety(names, tmp_path):
         page_members(archive, archive_path, len(names))
 
 
-def _split_reference(work):
+def _split_reference(work, site="piccoma"):
     labels = ("第29話", "第30話 (1)", "第30話 (2)", "第31話", "第32話", "第33話")
     episodes = tuple(
         ReferenceEpisode(f"98:{index}", label, index,
@@ -373,6 +378,15 @@ def _split_reference(work):
     )
     books = tuple(ReferenceBook(f"98:{number + 10}", f"第{number}巻", number, f"c{number}")
                   for number in (1, 2, 3))
+    if site == "zeblack":
+        groups = [
+            (book, [(str(episode.position), episode.title) for episode in episodes[start:end]])
+            for book, (start, end) in zip(books, ((0, 1), (1, 3), (3, 6)), strict=True)
+        ]
+        return native_reference(
+            site, "98", "https://zebrack-comic.shueisha.co.jp/title/98/chapter/list",
+            work.title, work.author, groups,
+        )
     return make_reference("98", (work.title, work.author, episodes), (work.title, books))
 
 
@@ -390,12 +404,14 @@ def test_cross_site_start_matches_only_the_unique_leading_part(library, labels, 
     rows = [add(index, label=label) for index, label in enumerate(labels, 1)]
     inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
     reference = _split_reference(work)
-    draft, _ = match_reference(inventory, MappingDraft(), reference)
+    draft, issues = match_reference(inventory, MappingDraft(), reference)
     matches = {item.volume: item.source_id for item in draft.boundaries}
     if found:
         assert matches[2] == rows[1][1].id
     else:
         assert 2 not in matches and 2 in draft.unresolved_volumes
+        if any(chapter(label) and chapter(label).number == 30 for label in labels):
+            assert any("第2巻" in issue and "開始話の候補（手動確認）" in issue for issue in issues)
     assert draft.last_episode is None and not build_plan(inventory, draft).ready
 
 
@@ -420,21 +436,23 @@ def test_matching_never_overwrites_manual_boundaries(library):
     assert sum(boundary.volume == 2 for boundary in draft.boundaries) == 1
 
 
-def test_exact_product_uses_ids_and_blocks_a_partial_volume(library):
+@pytest.mark.parametrize("site", ["piccoma", "zeblack"])
+def test_exact_product_uses_ids_and_blocks_a_partial_volume(library, site):
     catalog, watchlist, root, work, _, add = library
-    reference = _split_reference(work)
+    reference = _split_reference(work, site)
     for index, _ in enumerate(reference.episodes, 1):
         add(index, label=f"Display label {index}")
     inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
     rows = tuple(
-        replace(row, source=replace(row.source, site="piccoma", external_id=episode.external_id))
+        replace(row, source=replace(row.source, site=site, external_id=episode.external_id))
         for row, episode in zip(inventory.rows, reference.episodes, strict=True)
     )
     inventory = replace(
-        inventory, rows=rows, piccoma_urls=("https://piccoma.com/web/viewer/98/1",),
+        inventory, rows=rows, source_reference_urls=((site, reference.url),),
     )
     draft, issues = match_reference(inventory, MappingDraft(), reference)
     assert not issues and build_plan(inventory, draft).ready
+    assert {boundary.basis for boundary in draft.boundaries} == {site}
     assert draft.last_episode == rows[-1].source.id and draft.last_episode_is_auto
     partial = replace(inventory, rows=(*rows[:2], *rows[3:]))
     draft, issues = match_reference(partial, MappingDraft(), reference)
@@ -533,7 +551,8 @@ def test_catalog_lock_blocks_export_in_parallel(library):
             attempt.result(timeout=10.0)
 
 
-def test_work_row_search_match_manual_override_and_export(library, monkeypatch):
+@pytest.mark.parametrize("site", ["piccoma", "zeblack"])
+def test_work_row_search_match_manual_override_and_export(library, monkeypatch, site):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from time import monotonic, sleep
@@ -553,7 +572,8 @@ def test_work_row_search_match_manual_override_and_export(library, monkeypatch):
         for file in (catalog.path, watchlist, *root.rglob("*.zip"))
     }
     monkeypatch.chdir(root.parent.parent)
-    reference = _split_reference(work)
+    reference = _split_reference(work, site)
+    assert reference_from_data(reference.to_dict()) == reference
 
     async def fake_reference(*_args):
         return ReferenceSearch(reference, (), "tested")

@@ -267,7 +267,7 @@ def apply_export(
             if plan.draft.reference_evidence is not None:
                 stored = load_reference(records, inventory)
                 if not stored or stored.get("evidence_digest") != plan.draft.reference_evidence:
-                    raise FinalizationStale("ピッコマの参照情報が変わりました。開始話を再照合してください")
+                    raise FinalizationStale("公開巻情報が変わりました。開始話を再照合してください")
             destination, names = output_names(plan, output)
             owner = _ownership(plan, catalog)
             return _publish(
