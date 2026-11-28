@@ -932,8 +932,10 @@ and execution controls retain their existing order and meaning.
 `gui/work_finalization.py` がWork行から起動し、`maintenance/volume_builder/`
 の読み取り専用入力一覧、境界プラン、ZIP検証と公開をWorkerで呼ぶ。
 入力一覧は既存Catalog snapshot APIとarchive order plannerを使用する。
-Piccomaの検索・公開一覧DOMの判断は `site_adapters/piccoma/` 内で行い、
-接続と専用Pageの寿命は共通BrowserSessionを呼ぶサービスが管理する。
+公開話・巻一覧と作品名検索の読み取りは `site_adapters/` に置く。
+`maintenance/volume_builder/reference_service.py` は取得元と検索の優先順位を
+管理し、接続と専用Pageには既存のBrowserSession、AccessGuard、サイト設定を使う。
+参照記録はサイト・作品ID・公開URL・巻区間・証拠digestで照合結果と関連付ける。
 
 公開はCatalog job lock、削除admission、Watchlist edit lock、出力ルートと
 管理記録の排他で調停する。出力先と同一ファイルシステムで全巻をステージし、

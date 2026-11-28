@@ -44,10 +44,7 @@ from screenshot_crawler.maintenance.volume_builder.matching import (
     clear_automatic,
     match_reference,
     reference_from_data,
-)
-from screenshot_crawler.maintenance.volume_builder.piccoma_reference import (
-    discover_reference,
-    fetch_reference,
+    registered_reference,
 )
 from screenshot_crawler.maintenance.volume_builder.planner import (
     MAX_VOLUME,
@@ -57,13 +54,17 @@ from screenshot_crawler.maintenance.volume_builder.planner import (
     build_plan,
     row_label,
 )
+from screenshot_crawler.maintenance.volume_builder.reference_service import (
+    discover_reference,
+    fetch_reference,
+)
+from screenshot_crawler.maintenance.volume_builder.reference_sources import SITE_LABELS
 from screenshot_crawler.maintenance.volume_builder.storage import (
     load_draft,
     load_reference,
     save_draft,
     save_reference,
 )
-from screenshot_crawler.site_adapters.piccoma.volume_mapping import product_id
 
 
 class _Signals(QObject):
@@ -167,7 +168,7 @@ class WorkFinalizationDialog(QDialog):
         reference_controls = QHBoxLayout()
         body.insertLayout(0, reference_controls)
         self.reference_url = QLineEdit()
-        self.reference_url.setPlaceholderText("ピッコマの作品URLまたはproduct ID")
+        self.reference_url.setPlaceholderText("対応サイトの作品URL")
         reference_controls.addWidget(self.reference_url, 1)
         self.reference_button = self._button(reference_controls, "巻情報を取得", self._fetch_reference)
         self.search_button = self._button(reference_controls, "作品を自動探索", self._search)
@@ -372,7 +373,7 @@ class WorkFinalizationDialog(QDialog):
             marks = []
             if identifier in starts:
                 boundary = starts[identifier]
-                basis = "照合" if boundary.basis == "piccoma" else "手動"
+                basis = SITE_LABELS.get(boundary.basis, "手動")
                 marks.append(f"第{boundary.volume}巻 開始 ({basis})")
             if identifier == self.draft.last_episode:
                 marks.append("最終収録話")
@@ -425,7 +426,7 @@ class WorkFinalizationDialog(QDialog):
         inventory, token = self.inventory, self.token
         query = self.reference_url.text().strip()
         if inventory is None or not query:
-            self.status.setText("ピッコマの作品URLまたはproduct IDを指定してください。")
+            self.status.setText("対応サイトの作品URLを指定してください。")
             return
 
         def get(_progress):
@@ -433,7 +434,7 @@ class WorkFinalizationDialog(QDialog):
             new_token = save_reference(self.management_root, inventory, reference, token)
             return reference, new_token
 
-        self._start(get, self._reference_loaded, "ピッコマの公開巻情報を取得中…")
+        self._start(get, self._reference_loaded, "公開巻情報を取得中…")
 
     def _reference_loaded(self, value):
         reference, self.token = value
@@ -447,7 +448,7 @@ class WorkFinalizationDialog(QDialog):
 
         def search(_progress):
             result = asyncio.run(discover_reference(
-                inventory.work, inventory.piccoma_urls, cached, self.runtime_path,
+                inventory, cached, self.runtime_path,
             ))
             if result.reference is None:
                 return result, token
@@ -456,7 +457,7 @@ class WorkFinalizationDialog(QDialog):
             )
             return result, new_token
 
-        self._start(search, self._searched, "ピッコマの作品を探索中…")
+        self._start(search, self._searched, "取得元、ピッコマ、ゼブラックの順で公開巻情報を探索中…")
 
     def _searched(self, value):
         result, self.token = value
@@ -494,9 +495,8 @@ class WorkFinalizationDialog(QDialog):
         except FinalizationError as exc:
             self.status.setText(str(exc))
             return
-        registered = {product_id(url) for url in self.inventory.piccoma_urls}
         edition_confirmed = False
-        if (registered != {reference.product}
+        if (not registered_reference(self.inventory, reference)
                 and not (self.inventory.work.author and reference.author)):
             edition_confirmed = QMessageBox.question(
                 self, "作品と版の確認",
@@ -512,7 +512,7 @@ class WorkFinalizationDialog(QDialog):
         )
         self._render_plan()
         self.status.setText(
-            f"{sum(item.basis == 'piccoma' for item in self.draft.boundaries)} 件の開始話を照合しました。"
+            f"{sum(item.basis != 'manual' for item in self.draft.boundaries)} 件の開始話を照合しました。"
             + ("未解決箇所を確認してください。" if issues else "巻のプレビューを確認してください。")
         )
         self.preview.appendPlainText("\n".join(issues))
@@ -543,11 +543,15 @@ class WorkFinalizationDialog(QDialog):
             self.reference_summary.hide()
             return
         data = self.reference
+        is_piccoma = data.get("site", "piccoma") == "piccoma"
         self.reference_url.setText(str(data.get("url", "")))
-        lines = [f"{data.get('title', '')}　{data.get('author') or '著者未確認'}"]
+        site = SITE_LABELS.get(data.get("site", "piccoma"), "")
+        lines = [f"{site}｜{data.get('title', '')}　{data.get('author') or '著者未確認'}"]
         for item in data.get("ranges", []):
             number = item["volume"]
-            label = f"第{number}巻" if number is not None else f"別冊 {item['label']}"
+            label = f"第{number}巻" if number is not None else item["label"]
+            if number is None and is_piccoma:
+                label = f"別冊 {label}"
             lines.append(f"{label}　{item['start']['title']} ～ {item['end']['title']}")
         if not data.get("ranges"):
             lines.extend(f"{item['label']}" for item in data.get("books", []))

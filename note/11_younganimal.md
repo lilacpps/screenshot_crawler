@@ -3115,3 +3115,8 @@ skipped, with 1 existing warning. Ruff, compileall, and `git diff --check`
 passed. These are synthetic results. At this historical checkpoint, independent
 review and another top-empty live run were pending; attempt 9's final-code
 independent audits are recorded in the current verification snapshot above.
+## 作品の終了処理での公開巻情報
+
+GUIの取得元参照と `/series/<id>` の作品URL入力に対応。公開話一覧を最初から最後まで読み、各巻の開始話に対応するストアIDと実巻番号から区間を決める。同じ巻のページをまたぐ表示をまとめ、巻の対応が曖昧なら自動確定せず次の検索または手動設定に進む。専用Pageで公開作品・話一覧の文書だけを読み取る。
+
+ホーリーランドで364話行・18巻を確認した。3月のライオンの末尾一覧とスピカの一覧では話行に巻の標識を確認できなかった。
