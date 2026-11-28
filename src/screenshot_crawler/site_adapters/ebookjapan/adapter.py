@@ -68,6 +68,7 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     normalize_title,
     reader_title_matches_owned_title,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 _PRODUCT_URL = re.compile(
     r"^https://ebookjapan\.yahoo\.co\.jp/books/(?P<series>[1-9][0-9]*)/(?P<product>A[0-9]+)/$"
@@ -1485,6 +1486,22 @@ class EbookJapanAdapter(SiteAdapter):
         self._last_native_counter = 1
         self._expected_current = 1
         self._reader_path = reader_url.path
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        if (
+            self._series_id is None or self._external_id is None
+            or parse_ebookjapan_product_url(source_url) != (self._series_id, self._external_id)
+            or self._reader_path is None or page is not self._page
+            or viewer_url != f"https://ebookjapan.yahoo.co.jp{self._reader_path}"
+        ):
+            return False
+        state = await self._reader_controls(page, expected_path=self._reader_path)
+        if state.get("title") is not None and not self._reader_title_matches(state["title"]):
+            return False
+        return await has_visible_reader_body(
+            page, viewer_url, ".comic-viewer__page-slot:not(:has(.book-last, .book-last-dead-end)) canvas",
+        )
 
     async def detect_state(self, page: Page) -> PageState:
         reader_path, total = self._reader_path, self._reader_total

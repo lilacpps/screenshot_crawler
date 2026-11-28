@@ -28,6 +28,7 @@ from screenshot_crawler.site_adapters.jumpplus.native_capture import (
     reconstruct_jpeg_png,
     select_transport_candidate,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 _CANVAS_HOOK = r"""
 (() => {
@@ -794,6 +795,13 @@ class JumpPlusAdapter(SiteAdapter):
         if aria_disabled != "true" and disabled is None and not ({"disabled", "is-disabled"} & set(classes)):
             return None
         return (aria_disabled, disabled, tuple(sorted(classes)))
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_jumpplus_url(source_url)
+        if expected is None or parse_jumpplus_url(viewer_url) != expected:
+            return False
+        return await has_visible_reader_body(page, viewer_url, self.canvas_selector)
 
     async def detect_state(self, page: Page) -> PageState:
         current = parse_jumpplus_url(page.url)

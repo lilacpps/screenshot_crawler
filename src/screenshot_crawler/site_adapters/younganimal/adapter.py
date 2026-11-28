@@ -24,6 +24,10 @@ from screenshot_crawler.core.errors import (
 from screenshot_crawler.core.models import AccessStrategy, ContentContext, ContentIdentity
 from screenshot_crawler.core.state import PageState
 from screenshot_crawler.site_adapters.base import AccessConsumption, SiteAdapter
+from screenshot_crawler.site_adapters.reader_visibility import (
+    COMICI_BODY_CANVAS_SELECTOR,
+    has_visible_reader_body,
+)
 from screenshot_crawler.site_adapters.younganimal.access import (
     YOUNGANIMAL_RELEVANT_HOSTS,
     younganimal_access_profile,
@@ -1580,6 +1584,25 @@ class YounganimalAdapter(SiteAdapter):
             else ""
         )
         raise PageChangeTimeoutError(reason + detail)
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_younganimal_episode_url(source_url)
+        if (
+            expected is None or expected.episode_id != self._episode_id
+            or viewer_url != self._target_url or not self._work_id
+        ):
+            return False
+        self._raise_if_access_stopped()
+        await self._raise_if_entry_blocked(page)
+        header = await page.evaluate(EPISODE_SCOPE_SCRIPT)
+        if (
+            not isinstance(header, dict) or header.get("route") != viewer_url
+            or header.get("workLinkCount") != 1
+            or header.get("workHref") != f"{BASE_URL}/series/{self._work_id}"
+        ):
+            return False
+        return await has_visible_reader_body(page, viewer_url, COMICI_BODY_CANVAS_SELECTOR)
 
     async def detect_state(self, page: Page) -> PageState:
         self._raise_if_ticket_route_failed(after_action=self._ticket_action_attempted)

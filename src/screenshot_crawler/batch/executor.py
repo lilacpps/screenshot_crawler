@@ -53,6 +53,7 @@ from screenshot_crawler.core.errors import (
     AccessResourceUnavailableError,
     AccessStopError,
     PageChangeTimeoutError,
+    UnknownPageStateError,
 )
 from screenshot_crawler.core.models import RunConfig
 from screenshot_crawler.core.packaging import PackageResult, archive_stem, package_crawl_output
@@ -691,14 +692,27 @@ class BatchExecutor:
                 raise
             if isinstance(exc, AccessResourceUnavailableError):
                 raise
+            acquisition_failure = crawling and not getattr(exc, "__notes__", ())
+            readable_unknown = False
+            if (
+                acquisition_failure and isinstance(exc, UnknownPageStateError)
+                and candidate.access_strategy == "direct" and not candidate.consumes_quota
+                and adapter is not None and page is not None
+            ):
+                try:
+                    readable_unknown = await asyncio.wait_for(
+                        adapter.has_readable_current_episode(page, source_url=candidate.locator), timeout=2,
+                    ) is True
+                except Exception:  # noqa: BLE001 - preserve the original failure when proof is unavailable
+                    readable_unknown = False
             raise CandidateExecutionError(
                 f"Batch candidate failed ({self._candidate_error_context(candidate)}): {exc}",
                 resource_consumed=resource_consumed,
                 retryable=(
-                    crawling
+                    acquisition_failure
                     and type(exc) in {PageChangeTimeoutError, PlaywrightTimeoutError, TimeoutError}
-                    and not getattr(exc, "__notes__", ())
                 ),
+                unknown_page_state=readable_unknown,
                 crawl_run_id=run_id,
                 diagnostics_dir=output_dir / "diagnostics" if output_dir is not None else None,
                 stop_resource_pass=(

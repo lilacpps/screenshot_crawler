@@ -46,6 +46,10 @@ from screenshot_crawler.site_adapters.herosweb.native_capture import (
     decode_native_candidates,
     encode_native_candidates,
 )
+from screenshot_crawler.site_adapters.reader_visibility import (
+    COMICI_BODY_CANVAS_SELECTOR,
+    has_visible_reader_body,
+)
 
 BASE_URL = "https://heros-web.com"
 EPISODE_ID_RE = re.compile(r"^[0-9a-f]{13}$")
@@ -2535,6 +2539,20 @@ class HeroswebAdapter(SiteAdapter):
             raise UnknownPageStateError("HERO'S WEB public seek control could not be moved") from exc
         if result is not True:
             raise UnknownPageStateError("HERO'S WEB public seek control rejected its observed step")
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_herosweb_episode_url(source_url)
+        work = self._work_id or self._expected_work_id
+        if expected is None or expected != self._episode_id or viewer_url != self._target_url or not work:
+            return False
+        self._raise_if_route_guard_failed()
+        header = await self._read_episode_header(page)
+        if self._work_id_from_header(header) != work or any(
+            header.get(key) != 0 for key in ("chargeGateCount", "visibleLoginActionCount", "viewerFrameCount")
+        ):
+            return False
+        return await has_visible_reader_body(page, viewer_url, COMICI_BODY_CANVAS_SELECTOR)
 
     async def detect_state(self, page: Page) -> PageState:
         self._raise_if_route_guard_failed()

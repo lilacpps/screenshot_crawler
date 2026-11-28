@@ -1,5 +1,11 @@
 # Design Decisions
 
+## 本文を閲覧中のUNKNOWN後は通常Batchを続行できる（2026-11-28）
+
+非消費direct取得で `UnknownPageStateError` が発生した場合、Adapterが同じPageで現在話と本文、
+アクセスゲート不在を確認できれば、当該話を失敗として保存してPageを閉じ、再試行せず後続へ進む。
+次話・ページ送り・ENDの証明とは独立させる。通常Batchに登録された全サイトで読み取りを確認する。
+
 ## ページ送りclick timeoutは同じPageを読み取って照合する（2026-11-23）
 
 Magapoke / Comic DAYS / Jump+の次ページclick上限を1秒から3秒へ変更する。

@@ -48,6 +48,7 @@ from screenshot_crawler.site_adapters.comicdays.premium_access import (
     ComicDaysAlreadyAccessibleError,
     resolve_ticket_candidates,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 
 def _supported_ticket_rental_term(row: dict[str, object]) -> bool:
@@ -1042,6 +1043,18 @@ class ComicDaysAdapter(SiteAdapter):
                 ),
             )
             for row in rows
+        )
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_comicdays_episode_url(source_url)
+        if expected is None or parse_comicdays_episode_url(viewer_url) != expected:
+            return False
+        return await has_visible_reader_body(
+            page, viewer_url, self.canvas_selector,
+            gate_selector=f"{self.viewer_selector} .read-button-container :is("
+            '[data-test-id="use-series-ticket-button"], [data-test-id="use-premium-ticket-button"], '
+            '[data-test-id="purchase-button"])',
         )
 
     async def detect_state(self, page: Page) -> PageState:

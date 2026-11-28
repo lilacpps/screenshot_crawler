@@ -638,6 +638,18 @@ each empty PR slide must settle and advance once by guarded ArrowLeft
 to the exact next slide. Completion is on the paired main END. See
 `note/12_kadocomi.md` for the observed marker roles and verification.
 
+## Direct first slot, two PR bridges, and a trailing recommendation (2026-11-28)
+
+`direct_first_pr_pair_bridge` also accepts the observed 第7話 shape
+(`KC_007220_S:KC_0072200001300011_E`). The first singleton and nine body pairs
+lead to two empty PR bridges and the paired main END. The adjacent empty
+recommendation must carry the exact secondary END marker. The adapter stops
+at the paired main END. Isolated live Batch verified 19 native WebPs in the ZIP.
+
+After `UnknownPageStateError`, normal Batch can verify the exact episode URL,
+visible body canvas, and absence of dialogs through a read-only check. It closes
+the Page, records the failed Item, and advances to the next candidate.
+
 ## Operational validation
 
 Use only a dedicated Watchlist and Catalog beneath ignored `work/kadocomi/`; never point at the normal user Catalog/output. Real-site browser access uses the existing shared Crawler Chrome through CDP and Playwright. The adapter does not launch Chrome or select a profile. Do not log in, buy, consume tickets/coins/points, access rental/purchased content, or bypass gates.

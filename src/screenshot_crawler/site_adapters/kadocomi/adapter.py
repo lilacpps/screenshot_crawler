@@ -1349,7 +1349,14 @@ class KadocomiAdapter(SiteAdapter):
             elif (
                 marker_count == 3 and marker_numbers == ["2", "1", "2"]
                 and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2]
-                and marker_indexes[1] >= 3 and len(rows) == marker_indexes[1] + 1
+                and marker_indexes[1] >= 3
+                and (
+                    len(rows) == marker_indexes[1] + 1
+                    or (
+                        snapshot.get("directFirstContent") is True
+                        and len(rows) == marker_indexes[1] + 2
+                    )
+                )
             ):
                 end_index = marker_indexes[1]
                 layout = (
@@ -1357,7 +1364,8 @@ class KadocomiAdapter(SiteAdapter):
                     else _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT
                 )
                 expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
-                expected_secondary_indexes = []
+                # The direct-first variant can have one recommendation after the main END.
+                expected_secondary_indexes = [end_index + 1] if len(rows) == end_index + 2 else []
                 expected_prs = [("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1)]
             else:
                 raise UnknownPageStateError("Kadocomi PR-pair sequence topology is unsupported")
@@ -2166,6 +2174,29 @@ class KadocomiAdapter(SiteAdapter):
             page_number=len(self._captured_slots) + 1,
             source_id=self._external_id,
         )
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        if canonical_kadocomi_episode_url(source_url) != self._target_url:
+            return False
+        metadata = await self._read_episode_metadata(page)
+        if metadata is None or metadata.get("visibleDialogCount") != 0:
+            return False
+        visible_body = await page.evaluate(r"""() => {
+          const readers = [...document.querySelectorAll(
+            '._mainScreen_191o7_1 .splide, ._mainScreen_1omf6_1 .splide')];
+          if (readers.length !== 1) return false;
+          const slides = readers[0].querySelectorAll('.splide__slide.is-active');
+          if (slides.length !== 1) return false;
+          return [...slides[0].querySelectorAll('canvas[data-type="contents"], [data-type="contents"] canvas')]
+            .some(canvas => {
+              const box = canvas.getBoundingClientRect();
+              return canvas.checkVisibility({checkVisibilityCSS: true, checkOpacity: true}) &&
+                canvas.width > 0 && canvas.height > 0 && box.width > 0 && box.height > 0 &&
+                box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight;
+            });
+        }""")
+        self._validate_current_episode_url(page)
+        return visible_body is True
 
     async def get_content_context(self, page: Page) -> ContentContext:
         self._validate_current_episode_url(page)

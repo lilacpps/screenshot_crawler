@@ -14,6 +14,13 @@ Owned direct acquisition can use the common timeout retry after revalidation.
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
+episode for the current run after recording the failure and closing the Page.
+The BookWalker viewer URL must identify the selected source UUID outside sample
+mode. A visible reader canvas and no visible end overlay or access prompt allow
+the skip.
+This check is covered by a local browser fixture.
+
 ## Discovery target pacing (2026-11-13)
 
 CLI/GUI Discover uses shared `discovery_inter_target_delay_ms` (3000 ms in

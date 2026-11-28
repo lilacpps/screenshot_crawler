@@ -12,6 +12,12 @@ candidate counts and --limit count once. See [shared current behavior](00_core.m
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
+episode for the current run after recording the failure and closing the Page.
+The source identity and the viewer URL bound during entry must match. The
+current loaded page must show a body canvas without a visible access prompt.
+This check is covered by a local browser fixture.
+
 ## Direct capture timeout (2026-11-26)
 
 Item/Source 41008 (`1902:93229`) exhausted the default 12s capture bound

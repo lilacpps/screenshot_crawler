@@ -18,6 +18,10 @@ count once. Verify that failed Items are excluded before allocation in later
 phases of the same run. Cleanup failure, an open Page and cancellation stop.
 Confirmed ticket grants allow direct recovery with no new debit and retain pass exhaustion;
 unknown consumption and before-run reservations never authorize replay.
+`UnknownPageStateError` during non-consuming direct acquisition allows the next
+candidate after a read-only check of the current episode, visible body and access
+surface, Page close, and failure recording. Verify stop on unproven viewer state,
+access gates, incomplete cleanup or failed recording. UNKNOWN schedules no retry.
 AccessGuard fatal stops, including late stops during diagnostics, remain fatal.
 BookWalker quota/resume and Yanmaga entry-replay prohibitions remain in force.
 

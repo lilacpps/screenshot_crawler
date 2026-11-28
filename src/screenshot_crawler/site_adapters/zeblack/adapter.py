@@ -28,6 +28,7 @@ from screenshot_crawler.site_adapters.base import (
     AccessResourceResolution,
     SiteAdapter,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 from screenshot_crawler.site_adapters.zeblack.access import zeblack_access_profile
 from screenshot_crawler.site_adapters.zeblack.discovery_protobuf import ConsumptionStatus
 from screenshot_crawler.site_adapters.zeblack.live_access import (
@@ -1136,6 +1137,16 @@ class ZeblackAdapter(SiteAdapter):
         else:
             await self._wait_for_initial_content(page)
         self._initial_context = await self.get_content_context(page)
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_zeblack_viewer_url(source_url)
+        current = parse_zeblack_viewer_url(viewer_url)
+        if expected is None or current is None or current.key != expected.key:
+            return False
+        if not await has_visible_reader_body(page, viewer_url, 'img[alt^="page_"]'):
+            return False
+        return not await self._visible_access_gate(page) and page.url == viewer_url
 
     async def detect_state(self, page: Page) -> PageState:
         current = parse_zeblack_viewer_url(str(page.url))

@@ -84,6 +84,7 @@ from screenshot_crawler.site_adapters.bookwalker.terminal_match import (
     describe_terminal_png,
     match_terminal_descriptor,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 _CANVAS_SIGNATURE_SCRIPT = """
 element => {
@@ -11877,6 +11878,24 @@ class BookWalkerAdapter(SiteAdapter):
                 await self._persist_capture_diagnostic(page)
             except (PlaywrightError, PlaywrightTimeoutError, TimeoutError):
                 pass
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        viewer = urlparse(viewer_url)
+        expected = self.content_id_from_url(source_url)
+        viewer_args = parse_qs(viewer.query, keep_blank_values=True)
+        viewer_ids = viewer_args.get("cid", [])
+        if (
+            viewer.netloc.lower() != "viewer.bookwalker.jp"
+            or len(viewer_ids) != 1 or not self._content_ids_match(viewer_ids[0], expected)
+            or "1" in viewer_args.get("sample", [])
+            or self._final_navigation_pending
+        ):
+            return False
+        return await has_visible_reader_body(
+            page, viewer_url, "#renderer canvas:not(.dummy)",
+            gate_selector="#eobNext, #endOfBook",
+        )
 
     async def detect_state(self, page: Page) -> PageState:
         current_content_id = self.content_id_from_url(page.url)

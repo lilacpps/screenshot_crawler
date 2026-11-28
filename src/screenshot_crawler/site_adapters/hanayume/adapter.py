@@ -51,6 +51,10 @@ from screenshot_crawler.site_adapters.hanayume.premium_access import (
     PremiumEntry,
     resolve_ticket_candidates,
 )
+from screenshot_crawler.site_adapters.reader_visibility import (
+    COMICI_BODY_CANVAS_SELECTOR,
+    has_visible_reader_body,
+)
 
 BASE_URL = "https://hanayume.com"
 ALLOWED_HOSTS = frozenset({"hanayume.com", "www.hanayume.com"})
@@ -2950,6 +2954,18 @@ class HanayumeAdapter(SiteAdapter):
             self._initial_canvas_settle["status"] = "timeout"
             self._initial_canvas_settle["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
         raise PageChangeTimeoutError(reason if last is None else f"{reason}; last counter={last.current}/{last.total}")
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_hanayume_episode_url(source_url)
+        work = self._work_id or self._expected_work_id
+        if expected is None or expected.episode_id != self._episode_id or viewer_url != self._target_url or not work:
+            return False
+        self._raise_if_batch_route_guard_failed()
+        if await self._read_episode_work(page) != work:
+            return False
+        await self._reject_central_work_ticket_gate(page)
+        return await has_visible_reader_body(page, viewer_url, COMICI_BODY_CANVAS_SELECTOR)
 
     async def detect_state(self, page: Page) -> PageState:
         if self._ended:

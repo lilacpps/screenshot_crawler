@@ -7,6 +7,7 @@ import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
@@ -34,6 +35,7 @@ from screenshot_crawler.site_adapters.magapoke.native_capture import (
     reconstruct_jpeg_png,
     source_matches_episode,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 _CANVAS_HOOK = r"""
 (() => {
@@ -1344,6 +1346,18 @@ class MagapokeAdapter(SiteAdapter):
             "author": None,
             "genre": "漫画",
         }
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_magapoke_url(source_url)
+        if (
+            urlparse(viewer_url).hostname != "pocket.shonenmagazine.com"
+            or expected is None or parse_magapoke_url(viewer_url) != expected
+        ):
+            return False
+        if await self._visible_access_control_state(page):
+            return False
+        return await has_visible_reader_body(page, viewer_url, self.content_canvas_selector)
 
     async def detect_state(self, page: Page) -> PageState:
         if self._initial_parts is not None:

@@ -12,6 +12,21 @@ candidate counts and --limit count once. See [shared current behavior](00_core.m
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+## 第7話のPR橋渡しと話単位の失敗（2026-11-28）
+
+`KC_007220_S:KC_0072200001300011_E` の保存診断には、先頭の単ページ、9見開き、
+PR n=1/2 の空スライド、PR n=1 と main END n=2 の空スライド、main END n=1/2、
+末尾の推薦用 secondary END がある。既存の `direct_first_pr_pair_bridge` で、
+本文と2枚のPR遷移を検証したうえで、main END直後の空の推薦スライド1枚を許容する。
+本文全19ページを保存後、main ENDで完了する。推薦には進まない。
+通常Batchを隔離Catalogで再実行し、WebP 19枚、ZIP CRC、`stop_reason=end`、
+完了ItemとArtifactを確認した。
+
+通常Batchの `UnknownPageStateError` 後は、対象話のURL、表示中の本文canvas、
+表示ダイアログ不在を読み取り確認する。スライド全体の構造やENDは条件に使わない。
+共通Batchは失敗履歴を保存して専用Pageを閉じ、再試行せず次の話へ進む。
+ローカルChromiumで、不明な初期構造・アクセスダイアログ・タブ終了失敗を比較検証した。
+
 ## Discovery target pacing (2026-11-13)
 
 CLI/GUI Discover uses shared `discovery_inter_target_delay_ms` (3000 ms in

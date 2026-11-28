@@ -26,8 +26,10 @@ from screenshot_crawler.core.models import AccessStrategy, ContentContext, Conte
 from screenshot_crawler.core.state import PageState
 from screenshot_crawler.site_adapters.base import SiteAdapter
 from screenshot_crawler.site_adapters.mangaone.access import mangaone_access_profile
+from screenshot_crawler.site_adapters.mangaone.discovery import parse_mangaone_chapter_url
 from screenshot_crawler.site_adapters.mangaone.login import login_mangaone
 from screenshot_crawler.site_adapters.mangaone.native_capture import capture_source_bytes
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 _PAGE_LABEL = re.compile(r"^page_(?P<number>\d+)$")
 _CHAPTER_URL = re.compile(r"/manga/(?P<work_id>[^/]+)/chapter/(?P<chapter_id>[^/?#]+)")
@@ -483,6 +485,15 @@ class MangaOneAdapter(SiteAdapter):
             "author": None,
             "genre": "漫画",
         }
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_mangaone_chapter_url(source_url)
+        if expected is None or parse_mangaone_chapter_url(viewer_url) != expected:
+            return False
+        if await page.get_by_role("button", name="ログインして読む", exact=True).count():
+            return False
+        return await has_visible_reader_body(page, viewer_url, self.page_selector)
 
     async def detect_state(self, page: Page) -> PageState:
         if self._ended:

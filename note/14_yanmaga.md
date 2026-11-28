@@ -17,6 +17,18 @@ prohibited. Full Discovery/manual replanning remain the recovery path.
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+## 次話リンク不明時の通常Batch続行（2026-11-28）
+
+第77話の実行記録（Item 59736 / Source 60043、CrawlRun 31709）では、本文の
+カウンターは `1/16` で、正規メニュー内の「次の話」リンクに `href` がなく、
+本文取得前に次話の同定で失敗した。通常Batchの `UnknownPageStateError` 後は、
+同一話のURLと表示本文を読み取り確認し、アクセスゲートがなく、初回無料入場の
+状態が未試行または保存済みなら続行できる。次話リンクやメニューの形は条件に使わない。
+通常Batchは当該話をpendingのまま記録し、タブ終了後に次の候補へ進む。
+現在話の同定、入場消費やアクセス状態が不明なら停止する。完了には従来のEND検証を使う。
+ローカルChromiumで、次話リンク、メニュー、作品詳細リンクの不明からの続行と、
+アクセスゲートや現在話の不一致での停止を確認した。上記の実サイトの話は再入場していない。
+
 ## 保存済み話URLへの直接入場（2026-11-21）
 
 `YanmagaAdapter` validates the saved public episode URL against the configured

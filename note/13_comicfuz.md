@@ -12,6 +12,12 @@ candidate counts and --limit count once. See [shared current behavior](00_core.m
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
+episode for the current run after recording the failure and closing the Page.
+The current route must identify the selected chapter and show a loaded image
+from its body inventory. Visible access prompts or a blocked rental flow stop Batch.
+This check is covered by a local browser fixture.
+
 ## Discovery target pacing (2026-11-13)
 
 CLI/GUI Discover uses shared `discovery_inter_target_delay_ms` (3000 ms in

@@ -32,7 +32,7 @@ from screenshot_crawler.discovery.models import (
 )
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.maintenance.work_deletion import WorkDeletionPreviewService
-from screenshot_crawler.site_adapters.base import AccessAttemptObservation
+from screenshot_crawler.site_adapters.base import AccessAttemptObservation, SiteAdapter
 from screenshot_crawler.site_policies.comicdays import ComicDaysSitePolicy
 from screenshot_crawler.watchlist.models import WatchlistTarget
 from screenshot_crawler.watchlist.service import WatchlistService
@@ -1240,7 +1240,10 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
         "zeblack",
     )
     assert cli._registry().sites() == expected_crawl_sites
-    assert cli._batch_adapter_registry({}).sites() == expected_batch_sites
+    batch_adapters = cli._batch_adapter_registry({})
+    assert batch_adapters.sites() == expected_batch_sites
+    for site in expected_batch_sites:
+        assert type(batch_adapters.create(site)).has_readable_current_episode is not SiteAdapter.has_readable_current_episode
     assert cli._discovery_registry().sites() == (
         "bookwalker",
         "comicdays",
@@ -3456,7 +3459,7 @@ async def test_cleanup_cancellation_does_not_replace_candidate_failure(
     "success", "failure", "failure-at-limit", "unavailable", "cancel",
     "cleanup-failure", "cleanup-open", "fatal", "retry-fatal",
     "retry-cleanup-failure", "retry-cleanup-open", "retry-unrecorded", "retry-unsafe",
-    "retry-cancel", "last-resource",
+    "retry-cancel", "retry-episode-local", "episode-local-cancel", "last-resource",
 ])
 async def test_normal_batch_single_retry_lifecycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
@@ -3466,6 +3469,7 @@ async def test_normal_batch_single_retry_lifecycle(
     operations = []
     events = []
     cancelled = False
+    real_sleep = asyncio.sleep
 
     class Page(str):
         def is_closed(self):
@@ -3501,6 +3505,15 @@ async def test_normal_batch_single_retry_lifecycle(
                     ),
                 )
             if page == "page-1":
+                if outcome == "episode-local-cancel":
+                    asyncio.current_task().cancel()
+                    try:
+                        await real_sleep(0)
+                    except asyncio.CancelledError:
+                        pass  # Diagnostic cleanup can preserve the original failure.
+                    raise cli.CandidateExecutionError(
+                        "episode-local viewer error", unknown_page_state=True, crawl_run_id=11,
+                    ) from UnknownPageStateError("episode-local viewer error")
                 raise cli.CandidateExecutionError(
                     "first timeout", retryable=True, crawl_run_id=11,
                     diagnostics_dir=tmp_path / "first-diagnostics",
@@ -3511,11 +3524,14 @@ async def test_normal_batch_single_retry_lifecycle(
                 assert candidate.item_id == 2
                 return SimpleNamespace(archive_path=tmp_path / "success.zip")
             if outcome not in {"success", "unavailable"}:
+                episode_local = outcome == "retry-episode-local"
+                root = UnknownPageStateError if episode_local else TimeoutError
                 raise cli.CandidateExecutionError(
-                    "different second failure", retryable=outcome != "retry-unsafe",
+                    "different second failure", retryable=outcome not in {"retry-unsafe", "retry-episode-local"},
+                    unknown_page_state=episode_local,
                     crawl_run_id=None if outcome == "retry-unrecorded" else 12,
                     diagnostics_dir=tmp_path / "second-diagnostics",
-                ) from TimeoutError("different second failure")
+                ) from root("different second failure")
             if outcome == "unavailable":
                 raise cli.AccessResourceUnavailableError("no longer available")
             return SimpleNamespace(archive_path=tmp_path / "success.zip")
@@ -3557,13 +3573,15 @@ async def test_normal_batch_single_retry_lifecycle(
             args, session, executor, [first, second], phase="test", metrics=metrics,
             inter_candidate_delay_ms=17, attempt_limit=1 if outcome == "failure-at-limit" else None,
         )
-        if outcome in {"success", "failure"}:
+        if outcome == "episode-local-cancel":
+            operation = asyncio.create_task(operation)
+        if outcome in {"success", "failure", "retry-episode-local"}:
             assert await operation == (2, True)
         elif outcome in {"failure-at-limit", "last-resource"}:
             assert await operation == (1, outcome == "failure-at-limit")
         else:
             expected = (
-                cli.BatchInterruptedError if outcome in {"cancel", "retry-cancel"}
+                cli.BatchInterruptedError if outcome in {"cancel", "retry-cancel", "episode-local-cancel"}
                 else cli.BatchExecutionError
             )
             with pytest.raises(expected):
@@ -3578,8 +3596,8 @@ async def test_normal_batch_single_retry_lifecycle(
         metrics.close()
     records = [json.loads(line) for line in metrics.path.read_text(encoding="utf-8").splitlines()]
     summary = records[-1]
-    continued = outcome in {"success", "failure"}
-    retried = outcome not in {"cancel", "cleanup-failure", "cleanup-open", "fatal"}
+    continued = outcome in {"success", "failure", "retry-episode-local"}
+    retried = outcome not in {"cancel", "cleanup-failure", "cleanup-open", "fatal", "episode-local-cancel"}
     assert summary["candidates_started"] == 1 + continued
     assert summary["candidates_completed"] == (2 if outcome == "success" else int(continued))
     assert summary["candidates_failed"] == (outcome != "success")
@@ -3603,7 +3621,8 @@ async def test_normal_batch_single_retry_lifecycle(
     if outcome == "last-resource":
         result = next(x for x in records if x.get("event") == "result")
         assert result["resource_consumed"] is True
-    assert args.failed_item_ids == ({1} if outcome in {"failure", "failure-at-limit", "last-resource"} else set())
+    failed_and_continued = {"failure", "failure-at-limit", "retry-episode-local", "last-resource"}
+    assert args.failed_item_ids == ({1} if outcome in failed_and_continued else set())
 
 
 @pytest.mark.parametrize(

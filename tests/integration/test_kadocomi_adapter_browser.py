@@ -4,6 +4,7 @@ import base64
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
@@ -14,7 +15,8 @@ from playwright.async_api import Browser, Page
 
 from screenshot_crawler import cli
 from screenshot_crawler.batch import BatchExecutor, BatchPlanner, CandidateExecutionError
-from screenshot_crawler.catalog import CatalogService
+from screenshot_crawler.batch.metrics import BatchMetricsWriter
+from screenshot_crawler.catalog import CatalogService, ItemInput, SourceInput, SourceTargetInput
 from screenshot_crawler.catalog.service import now_jst
 from screenshot_crawler.core.errors import (
     PageChangeTimeoutError,
@@ -188,7 +190,8 @@ def _reader_html(
         "content_first_final_pr_bridge_no_recommendation", "beginning_end_final_pr_bridge",
         "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
         "content_first_pr_pair_end_bridge",
-        "direct_first_pr_pair_bridge", "direct_first_pr_pair_bridge_single", "paired_first_pr_pair_bridge",
+        "direct_first_pr_pair_bridge", "direct_first_pr_pair_bridge_single",
+        "direct_first_pr_pair_bridge_with_recommendation", "paired_first_pr_pair_bridge",
     }:
         content_first_bridge = reader_layout.startswith("content_first_final_pr_bridge")
         beginning_end_bridge = reader_layout == "beginning_end_final_pr_bridge"
@@ -231,6 +234,17 @@ def _reader_html(
             final_singleton and not beginning_end_bridge and not reader_layout.endswith("_no_recommendation")
         ):
             pages.append({"images": [], "end_numbers": ["1", "2"]} if reader_layout.endswith("double_end") else {"images": [], "trailing": True})
+        if reader_layout == "direct_first_pr_pair_bridge_with_recommendation":
+            pages.append({"images": [], "trailing": True})
+            if final_pr_fault == "secondary_missing":
+                pages[-1]["trailing"] = False
+            elif final_pr_fault == "secondary_wrong_owner":
+                pages[-1]["trailing"] = False
+                pages[-2]["trailing"] = True
+            elif final_pr_fault == "secondary_wrong_number":
+                pages[-1]["secondary_number"] = 'data-n="1"'
+            elif final_pr_fault == "content_at_recommendation":
+                pages[-1]["images"] = [0]
         pr_rows = [i for i, row in enumerate(pages) if row.get("pr_numbers")]
         if final_pr_fault == "missing_pr":
             pages[pr_rows[0]]["pr_numbers"].pop()
@@ -1262,6 +1276,7 @@ async def test_kadocomi_updated_reader_rejects_unknown_or_ambiguous_dom(
         "direct_first_pr_pair_recommendation",
         "direct_first_pr_pair_bridge",
         "direct_first_pr_pair_bridge_single",
+        "direct_first_pr_pair_bridge_with_recommendation",
         "paired_first_pr_pair_bridge",
     ]
 )
@@ -1315,6 +1330,7 @@ async def test_kadocomi_runner_captures_right_to_left_spread_and_requires_explic
         "direct_first_pr_pair_recommendation": 6,
         "direct_first_pr_pair_bridge": 5,
         "direct_first_pr_pair_bridge_single": 1,
+        "direct_first_pr_pair_bridge_with_recommendation": 19,
         "paired_first_pr_pair_bridge": 4,
     }[reader_layout]
     images = _fixture_images(image_count)
@@ -1478,6 +1494,15 @@ async def test_kadocomi_runner_captures_right_to_left_spread_and_requires_explic
         assert [len(r["contentSlots"]) for r in final_snapshot["slideRows"]] == [0, 2, 2, 2, 2, 0, 0, 0]
         assert await browser_page.evaluate("window.__beginningKeyCount") == 1
         assert await browser_page.evaluate("window.__sequenceKeyCounts") == {"5": 1}
+    elif reader_layout == "direct_first_pr_pair_bridge_with_recommendation":
+        assert adapter._reader_layout == "direct_first_pr_pair_bridge"
+        assert final_snapshot["activeIndex"] == 12
+        assert final_snapshot["markerSlideIndexes"] == [11, 12, 12]
+        assert final_snapshot["markerNumbers"] == ["2", "1", "2"]
+        assert final_snapshot["secondaryEndMarkerSlideIndexes"] == [13]
+        assert [len(r["contentSlots"]) for r in final_snapshot["slideRows"]] == [1, *([2] * 9), 0, 0, 0, 0]
+        assert final_snapshot["slideRows"][13]["active"] is False
+        assert await browser_page.evaluate("window.__sequenceKeyCounts") == {"10": 1, "11": 1}
     elif reader_layout == "content_first_pr_pair_end_bridge":
         assert adapter._reader_layout == reader_layout
         assert final_snapshot["activeIndex"] == 6
@@ -2377,6 +2402,10 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
             "secondary_missing", "secondary_duplicate", "secondary_wrong_owner",
             "secondary_wrong_number", "secondary_outside", "final_missing", "final_pair", "duplicate_main",
         )],
+        *[f"sequence_direct_first_pr_pair_bridge_with_recommendation_{fault}" for fault in (
+            "secondary_missing", "secondary_wrong_owner", "secondary_wrong_number",
+            "content_at_recommendation", "extra_slide", "second_skip",
+        )],
         *[f"sequence_content_first_final_pr_bridge_{fault}" for fault in (
             "first_end_missing", "first_end_wrong_owner", "wrong_end", "wrong_owner",
             "secondary_missing", "final_pair", "content_at_bridge",
@@ -2522,6 +2551,7 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
             "content_first_final_pr_bridge_no_recommendation", "content_first_final_pr_bridge",
             "beginning_end_final_pr_bridge", "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
             "content_first_pr_pair_end_bridge",
+            "direct_first_pr_pair_bridge_with_recommendation",
             "direct_first_pr_pair_bridge", "paired_first_pr_pair_bridge",
         ) if failure.startswith(f"sequence_{name}_"))
         suffix = failure.removeprefix(f"sequence_{layout}_")
@@ -2782,26 +2812,95 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
     assert main_document_urls == expected_navigation_paths
 
 
-async def test_kadocomi_initial_inventory_failure_writes_shape_diagnostics(
-    browser_page: Page, tmp_path: Path
+@pytest.mark.parametrize("failure", ["inventory", "dialog", "cleanup"])
+async def test_kadocomi_batch_isolates_verified_episode_inventory_failure(
+    browser_page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
-    await _install_reader_routes(
-        browser_page, _fixture_images(6),
-        reader_layout="direct_first_final_pr_bridge_secondary_end", reader_build="20261118",
-        final_pr_fault="wrong_number",
+    catalog, _, first, executor, _ = await _seed_kadocomi_batch_candidate(
+        browser_page, tmp_path, monkeypatch,
     )
-    with pytest.raises(UnknownPageStateError, match="inventory="):
-        await CrawlerRunner(RunConfig(
-            site="kadocomi", source_url=EPISODE_URL, access_strategy="direct",
-            output_dir=tmp_path / "o", diagnostics_dir=tmp_path / "d",
-        )).run(browser_page, KadocomiAdapter())
-    details = json.loads((tmp_path / "d" / "metadata.json").read_text(encoding="utf-8"))
+    later_item = catalog.create_item(ItemInput(order_label="999", order_key="999"), work_id=first.work_id)
+    later_episode = "KC_0049150009900011_E"
+    later_url = f"{WORK_URL}/episodes/{later_episode}"
+    later_source = catalog.create_source(
+        SourceInput("kadocomi", f"{WORK_ID}:{later_episode}", discovery_key=first.discovery_key,
+                    available=True, access_mode="free"), item_id=later_item.id,
+    )
+    catalog.create_source_target(SourceTargetInput("web", later_url), source_id=later_source.id)
+    plan = BatchPlanner(
+        catalog, executor.policies, watchlist=WatchlistService(tmp_path / "watchlist.yaml"),
+    ).plan(site="kadocomi")
+    assert [entry.item_id for entry in plan.candidates] == [first.item_id, later_item.id]
+
+    pages = []
+
+    class Session:
+        async def new_page(self):
+            page = await browser_page.context.new_page()
+            pages.append(page)
+            if len(pages) == 1:
+                await _install_reader_routes(
+                    page, _fixture_images(6), reader_layout="direct_first_final_pr_bridge_secondary_end",
+                    reader_build="20261118", final_pr_fault="wrong_number" if failure != "dialog" else None,
+                    metadata_fault="dialog" if failure == "dialog" else None,
+                )
+            else:
+                await _install_reader_routes(page, _fixture_images(3))
+            return page
+
+        async def close_page(self, page):
+            if failure != "cleanup":
+                await page.close()
+
+    args = SimpleNamespace(
+        output_root=tmp_path / "o", library_dir=tmp_path / "library", max_pages=10,
+        max_same_content=3, failed_item_ids=set(),
+    )
+    metrics = BatchMetricsWriter(tmp_path / "m", site="kadocomi")
+    try:
+        operation = cli._execute_batch_candidates(
+            args, Session(), executor, plan.candidates, phase="fixture", metrics=metrics,
+            inter_candidate_delay_ms=0,
+        )
+        if failure == "inventory":
+            assert await operation == (2, True)
+            assert args.failed_item_ids == {first.item_id} and len(pages) == 2
+            assert catalog.get_item(later_item.id).status == "completed"
+            with ZipFile(catalog.list_artifacts(item_id=later_item.id)[0].locator) as archive:
+                assert [archive.read(name) for name in archive.namelist()] == _fixture_images(3)
+        else:
+            with pytest.raises(CandidateExecutionError) as caught:
+                await operation
+            assert type(caught.value.__cause__) is UnknownPageStateError
+            assert args.failed_item_ids == set() and len(pages) == 1
+            assert catalog.list_crawl_runs(item_id=later_item.id) == []
+        metrics.finish()
+    finally:
+        metrics.close()
+        for page in pages:
+            if not page.is_closed():
+                await page.close()
+
+    first_runs = catalog.list_crawl_runs(item_id=first.item_id)
+    assert len(first_runs) == 1 and first_runs[0].status == "failed"
+    assert catalog.get_item(first.item_id).status == "pending"
+    assert catalog.list_artifacts(item_id=first.item_id) == []
+    rows = [json.loads(line) for line in metrics.path.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["retry_count"] == 0 and rows[-1]["candidates_failed"] == 1
+    recorded = next(row for row in rows if row.get("result") == "failed")
+    assert recorded["crawl_run_id"] == first_runs[0].id
+    if failure == "dialog":
+        assert recorded["error_type"] == "UnknownPageStateError"
+        return
+    assert recorded["error_type"] == "UnknownPageStateError"
+    diagnostics = Path(recorded["diagnostics_dir"])
+    details = json.loads((diagnostics / "metadata.json").read_text(encoding="utf-8"))
     diagnostic = details["adapter_debug"]["kadocomi_capture"]
     assert diagnostic["mode"] == "initial_inventory_failed"
     assert diagnostic["inventory"]["content_counts"] == [1, 2, 2, 1, 0, 0]
     assert diagnostic["inventory"]["pr"] == [["?", 3], ["1", 4]]
     assert details["saved_pages"] == 0
-    assert "inventory=" in (tmp_path / "d" / "error.txt").read_text(encoding="utf-8")
+    assert "inventory=" in (diagnostics / "error.txt").read_text(encoding="utf-8")
 
 
 async def test_kadocomi_adapter_rejects_auto_quota_and_locator_fallback(browser_page: Page) -> None:

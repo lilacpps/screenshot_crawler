@@ -120,6 +120,12 @@ candidate counts and --limit count once. See [shared current behavior](00_core.m
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
+episode for the current run after recording the failure and closing the Page.
+The current viewer URL must identify the selected episode and show a body canvas
+in the existing viewer, with no visible ticket or purchase control or access prompt.
+This check is covered by a local browser fixture.
+
 ## Premium / いつでもチケット (2026-11-21)
 
 Status: **IMPLEMENTED / TARGETED VERIFIED / BOUNDED LIVE VERIFIED**.

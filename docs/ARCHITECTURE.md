@@ -19,6 +19,11 @@ A final eligible timeout after confirmed Page cleanup and failure recording
 excludes that Item from the remaining phases of the current Batch or GUI job.
 The planner applies the exclusion before resource allocation. Metrics and job
 events retain both attempts and the failed candidate result while later sites run.
+After a direct acquisition `UnknownPageStateError`, BatchExecutor runs a bounded
+read-only adapter check of the current episode, body, and access surface. This
+uses no capture or navigation proof for the failed episode. The CLI/GUI loop
+closes the Page and uses the same run-local exclusion, pacing, and failed result
+as an exhausted timeout, without scheduling another attempt.
 
 ## Resource-specific grant expiry (2026-11-21)
 
@@ -828,6 +833,7 @@ site固有の作品一覧・話一覧・access状態の観測だけを担当す�
 - archive pathはItemへ置かずArtifact locatorへ保存する
 - crawl、viewer、packaging、Catalog persistenceの失敗時はitemをcompletedにせず、quota stateは保持する
 - 取得attemptごとに一意なrun directoryを使う。通常Batchの取得timeoutは安全なdirect再検証後に1回だけ再試行する。両試行とも対象timeoutで、Page終了と失敗履歴を確認できた場合はそのItemを除外して後続へ進む
+- 非消費direct取得中の `UnknownPageStateError` は、現在話・表示本文・アクセスゲート不在を読み取り確認し、Page終了と失敗履歴を確認できた場合に後続へ進む
 - 現行Web Executorは`backend=web` targetだけを実行し、`target_id / backend / target_key / locator`を保持する
 - `locator`を既存`RunConfig.source_url`へ変換し、実行直前にtarget identity/stateを再検証する
 - Adapterはbody/URLを含めないtyped access-attempt observationを、同期sinkへ消費可能操作前に報告できる。Executorは現在candidateのsite/source/resource identityを検証し、durable sinkが失敗したら操作前に停止する

@@ -109,20 +109,32 @@ retry continues the Batch. If both attempts end in eligible acquisition timeouts
 both Pages close, and both failed CrawlRuns are recorded, keep the Item pending
 and continue to later candidates and sites. The Item stays excluded for the
 current Batch or GUI job, including later resource passes. Retry unavailability
-and failures outside this boundary stop the Batch. Expected first-attempt
+and failures outside this boundary stop the Batch, apart from the verified
+readable-viewer UNKNOWN case below. Expected first-attempt
 unavailability keeps its existing skip behavior.
 Grant-only, Discovery and manual single-URL crawl do not acquire this retry loop.
 
 Only an exact PageChangeTimeoutError, Playwright TimeoutError or built-in TimeoutError
-raised while CrawlerRunner.run is active is eligible. Unknown states, native-proof
-or capture-unavailable errors, guard limits, entry-not-attempted/auth signals,
-configuration/identity/output failures and packaging/finalization failures stop
-without replay. Failure recording or consumption-persistence errors also prohibit
+raised while CrawlerRunner.run is active is eligible for retry. UNKNOWN never
+replays. Access stops, capture-unavailable errors, guard limits, entry-not-attempted/auth signals,
+configuration/output failures and packaging/finalization failures stop.
+Failure recording or consumption-persistence errors also prohibit
 retry. AccessGuard 403/429/challenge/CAPTCHA and operator cancellation stop immediately;
 a fatal rejection observed during timeout diagnostics/cleanup takes precedence.
 The shared repeated-content guard raises SameContentExceededError (a subtype
 of PageChangeTimeoutError), so it cannot be mistaken for a retryable timeout.
 Existing relevant-host rules and Adapter-internal bounded retries remain authoritative.
+
+For `UnknownPageStateError` during non-consuming direct acquisition,
+BatchExecutor requires a failed CrawlRun and a bounded read-only adapter check
+of the exact current episode, its visible body, and absence of access gates.
+All 14 registered Batch site adapters compare the current reader with the
+selected source and check visible body and access gates. Capture readiness,
+next links, page turns, and END are outside this check. A site without positive
+reader proof cannot use this continuation. The shared loop confirms Page closure,
+keeps the Item pending, records the failure in the existing JSONL, and continues
+to later candidates and sites without another attempt on the failed Item.
+Access stops, unproven viewer state, Catalog failures and interruption still stop.
 
 After successful bounded Page cleanup, Executor revalidates the exact target and
 current Site Policy. Only eligible non-consuming direct access can be retried.
@@ -3324,7 +3336,7 @@ Phase 5AのBatch Plannerは `pending` itemだけを対象にし、completed / un
 
 Manga ONE Policyはsite-wide local quotaを4枠、09:00/21:00 JSTのhalf-open window、24時間grantとして扱う。current window内の`quota_started_at`だけを数え、active grant（`access_granted_until > now`）はdirectでslotを減らさない。quota candidateはplanner内だけで仮予約し、Catalogは変更しない。手動・外部clientの実消費はCatalogから観測できない。
 
-CLIは `batch plan --site mangaone --catalog catalog.sqlite` と `batch run --site mangaone --catalog catalog.sqlite` を提供する。`batch plan`はread-onlyで、`batch run`はcandidateをsequentialに実行し、quota stateをCrawler開始直前に保存し、crawl + packaging成功後だけcompletedを更新する。`--limit N`は取得枠をN件に制限する。再試行まで対象timeoutで失敗して続行できる場合は、そのItemを一話分の失敗として記録して後続へ進む。
+CLIは `batch plan --site mangaone --catalog catalog.sqlite` と `batch run --site mangaone --catalog catalog.sqlite` を提供する。`batch plan`はread-onlyで、`batch run`はcandidateをsequentialに実行し、quota stateをCrawler開始直前に保存し、crawl + packaging成功後だけcompletedを更新する。`--limit N`は取得枠をN件に制限する。続行条件を満たす取得失敗は、そのItemを一話分の失敗として記録して後続へ進む。
 
 BookWalker Discoveryはseries listから商品URLを列挙し、商品ページのreader controlを観測してCatalogへ反映する。BookWalker Site Policyはsite-wide 1 quota / 05:00 JST half-open windowを評価し、`access_granted_until`をdirect判定に使わない。Batch Executorはquota candidateの`quota_started_at`をCrawler開始前に保存し、`access_granted_until=NULL`を許容する。同一window内の失敗はrefundせず、Executorの現在Catalog再検証で同一candidateをCrawlerへ再投入しない。Manga ONEの24時間grant挙動は維持する。実サイトquota clickは自動検証していない。
 
@@ -3478,7 +3490,7 @@ diagnostics_dir = <run directory>/diagnostics
 ```
 
 実行はsequential。通常Batchの取得timeoutは先頭のsingle-retry契約に従い1回だけ再試行し、
-両試行とも対象timeoutで、Page終了と失敗履歴を確認できた場合は後続へ進む。candidate validation後、Crawler開始前に
+両試行とも対象timeoutか、非消費direct取得中の確認済み話単位UNKNOWNで、Page終了と失敗履歴を確認できた場合は後続へ進む。candidate validation後、Crawler開始前に
 `CrawlRun(running)`を作成する。quota candidateだけはその後に`record_quota_access()`を呼び、
 Policyの`access_grant_until()`で計算したgrantを保存する。direct candidateはquota stateを
 変更しない。保存後にcrawl、viewer、packagingが失敗してもquota stateはrefundしない。
@@ -3642,9 +3654,9 @@ is **AUTOMATED VERIFIED / LIVE PARTIAL**.
 
 Batch site-operation errors are represented as candidate-scoped failures.
 Eligible normal acquisition timeouts receive the single retry described above;
-two eligible timeouts can leave the Item pending and allow later candidates
-once both Pages close and both failures are recorded. Other final errors stop
-the Batch after candidate cleanup. The
+two eligible timeouts or `UnknownPageStateError` with a confirmed readable viewer can
+leave the Item pending and allow later candidates once Page closure and failed
+CrawlRuns are confirmed. Other final errors stop the Batch after cleanup. The
 original underlying error type and message remain in the CrawlRun and metrics.
 Expected cooldown/resource-unavailable outcomes continue as skips. AccessGuard
 stops and Catalog/configuration errors remain Batch-fatal.

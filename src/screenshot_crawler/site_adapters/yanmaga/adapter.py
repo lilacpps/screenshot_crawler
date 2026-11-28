@@ -1547,6 +1547,27 @@ class YanmagaAdapter(SiteAdapter):
         if current != expected:
             raise UnknownPageStateError("Yanmaga redirected outside the requested viewer episode")
 
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        if (
+            source_url != self._source_url
+            or self._first_free_release_state not in {"not_attempted", "persisted"}
+        ):
+            return False
+        self._validate_viewer_route(page)
+        raw = await page.main_frame.evaluate(_read_snapshot_js())
+        self._validate_viewer_route(page)
+        if (
+            not isinstance(raw, dict) or raw.get("accessGateVisible") is not False
+            or raw.get("pageContainerCount") != 1
+        ):
+            return False
+        body = raw.get("bodyPages")
+        return isinstance(body, list) and any(
+            isinstance(row, dict) and row.get("visible") is True
+            and isinstance(row.get("id"), str) and _PAGE_ID.fullmatch(row["id"])
+            for row in body
+        )
+
     async def _read_snapshot(self, page: Page) -> _ReaderSnapshot | None:
         try:
             raw = await page.main_frame.evaluate(_read_snapshot_js())

@@ -6,12 +6,14 @@ import io
 import json
 import zipfile
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import quote, unquote, urlsplit
 
 import pytest
 from PIL import Image
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from screenshot_crawler import cli
 from screenshot_crawler.batch import (
     BatchExecutionError,
     BatchExecutor,
@@ -2867,27 +2869,63 @@ async def test_yanmaga_runner_fails_closed_on_unproven_reader_state(
         assert not any(urlsplit(url).path == urlsplit(WORK_URL).path for url in requested)
 
 
-@pytest.mark.parametrize("mutation", ["missing_work", "foreign_detail", "duplicate_title", "foreign_next"])
-async def test_yanmaga_direct_entry_rejects_unbound_reader_metadata(
+@pytest.mark.parametrize("mutation", [
+    "missing_work", "foreign_detail", "duplicate_title", "foreign_next", "missing_next_href",
+    "missing_next_href_with_gate", "missing_next_href_without_body", "unowned_next", "foreign_viewer",
+])
+async def test_yanmaga_batch_continues_when_current_episode_is_readable_after_unknown(
     browser_page, tmp_path, monkeypatch, mutation
 ) -> None:
-    requested = await _set_routes(browser_page, monkeypatch)
-    adapter = YanmagaAdapter()
-    read = adapter._read_viewer_metadata
+    requested = await _set_routes(
+        browser_page, monkeypatch, access_gate=mutation == "missing_next_href_with_gate",
+        wrong_route=mutation == "foreign_viewer",
+    )
+    read = YanmagaAdapter._read_viewer_metadata
 
-    async def drift(page):
+    async def drift(adapter, page):
         await page.evaluate("""mutation => {
           if(mutation==='missing_work')document.querySelector('#menu_header_parent_title').remove();
           if(mutation==='foreign_detail')document.querySelector('#detail_story').href='https://example.invalid/work';
           if(mutation==='duplicate_title')document.querySelector('#menu_header_tittle').after(document.querySelector('#menu_header_tittle').cloneNode(true));
           if(mutation==='foreign_next')document.querySelector('#next_story').href='https://example.invalid/next';
+          if(mutation.startsWith('missing_next_href'))document.querySelector('#next_story').removeAttribute('href');
+          if(mutation==='missing_next_href_without_body')document.querySelectorAll('[id^="content-p"]').forEach(node => node.remove());
+          if(mutation==='unowned_next')document.body.append(document.querySelector('#next_story'));
         }""",mutation)
-        await read(page)
+        await read(adapter, page)
 
-    monkeypatch.setattr(adapter, '_read_viewer_metadata', drift)
+    monkeypatch.setattr(YanmagaAdapter, '_read_viewer_metadata', drift)
     monkeypatch.setattr(adapter_module, 'PAGE_CHANGE_TIMEOUT_MS', 200)
-    with pytest.raises((UnknownPageStateError, PlaywrightTimeoutError)):
-        await CrawlerRunner(_config(tmp_path)).run(browser_page,adapter)
+    catalog, policies, adapters, candidate, item, _source, _target, watchlist = _seed_batch_candidate(tmp_path)
+    executor = BatchExecutor(catalog, policies, adapters, watchlist=watchlist)
+    args = SimpleNamespace(
+        output_root=tmp_path / "o", library_dir=tmp_path / "library", max_pages=8,
+        max_same_content=2, failed_item_ids=set(),
+    )
+
+    class Session:
+        async def new_page(self):
+            assert not browser_page.is_closed()
+            return browser_page
+
+        async def close_page(self, page):
+            await page.close()
+
+    operation = cli._execute_batch_candidates(
+        args, Session(), executor, [candidate], phase="fixture", inter_candidate_delay_ms=0,
+    )
+    if mutation not in {"missing_next_href_with_gate", "missing_next_href_without_body", "foreign_viewer"}:
+        assert await operation == (1, True)
+        assert args.failed_item_ids == {item.id}
+    else:
+        with pytest.raises(CandidateExecutionError) as caught:
+            await operation
+        assert args.failed_item_ids == set()
+        assert type(caught.value.__cause__) is UnknownPageStateError
+    runs = catalog.list_crawl_runs(item_id=item.id)
+    assert [run.error_type for run in runs] == ["UnknownPageStateError"]
+    assert catalog.get_item(item.id).status == "pending"
+    assert catalog.list_artifacts(item_id=item.id) == []
     assert not any(urlsplit(url).path == urlsplit(WORK_URL).path for url in requested)
     assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1
 

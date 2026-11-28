@@ -38,19 +38,29 @@ to be recorded. Leave the Item pending, keep its failed candidate result, and
 continue to later eligible candidates and sites. Exclude that Item for the rest
 of the current Batch, including existing resource passes and later sites in the
 same GUI job. A retry that becomes unavailable or fails outside this gate stops
-the Batch. Expected first-attempt unavailability keeps its existing skip behavior.
+the Batch, subject to the readable-viewer UNKNOWN rule below. Expected first-attempt
+unavailability keeps its existing skip behavior.
 Grant-only, Discovery and manual single-URL crawl do not acquire this retry loop.
 
 Only an exact PageChangeTimeoutError, Playwright TimeoutError or built-in TimeoutError
-raised while CrawlerRunner.run is active is eligible. Unknown states, native-proof
-or capture-unavailable errors, guard limits, entry-not-attempted/auth signals,
-configuration/identity/output failures and packaging/finalization failures stop
-without replay. Failure recording or consumption-persistence errors also prohibit
+raised while CrawlerRunner.run is active is eligible for retry. UNKNOWN never
+replays. Access stops, capture-unavailable errors, guard limits, entry-not-attempted/auth
+signals, configuration/output failures and packaging/finalization failures stop.
+Failure recording or consumption-persistence errors also prohibit
 retry. AccessGuard 403/429/challenge/CAPTCHA and operator cancellation stop immediately;
 a fatal rejection observed during timeout diagnostics/cleanup takes precedence.
 The shared repeated-content guard raises SameContentExceededError (a subtype
 of PageChangeTimeoutError), so it cannot be mistaken for a retryable timeout.
 Existing relevant-host rules and Adapter-internal bounded retries remain authoritative.
+
+For `UnknownPageStateError` during non-consuming direct acquisition, the adapter's
+bounded read-only check must confirm the exact episode, visible body, and absence
+of access gates. Every registered Batch site supplies this check. Page turns, END
+proof, and capture readiness are outside this check.
+Keep that Item pending, record the failure, and continue once all attempted Pages
+close and failed CrawlRuns are recorded. Exclude the Item for the current run.
+Unproven viewer state, access rejection, uncertain consumption, open Pages,
+recording failures, and interruption stop the Batch.
 
 After successful bounded Page cleanup, Executor revalidates the exact target and
 current Site Policy. Only eligible non-consuming direct access can be retried.
@@ -2483,7 +2493,7 @@ GUIの複数サイト実行では、最大件数を各サイトへ独立に適�
 `--limit`として渡し、先行サイトのcandidate開始数・成功数を後続サイトの枠から引かない。
 通常Batchは取得スロット、Grant-onlyは試行数というサイト内の意味を維持し、
 同サイトの複数resource passでは従来どおり一つの上限を共有する。0（GUI）は無制限。
-通常Batchで続行可能な取得timeoutは後続サイトへ進む。Batchを停止するエラーと中断では後続サイトを開始しない。
+通常Batchでは、続行条件を満たす一話に閉じた取得失敗を記録して後続サイトへ進む。Batchを停止するエラーと中断では後続サイトを開始しない。
 
 名称は実装時に既存CLIとの整合を確認するが、最低限のcapabilityは次とする。
 

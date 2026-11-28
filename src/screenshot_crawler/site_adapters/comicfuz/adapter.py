@@ -59,6 +59,7 @@ from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
     parse_rental_expiry,
     read_native_ticket_snapshot,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 from screenshot_crawler.watchlist.models import WatchlistTarget
 
 _COMPOSITE_ID = re.compile(r"^(?P<work>[0-9]+):(?P<chapter>[0-9]+)$")
@@ -936,6 +937,17 @@ class ComicFuzAdapter(SiteAdapter):
         }
 
     @_cleanup_observer_on_failure
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_comicfuz_episode_url(source_url)
+        if (
+            expected is None or expected != self._chapter_id
+            or not self._body_page_indices or not await self._reader_route_is_target(page)
+        ):
+            return False
+        selector = ",".join(f'{self.page_selector}[alt="page_{index}"]' for index in self._body_page_indices)
+        return await has_visible_reader_body(page, viewer_url, selector)
+
     async def detect_state(self, page: Page) -> PageState:
         self._assert_direct_rental_guard_healthy()
         if not await self._reader_route_is_target(page):

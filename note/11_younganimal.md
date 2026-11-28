@@ -62,6 +62,12 @@ candidate counts and --limit count once. See [shared current behavior](00_core.m
 Adapter navigation/capture proof is unchanged. Local synthetic/browser coverage
 is available; no new real-site retry verification was performed.
 
+For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
+episode for the current run after recording the failure and closing the Page.
+The current route and reader header must identify the selected episode and work.
+A visible body canvas and no visible access gate allow the skip.
+This check is covered by a local browser fixture.
+
 ## Premium extension (2026-11-21, implemented and bounded live verified)
 
 `premium_ticket` is the account-wide resource. Current native labels are

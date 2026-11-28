@@ -14,6 +14,9 @@ is cancelled. A retry success is one completed candidate, zero failed candidates
 If the retry also ends in an eligible acquisition timeout, continue with later
 candidates after confirming both Pages closed and both CrawlRuns were recorded.
 Keep the final candidate failed and preserve any earlier resource-pass stop.
+For `UnknownPageStateError` during non-consuming direct access, apply the same
+failed result, cleanup, and pacing when the current episode and visible body
+are verified without access gates. It schedules no further attempt.
 
 ## 1. Status
 
@@ -828,8 +831,10 @@ Not part of this work:
 ## 14. Candidate failure and operator interruption
 
 A normal Batch continues after the second eligible acquisition timeout only
-when both failed CrawlRuns are recorded and both Pages closed. Other failures
-stop the surrounding sequential Batch after cleanup. The original exception
+when both failed CrawlRuns are recorded and both Pages closed. It also continues
+after `UnknownPageStateError` during non-consuming direct acquisition when the
+viewer remains readable and all attempted Pages close and failed CrawlRuns are recorded.
+Other failures stop the surrounding sequential Batch after cleanup. The original exception
 type and message remain in candidate metrics and CrawlRun records. Expected
 resource-unavailable and local cooldown outcomes remain skips and may continue
 within the explicit resource pass.

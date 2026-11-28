@@ -284,6 +284,12 @@ class SiteAdapter(ABC):
     async def detect_state(self, page: Page) -> PageState:
         """Classify the currently visible screen."""
 
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        """Read-only check for the exact episode, visible body, and absence of access gates."""
+
+        del page, source_url
+        return False
+
     @abstractmethod
     async def get_capture_target(self, page: Page) -> Locator:
         """Return the locator whose rendered pixels should be saved for CONTENT."""

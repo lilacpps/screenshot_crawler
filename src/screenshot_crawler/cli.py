@@ -2844,11 +2844,16 @@ async def _execute_normal_candidate_with_retry(
                         if failure is None:
                             raise
                         cleanup_ok = False
-            if attempt == 2:
+            if attempt == 2 or failure.unknown_page_state:
                 _execution_checkpoint(args)
+                # Diagnostics can preserve the original error after task cancellation.
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise asyncio.CancelledError
                 failure.stop_resource_pass = stop_resource_pass
                 failure.can_continue_batch = (
-                    failure.retryable and first_attempt_closed_and_recorded
+                    (failure.unknown_page_state or failure.retryable)
+                    and (attempt == 1 or first_attempt_closed_and_recorded)
                     and failure.crawl_run_id is not None and page_closed
                     and failure.access_stop is None
                     and active.access_strategy == "direct"

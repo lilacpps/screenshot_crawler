@@ -1873,23 +1873,27 @@ async def test_quota_state_is_persisted_before_crawl_and_granted_for_24_hours(
 
 
 @pytest.mark.parametrize(
-    ("error_type", "during_package", "retryable"),
+    ("error_type", "stage", "retryable"),
     [
-        (PageChangeTimeoutError, False, True),
-        (PlaywrightTimeoutError, False, True),
-        (TimeoutError, False, True),
-        (UnknownPageStateError, False, False),
-        (CaptureUnavailableError, False, False),
-        (MaxPagesExceededError, False, False),
-        (SameContentExceededError, False, False),
-        (AccessEntryNotAttemptedError, False, False),
-        (RuntimeError, False, False),
-        (OSError, False, False),
-        (PageChangeTimeoutError, True, False),
+        (PageChangeTimeoutError, "crawl", True),
+        (PlaywrightTimeoutError, "crawl", True),
+        (TimeoutError, "crawl", True),
+        (UnknownPageStateError, "crawl", False),
+        (UnknownPageStateError, "unreadable", False),
+        (UnknownPageStateError, "package", False),
+        (UnknownPageStateError, "recording_failure", False),
+        (CaptureUnavailableError, "crawl", False),
+        (MaxPagesExceededError, "crawl", False),
+        (SameContentExceededError, "crawl", False),
+        (AccessEntryNotAttemptedError, "crawl", False),
+        (RuntimeError, "crawl", False),
+        (OSError, "crawl", False),
+        (PageChangeTimeoutError, "package", False),
     ],
 )
 async def test_candidate_retry_requires_a_crawl_timeout(
-    tmp_path: Path, error_type: type[Exception], during_package: bool, retryable: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[Exception],
+    stage: str, retryable: bool,
 ) -> None:
     service = CatalogService(tmp_path / "catalog.sqlite")
     candidate = add_candidate(service, access_mode="free")
@@ -1897,12 +1901,23 @@ async def test_candidate_retry_requires_a_crawl_timeout(
 
     class Runner:
         async def run(self, page, adapter):
-            if not during_package:
-                raise error_type("synthetic timeout or guard")
+            if stage != "package":
+                raise error_type("synthetic acquisition failure")
             return RunResult((), PageState.END, "end")
 
     def package(*args, **kwargs):
         raise error_type("package failure")
+
+    def fail_to_record(*args, **kwargs):
+        raise OSError("could not write failure record")
+
+    async def readable_episode(_adapter, _page, *, source_url):
+        assert source_url == candidate.locator
+        return stage != "unreadable"
+
+    monkeypatch.setattr(FakeAdapter, "has_readable_current_episode", readable_episode, raising=False)
+    if stage == "recording_failure":
+        monkeypatch.setattr(service, "mark_crawl_run_failed", fail_to_record)
 
     executor.runner_factory = lambda config: Runner()
     executor.package_function = package
@@ -1910,6 +1925,7 @@ async def test_candidate_retry_requires_a_crawl_timeout(
         await executor.execute_candidate(object(), candidate, output_root=tmp_path / "batch", now=NOW)
     failure = raised.value
     assert failure.retryable is retryable
+    assert failure.unknown_page_state is (error_type is UnknownPageStateError and stage == "crawl")
     assert failure.crawl_run_id == service.list_crawl_runs()[0].id
     assert failure.diagnostics_dir.parent.parent == tmp_path / "batch" / candidate.site
     retry = executor.prepare_retry_candidate(candidate, failure, now=NOW)

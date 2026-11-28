@@ -9,6 +9,10 @@ are saved, leave the Item pending and continue with later candidates. Explicit
 access rejection and safety/rights uncertainty stop immediately. Grant-only and
 BookWalker quota/resume retain their no-auto-retry rules. Yanmaga entry replay
 remains prohibited by its Site Policy.
+During non-consuming direct acquisition, `UnknownPageStateError` also leaves
+the Item pending and permits later candidates after Page cleanup and failure
+recording, provided a read-only check confirms the exact episode, visible body,
+and absence of access gates. The failed episode receives no further attempt.
 Candidate counts and --limit count the logical target once; CrawlRuns retain both
 attempts. The complete contract is in docs/DISCOVERY_AND_BATCH.md, "Normal Batch
 single retry". This does not change Adapter navigation algorithms or capture proof.

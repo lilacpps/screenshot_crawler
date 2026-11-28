@@ -103,6 +103,12 @@ contract is defined in `docs/DISCOVERY_AND_BATCH.md`. Local merge validation is
 tracked in [PROGRESS.md](../runbooks/herosweb-free/PROGRESS.md); post-merge live
 verification has not been performed.
 
+For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
+episode for the current run after recording the failure and closing the Page.
+The route and reader header must identify the selected episode and work, with a
+visible body canvas and no visible charge or login gate. A local browser fixture
+covers this check.
+
 ## Manual Viewer and capture (Phase 03)
 
 `HeroswebAdapter` supports only `auto` and `direct`. It rejects quota/resource

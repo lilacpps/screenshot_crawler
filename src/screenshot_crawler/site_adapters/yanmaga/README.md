@@ -16,6 +16,11 @@ never opens the work listing, expands More, or invokes Full Discovery. The
 reader's unique menu title fields and same-work `detail_story` link supply
 Adapter metadata; Batch's explicit Catalog metadata retains its normal priority.
 
+After `UnknownPageStateError` during direct acquisition, normal Batch can check
+the exact current viewer, visible body, absence of access gates,
+and known first-free entry state. It records the failure and advances after
+Page closure. This check is independent of next links and terminal proof.
+
 A public episode GET may itself start first-free rental. This is an intentional
 entry operation, including for manual `auto`/`direct`. The Adapter never retries
 that GET or selects another resource. When the exact first-free completion notice

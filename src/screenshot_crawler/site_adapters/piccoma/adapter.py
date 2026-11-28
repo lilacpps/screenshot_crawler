@@ -81,6 +81,7 @@ from screenshot_crawler.site_adapters.piccoma.native_capture import (
     target_generation_signature,
     validate_native_capture_still_current,
 )
+from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -2252,6 +2253,17 @@ class PiccomaAdapter(SiteAdapter):
         # became free or already granted after planning, initialize records any
         # fresh grant and returns a no-action skip before opening the viewer.
         await self.initialize(page)
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        viewer_url = page.url
+        expected = parse_piccoma_viewer_url(source_url)
+        if expected is None or expected != self._source_identity or not self._matches_viewer_url(page):
+            return False
+        return await has_visible_reader_body(
+            page, viewer_url,
+            '#react_PageListApp .PCM-viewer2_pageWrapper.current[id^="p"] .PCM-viewer2_canvasWrapper.loaded canvas',
+            gate_selector=RESUME_DIALOG_SELECTOR,
+        )
 
     async def detect_state(self, page: Page) -> PageState:
         if not self._matches_viewer_url(page):

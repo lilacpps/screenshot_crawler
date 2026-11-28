@@ -35,12 +35,14 @@ class CandidateExecutionError(BatchExecutionError):
         self, message: str, *, resource_consumed: bool | None = None,
         retryable: bool = False, crawl_run_id: int | None = None,
         diagnostics_dir: Path | None = None, stop_resource_pass: bool = False,
+        unknown_page_state: bool = False,
     ) -> None:
         super().__init__(message, resource_consumed=resource_consumed)
         self.retryable = retryable
         self.crawl_run_id = crawl_run_id
         self.diagnostics_dir = diagnostics_dir
         self.stop_resource_pass = stop_resource_pass
+        self.unknown_page_state = unknown_page_state
         self.can_continue_batch = False
 
 
