@@ -263,7 +263,7 @@ def _chapter_candidate(fields: tuple[_WireField, ...], expected_title_id: str) -
 def decode_zeblack_chapter_records(
     data: bytes, *, expected_title_id: str
 ) -> dict[str, ZeblackChapterV3]:
-    """Decode unique, title-correlated ChapterV3 messages from one body."""
+    """Decode unique, title-correlated ChapterV3 messages in response traversal order."""
 
     fields = parse_zeblack_protobuf_wire(data)
     records: dict[str, ZeblackChapterV3] = {}

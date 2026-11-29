@@ -9,23 +9,24 @@ from screenshot_crawler.discovery import (
     DiscoveryIncompleteError,
 )
 from screenshot_crawler.site_adapters.jumpplus.discovery import JumpPlusDiscoveryAdapter
-from screenshot_crawler.site_adapters.zeblack.discovery import ZeblackDiscoveryAdapter
+from screenshot_crawler.site_adapters.zeblack.discovery import (
+    ZEBLACK_API_HOST,
+    ZEBLACK_CHAPTER_LIST_PATH,
+    ZeblackDiscoveryAdapter,
+)
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from screenshot_crawler.watchlist.work_edit import WorkDraft
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
-def _records(site: str, ids: list[str]) -> list[DiscoveredRecord]:
+def _jumpplus_records(ids: list[str]) -> list[DiscoveredRecord]:
     return [
         DiscoveredRecord(
             item=DiscoveredItem(canonical_title="fixture", kind="episode", order_label=f"#{index + 1}"),
             source=DiscoveredSource(
                 external_id=external_id,
-                url=(
-                    f"https://shonenjumpplus.com/episode/{external_id}"
-                    if site == "jumpplus"
-                    else f"https://zebrack-comic.shueisha.co.jp/title/5123/chapter/{external_id}/viewer"
-                ),
+                url=f"https://shonenjumpplus.com/episode/{external_id}",
                 access_mode="free",
                 available=True,
                 global_display_position=len(ids) - index,
@@ -58,7 +59,7 @@ async def test_jumpplus_preview_prepare_replay_and_expiry_are_browser_backed(
     )
     assert await browser_page.locator("main[data-fixture-site='jumpplus']").count() == 1
     adapter = JumpPlusDiscoveryAdapter()
-    records = _records("jumpplus", ["300", "200", "100"])
+    records = _jumpplus_records(["300", "200", "100"])
     calls = 0
 
     async def load_complete(*_args):
@@ -89,27 +90,45 @@ async def test_jumpplus_preview_prepare_replay_and_expiry_are_browser_backed(
 
 
 async def test_zeblack_preview_prepare_replay_and_target_mismatch_fail_closed(
-    browser_page, monkeypatch
+    browser_page,
 ) -> None:
-    await browser_page.set_content(
-        '<main data-fixture-site="zeblack"><ul><li>synthetic chapter</li></ul></main>'
-    )
-    assert await browser_page.locator("main[data-fixture-site='zeblack']").count() == 1
     adapter = ZeblackDiscoveryAdapter()
-    records = _records("zeblack", ["303", "202", "101"])
+    target = _target("zeblack", DiscoveryScope(excluded_external_ids=("11",)))
+    api_url = f"https://{ZEBLACK_API_HOST}{ZEBLACK_CHAPTER_LIST_PATH}"
+    chapters = [(33, b"#7"), (11, b"Interlude"), (22, b"#1")]
+    payload = bytearray()
+    for chapter_id, label in chapters:
+        # ChapterV3 fields 1 (ID), 2 (title ID 5123), 3 (name), 7 (canComment).
+        record = bytes((0x08, chapter_id)) + b"\x10\x83\x28"
+        record += bytes((0x1A, len(label))) + label + b"\x38\x01"
+        payload.extend(bytes((0x0A, len(record))) + record)
+    rows = "".join(f'<li id="chapter{chapter_id}">{label.decode()}</li>'
+                   for chapter_id, label in chapters)
     calls = 0
 
-    async def load_listing(*_args):
+    async def serve_list(route):
         nonlocal calls
         calls += 1
-        return object(), object()
+        await route.fulfill(
+            body=f"<ul>{rows}</ul><script>fetch('{api_url}')</script>",
+            content_type="text/html",
+        )
 
-    def build_records(*_args, **_kwargs):
-        return records
+    async def serve_api(route):
+        await route.fulfill(
+            body=bytes(payload),
+            headers={"content-type": "application/protobuf", "access-control-allow-origin": "*"},
+        )
 
-    monkeypatch.setattr(adapter, "_load_listing", load_listing)
-    monkeypatch.setattr(adapter, "_build_records", build_records)
-    target = _target("zeblack", DiscoveryScope(excluded_external_ids=("202",)))
+    await browser_page.route(target.url, serve_list)
+    await browser_page.route(api_url, serve_api)
+    preview = await adapter.preview_complete_listing(browser_page, target)
+    draft = WorkDraft((target,), target.work_key)
+    draft.set_listing(preview)
+    assert [row.external_id for row in preview.rows] == ["22", "11", "33"]
+    assert [row.display_title for row in preview.rows] == ["#1", "Interlude", "#7"]
+    assert [row.site_position for row in preview.rows] == [3, 2, 1]
+
     malformed = _target("zeblack", DiscoveryScope(excluded_external_ids=("999",)))
     await adapter.prepare_exclusion_preview(browser_page, malformed)
     with pytest.raises(DiscoveryIncompleteError, match="excluded chapter"):
@@ -117,13 +136,12 @@ async def test_zeblack_preview_prepare_replay_and_target_mismatch_fail_closed(
 
     await adapter.prepare_exclusion_preview(browser_page, target)
     observed = [record async for record in adapter.iter_records(browser_page, target, "full")]
-    assert [record.source.external_id for record in observed] == ["303", "101"]
-    assert calls == 2
+    assert [record.source.external_id for record in observed] == ["22", "33"]
+    assert [record.source.global_display_position for record in observed] == [3, 1]
+    assert calls == 3
 
-    def unexpected_reload(*_args, **_kwargs):
-        raise AssertionError("expired/mismatched exclusion replay must not reread")
-
-    monkeypatch.setattr(adapter, "_load_listing", unexpected_reload)
-    mismatch = _target("zeblack", DiscoveryScope(excluded_external_ids=("101",)))
+    await adapter.prepare_exclusion_preview(browser_page, target)
+    mismatch = _target("zeblack", DiscoveryScope(excluded_external_ids=("33",)))
     with pytest.raises(DiscoveryIncompleteError, match="fresh prepared"):
         _ = [record async for record in adapter.iter_records(browser_page, mismatch, "full")]
+    assert calls == 4

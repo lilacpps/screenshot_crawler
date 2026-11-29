@@ -1113,10 +1113,13 @@ Zeblack Discovery is implemented for the strict chapter-list target
 The adapter captures the page-triggered
 `https://api2.zebrack-comic.com/api/v3/title_chapter_list` protobuf response,
 decodes title-correlated `ChapterV3` records, and requires an exact,
-duplicate-free bidirectional match with DOM `id="chapter{chapter_id}"` rows.
-The DOM provides identity and observed listing order; the protobuf provides
-`mainName`, `status`, `remainingRentalTime`, and `price`. Discovery emits
-`chapter_id` external identities in canonical latest-first order and maps
+duplicate-free match between the top-to-bottom DOM `id="chapter{chapter_id}"`
+sequence and the protobuf chapter sequence. Multiple responses must agree in
+both chapter content and order. The validated sequence supplies the oldest-first
+positions used by Discovery and the read-only complete-listing preview.
+`mainName` supplies label metadata, including when its numbering restarts.
+The protobuf also provides `status`, `remainingRentalTime`, and `price`.
+Discovery emits `chapter_id` external identities in canonical latest-first order and maps
 `FREE` to `free`, ticket/rental/point states to `quota`, coin states to
 `paid`, and unknown enum values to `unknown`.
 

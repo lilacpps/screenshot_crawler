@@ -1168,22 +1168,24 @@ The Watchlist target is the strict HTTPS URL
 `/title/{title_id}/chapter/list`. The adapter installs a response listener
 before navigation and accepts only the exact
 `api2.zebrack-comic.com/api/v3/title_chapter_list` response with status 200,
-`application/protobuf`, and a body no larger than 4 MiB. Duplicate responses
-are accepted only when their raw bytes or decoded ChapterV3 content agree;
-conflicting or malformed responses fail closed.
+`application/protobuf`, and a body no larger than 4 MiB. Multiple responses
+must agree in decoded ChapterV3 content and chapter order. Conflicting or
+malformed responses fail closed.
 
 DOM `id="chapter{chapter_id}"` rows provide identity and observed order.
 The production decoder recognizes only title-correlated ChapterV3 messages
 with numeric `id`, expected `titleId`, non-empty `mainName`, and at least one
 additional evidenced ChapterV3 field. It decodes `remainingRentalTime`,
 `status`, and `price`; an absent status is protobuf default `FREE` (0), and
-unknown status values remain `unknown` at the Catalog boundary. DOM and
-protobuf IDs must be duplicate-free and exactly equal in both directions.
+unknown status values remain `unknown` at the Catalog boundary. The
+top-to-bottom DOM chapter IDs must match the protobuf traversal sequence
+exactly, with no duplicates on either side.
 
 Validated DOM order is reversed to the canonical latest-first Discovery
-order. Numeric `mainName` labels are used only as an oldest-first sanity
-check; special/non-numeric labels retain `order_key=None` and their raw
-`order_label`. Sources use `chapter_id` as `external_id` and canonical,
+order. `mainName` supplies the raw `order_label` and optional numeric
+`order_key` metadata. Special/non-numeric labels retain `order_key=None`.
+The site sequence allows labels that restart numbering mid-list, including
+`ONE OUTS` (title `259`). Sources use `chapter_id` as `external_id` and canonical,
 query/fragment-free viewer URLs. `FREE` maps to `free`; rental, ticket, and
 point statuses map to `quota`; coin and coin-only statuses map to `paid`;
 unknown enum values map to `unknown`. `POINT -> quota` is a Catalog access
@@ -1194,8 +1196,10 @@ Discovery supports inclusive `from_url` / `through_url` viewer boundaries,
 validates the same `title_id`, matches boundaries by `chapter_id` only, and
 buffers the complete result until listing/protobuf/set/order/boundary
 validation has passed. Thus invalid scope or DOM/protobuf mismatch yields no
-partial records. Dynamic POINT-to-ticket changes and rental-time units remain
-unresolved live-state questions for Z5.
+partial records. The read-only Work editor and exclusion preview use the same
+listing validation. Existing target URLs and CLI/configuration apply.
+Dynamic POINT-to-ticket changes and rental-time units remain unresolved
+live-state questions for Z5.
 
 The raw DOM order remains oldest-first and production canonical Discovery order
 remains its reverse, newest-first. Before any bounded scope slice, each raw DOM
@@ -1204,6 +1208,15 @@ canonical slice such as `D, C, B` preserves positions `4, 3, 2`, not `3, 2, 1`.
 The position is identity-listing order, never an episode-label inference. A
 bounded run without a global hint fails closed through the generic Discovery
 service, and hints are persisted only after safe completion.
+
+### Ordered listing verification (2026-11-30)
+
+The read-only GUI listing worker and Work draft accepted 181 rows for
+`ONE OUTS` (title `259`) through shared Crawler Chrome/CDP. DOM and protobuf
+both placed `第167話 雌雄`, `LAST GAME 栄冠`, and `第1話 宣言` at positions
+171–173. The same path accepted 250 rows for `アオのハコ` (title `5123`).
+The checks opened only the chapter lists and wrote no Catalog or Watchlist
+state.
 
 ### Z4-1 live verification (2026-09-30)
 

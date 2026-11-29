@@ -8,7 +8,6 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -35,7 +34,6 @@ from screenshot_crawler.site_adapters.zeblack.discovery_protobuf import (
     ZeblackChapterV3,
     ZeblackProtobufError,
     decode_zeblack_chapter_records,
-    decoded_chapter_content,
     map_zeblack_access_mode,
     parse_zeblack_protobuf_wire,
 )
@@ -540,13 +538,12 @@ class ZeblackDiscoveryAdapter(DiscoveryAdapter):
         if not decoded:
             raise DiscoveryIncompleteError("Zeblack chapter-list protobuf was empty")
         first = decoded[0]
-        first_content = decoded_chapter_content(first)
-        if any(decoded_chapter_content(item) != first_content for item in decoded[1:]):
+        first_chapters = tuple(first.values())
+        if any(tuple(item.values()) != first_chapters for item in decoded[1:]):
             raise DiscoveryIncompleteError(
                 "Zeblack chapter-list protobuf responses disagree"
             )
-        self._validate_exact_sets(dom_rows, first)
-        self._validate_dom_order(dom_rows, first)
+        self._validate_listing_order(dom_rows, first)
         return dom_rows, first
 
     async def _wait_for_dom_rows(self, page: Page) -> list[_DomChapter]:
@@ -589,34 +586,19 @@ class ZeblackDiscoveryAdapter(DiscoveryAdapter):
         return rows
 
     @staticmethod
-    def _validate_exact_sets(
+    def _validate_listing_order(
         dom_rows: list[_DomChapter], protobuf_records: dict[str, ZeblackChapterV3]
     ) -> None:
+        # Episode numbering can restart mid-title. Verify the listing by chapter ID.
         dom_ids = [row.chapter_id for row in dom_rows]
         protobuf_ids = list(protobuf_records)
-        dom_set = set(dom_ids)
-        protobuf_set = set(protobuf_ids)
-        if len(protobuf_ids) != len(protobuf_set):
-            raise DiscoveryIncompleteError("duplicate Zeblack protobuf chapter ids")
-        dom_only = sorted(dom_set - protobuf_set)
-        protobuf_only = sorted(protobuf_set - dom_set)
-        if dom_only or protobuf_only or dom_set != protobuf_set:
+        if set(dom_ids) != set(protobuf_ids):
             raise DiscoveryIncompleteError(
                 "Zeblack DOM/protobuf chapter ID sets do not match"
             )
-
-    @staticmethod
-    def _validate_dom_order(
-        dom_rows: list[_DomChapter], protobuf_records: dict[str, ZeblackChapterV3]
-    ) -> None:
-        numeric_labels = [
-            parse_zeblack_order_label(protobuf_records[row.chapter_id].main_name)[0]
-            for row in dom_rows
-        ]
-        values = [int(value) for value in numeric_labels if value is not None]
-        if len(values) >= 2 and any(left > right for left, right in pairwise(values)):
+        if dom_ids != protobuf_ids:
             raise DiscoveryIncompleteError(
-                "Zeblack DOM numeric chapter labels are not oldest-first"
+                "Zeblack DOM/protobuf chapter ID orders do not match"
             )
 
     @staticmethod

@@ -1,9 +1,11 @@
 # Zeblack adapter
 
 The Discovery adapter reads the chapter-list page and its matching protobuf
-response. It validates the DOM/protobuf identity set and order before yielding
-any records. Records are yielded newest first and carry the site position from
-the listing.
+response. The DOM and the protobuf must contain the same chapter IDs in the
+same order, with no duplicates. Multiple responses must also agree on chapter
+content and order. Episode numbers in chapter labels can restart within a
+title. Records are yielded newest first and carry their oldest-first site
+position from the validated listing.
 
 The adapter also provides a read-only complete-listing preview for the
 Watchlist editor. An exclusion preview binds one validated listing to the next

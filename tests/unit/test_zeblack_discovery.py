@@ -370,36 +370,41 @@ async def test_zeblack_invalid_boundaries_fail_closed_without_yield(
             yielded.append(record)
     assert yielded == []
 @pytest.mark.asyncio
-async def test_zeblack_conflicting_duplicate_responses_fail_closed() -> None:
+@pytest.mark.parametrize("conflict", ["content", "order"])
+async def test_zeblack_conflicting_duplicate_responses_fail_closed(conflict: str) -> None:
     first = _payload(_chapter(101, label="#1"), _chapter(202, label="#2"))
-    second = _payload(_chapter(101, label="#1"), _chapter(202, label="#9"))
-    with pytest.raises(DiscoveryIncompleteError):
-        records = [
-            record
-            async for record in ZeblackDiscoveryAdapter().iter_records(
-                _FakePage(["101", "202"], [_FakeResponse(first), _FakeResponse(second)]),
-                _target(),
-                "full",
-            )
-        ]
-        assert records == []
+    second = (
+        _payload(_chapter(101, label="#1"), _chapter(202, label="#9"))
+        if conflict == "content"
+        else _payload(_chapter(202, label="#2"), _chapter(101, label="#1"))
+    )
+    yielded = []
+    with pytest.raises(DiscoveryIncompleteError, match="protobuf responses disagree"):
+        async for record in ZeblackDiscoveryAdapter().iter_records(
+            _FakePage(["101", "202"], [_FakeResponse(first), _FakeResponse(second)]),
+            _target(),
+            "full",
+        ):
+            yielded.append(record)
+    assert yielded == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("dom_rows", "payload_rows"),
+    ("dom_rows", "payload_rows", "error"),
     [
-        (["101", "202", "303"], [101, 202]),  # DOM-only
-        (["101", "202"], [101, 202, 303]),  # protobuf-only
-        (["101", "101"], [101]),  # duplicate DOM
+        (["101", "202", "303"], [101, 202], "ID sets do not match"),
+        (["101", "202"], [101, 202, 303], "ID sets do not match"),
+        (["101", "101"], [101], "duplicate Zeblack DOM chapter ids"),
+        (["101", "202"], [202, 101], "ID orders do not match"),
     ],
 )
-async def test_zeblack_dom_and_protobuf_sets_must_match_before_yield(
-    dom_rows: list[str], payload_rows: list[int]
+async def test_zeblack_dom_and_protobuf_listing_must_match_before_yield(
+    dom_rows: list[str], payload_rows: list[int], error: str
 ) -> None:
-    payload = _payload(*(_chapter(chapter_id, label=f"#{index + 1}") for index, chapter_id in enumerate(payload_rows)))
+    payload = _payload(*(_chapter(chapter_id) for chapter_id in payload_rows))
     yielded: list[object] = []
-    with pytest.raises(DiscoveryIncompleteError):
+    with pytest.raises(DiscoveryIncompleteError, match=error):
         async for record in ZeblackDiscoveryAdapter().iter_records(
             _FakePage(dom_rows, [_FakeResponse(payload)]),
             _target(),
@@ -412,18 +417,18 @@ async def test_zeblack_dom_and_protobuf_sets_must_match_before_yield(
 @pytest.mark.asyncio
 async def test_zeblack_complete_listing_preview_is_latest_first_and_read_only() -> None:
     payload = _payload(
-        _chapter(101, label="#1"),
-        _chapter(202, label="#2"),
-        _chapter(303, label="bonus"),
+        _chapter(303, label="#7"),
+        _chapter(101, label="bonus"),
+        _chapter(202, label="#1"),
     )
     preview = await ZeblackDiscoveryAdapter().preview_complete_listing(
-        _FakePage(["101", "202", "303"], [_FakeResponse(payload)]), _target()
+        _FakePage(["303", "101", "202"], [_FakeResponse(payload)]), _target()
     )
     assert preview.ready
     assert preview.listing_identity == "zeblack-title:5123"
-    assert [row.external_id for row in preview.rows] == ["303", "202", "101"]
+    assert [row.external_id for row in preview.rows] == ["202", "101", "303"]
     assert [row.site_position for row in preview.rows] == [3, 2, 1]
-    assert [row.display_title for row in preview.rows] == ["bonus", "#2", "#1"]
+    assert [row.display_title for row in preview.rows] == ["#1", "bonus", "#7"]
     assert preview.digest
 
 
