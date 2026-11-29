@@ -153,6 +153,7 @@ def _reader_html(
     clip_source: bool = False,
     clip_second_source: bool = False,
     source_url: str = SOURCE_URL,
+    tile_layout: str = "plain",
 ) -> str:
     clip_statement = (
         "context.beginPath();context.rect(0,0,1088,1600);context.clip();"
@@ -164,6 +165,28 @@ def _reader_html(
         if clip_second_source
         else ""
     )
+    target_width, target_height = SOURCE_WIDTH, SOURCE_HEIGHT
+    draw_tiles = f"""
+        for(let row=0;row<{ROIS_Y};row++)for(let column=0;column<{ROIS_X};column++){{
+          const sx=column*{SOURCE_WIDTH // ROIS_X},sy=row*{SOURCE_HEIGHT // ROIS_Y};
+          context.drawImage(image,sx,sy,{SOURCE_WIDTH // ROIS_X},{SOURCE_HEIGHT // ROIS_Y},
+            sx,sy,{SOURCE_WIDTH // ROIS_X},{SOURCE_HEIGHT // ROIS_Y});
+        }}
+    """
+    if tile_layout != "plain":
+        target_width, target_height = SOURCE_WIDTH - 3, SOURCE_HEIGHT - 5
+        unsupported = "context.translate(1,0);context.setTransform(1,0,0,1,0,0);"
+        draw_tiles = f"""
+          {unsupported if tile_layout == "unsupported-transform" else ""}
+          const edge=64;
+          for(let row=0;row<{SOURCE_HEIGHT // 64};row++)for(let column=0;column<{SOURCE_WIDTH // 64};column++){{
+            const x=column*edge,y=row*edge,q=(row+column+1)%4;
+            const [dx,dy]=[[x,y],[y,-x-edge],[-x-edge,-y-edge],[-y-edge,x]][q];
+            if(q)context.rotate(q*Math.PI/2);
+            context.drawImage(image,x,y,edge,edge,dx,dy,edge,edge);
+            if(q)context.setTransform(1,0,0,1,0,0);
+          }}
+        """
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>
       html,body{{margin:0;width:100%;height:100%;overflow:hidden}}
       .legacy-comic-header,.legacy-comic-footer{{position:fixed;left:0;width:200px;height:24px;z-index:20;background:#ddd}}
@@ -197,17 +220,13 @@ def _reader_html(
       window.__fixtureSources=[];
       const image=new Image();window.__fixtureImage=image;image.src=sourceUrl;
       const drawCanvas=(canvas,partIndex)=>{{
-        canvas.width={SOURCE_WIDTH};canvas.height={SOURCE_HEIGHT};
-        const offscreen=new OffscreenCanvas({SOURCE_WIDTH},{SOURCE_HEIGHT});
+        canvas.width={target_width};canvas.height={target_height};
+        const offscreen=new OffscreenCanvas({target_width},{target_height});
         window.__fixtureSources.push(offscreen);
         const context=offscreen.getContext('2d');
         {clip_statement}
         if(partIndex===1){{{clip_second_statement}}}
-        for(let row=0;row<{ROIS_Y};row++)for(let column=0;column<{ROIS_X};column++){{
-          const sx=column*{SOURCE_WIDTH // ROIS_X},sy=row*{SOURCE_HEIGHT // ROIS_Y};
-          context.drawImage(image,sx,sy,{SOURCE_WIDTH // ROIS_X},{SOURCE_HEIGHT // ROIS_Y},
-            sx,sy,{SOURCE_WIDTH // ROIS_X},{SOURCE_HEIGHT // ROIS_Y});
-        }}
+        {draw_tiles}
         const bitmap=offscreen.transferToImageBitmap();
         canvas.getContext('2d').drawImage(bitmap,0,0);
       }};
@@ -365,6 +384,7 @@ async def _open_owned_reader(
     clip_source: bool = False,
     clip_second_source: bool = False,
     source_host: str = CACHE_SOURCE_HOST,
+    tile_layout: str = "plain",
 ) -> EbookJapanAdapter:
     # Model only the exact v3 profile admitted for comparison. This is a local
     # generated fixture and does not restore or call the hidden methods.
@@ -400,6 +420,7 @@ async def _open_owned_reader(
                 clip_source=clip_source,
                 clip_second_source=clip_second_source,
                 source_url=source_url,
+                tile_layout=tile_layout,
             ),
         ),
     )
@@ -435,6 +456,30 @@ async def _load_duplicate_source(page: Page, webp_bytes: bytes) -> None:
         """async url => {const image=new Image();image.crossOrigin='anonymous';image.src=url;await image.decode();}""",
         SOURCE_URL,
     )
+
+
+@pytest.mark.parametrize("tile_layout", ["rotated", "unsupported-transform"])
+async def test_public_capture_verifies_supported_tile_rotations_and_canvas_edges(
+    c2_browser: Page, tile_layout: str,
+) -> None:
+    adapter = await _open_owned_reader(c2_browser, _generated_vp8_webp(), tile_layout=tile_layout)
+    await adapter.get_content_identity(c2_browser)
+    (capture,) = await adapter.capture_page(c2_browser)
+    metadata = await adapter.collect_debug_metadata(c2_browser)
+    assert (capture.width, capture.height) == (SOURCE_WIDTH - 3, SOURCE_HEIGHT - 5)
+    if tile_layout == "unsupported-transform":
+        assert capture.mime_type == "image/png"
+        assert metadata["capture_class"] == "D"
+        assert metadata["ebookjapan_source_capture_attempt"]["failure_reason_code"] == "source-paint-state-unsupported"
+        return
+
+    assert capture.mime_type == "image/webp", metadata["ebookjapan_source_capture_attempt"]
+    assert metadata["capture_class"] == "C"
+    proof = metadata["ebookjapan_capture_parts"][0]["source_roi_proof"]
+    assert set(proof["roi_quarter_turns"]) == {0, 1, 2, 3}
+    assert proof["roi_count"] == 425
+    assert proof["comparison_passed"] and proof["d_reference_pair_exact"]
+    assert proof["output_roundtrip_exact"]
 
 
 @pytest.mark.parametrize("duplicate_kind", ["identical", "wrong-pixels", "equivalent-pixels"])

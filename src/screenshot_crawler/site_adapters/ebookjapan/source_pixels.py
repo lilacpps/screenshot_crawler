@@ -41,7 +41,7 @@ class SourcePixelProofError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class TileROI:
-    """A 1:1 tile as six integers: source x/y, destination x/y, shared w/h."""
+    """A 1:1 source crop, with its optional clockwise rotation on paste."""
 
     source_x: int
     source_y: int
@@ -49,6 +49,15 @@ class TileROI:
     destination_y: int
     width: int
     height: int
+    quarter_turns: int = 0
+
+    @property
+    def destination_width(self) -> int:
+        return self.height if self.quarter_turns % 2 else self.width
+
+    @property
+    def destination_height(self) -> int:
+        return self.width if self.quarter_turns % 2 else self.height
 
     @classmethod
     def from_draw_image_numeric_args(cls, args: object) -> TileROI:
@@ -87,6 +96,34 @@ class TileROI:
         )
 
 
+def _rotated_tile(
+    row: list[object] | tuple[object, ...],
+    *,
+    source_dimensions: tuple[int, int],
+    target_dimensions: tuple[int, int],
+) -> TileROI:
+    """Map right/bottom canvas clipping back to the unrotated source crop."""
+    tile = TileROI.from_draw_image_numeric_args(row[:8])
+    turns = row[8]
+    if type(turns) is not int or not 0 <= turns <= 3:
+        raise SourcePixelProofError("roi-rotation-unsupported")
+    sx, sy, x, y, width, height = tile.as_six_integers()
+    if sx < 0 or sy < 0 or sx + width > source_dimensions[0] or sy + height > source_dimensions[1]:
+        raise SourcePixelProofError("roi-source-bounds-invalid")
+    output_width, output_height = (height, width) if turns % 2 else (width, height)
+    right = min(output_width, target_dimensions[0] - x)
+    bottom = min(output_height, target_dimensions[1] - y)
+    if x < 0 or y < 0 or right <= 0 or bottom <= 0:
+        raise SourcePixelProofError("roi-target-bounds-invalid")
+    if turns == 1:
+        return TileROI(sx, sy + height - right, x, y, bottom, right, turns)
+    if turns == 2:
+        return TileROI(sx + width - right, sy + height - bottom, x, y, right, bottom, turns)
+    if turns == 3:
+        return TileROI(sx + width - bottom, sy, x, y, bottom, right, turns)
+    return TileROI(sx, sy, x, y, right, bottom)
+
+
 @dataclass(frozen=True, slots=True)
 class WebPSourceInfo:
     width: int
@@ -116,6 +153,7 @@ class ROICoverageProof:
     destination_coverage_complete_once: bool
     roi_geometry_sha256: str
     roi_six_integer_rows: tuple[tuple[int, int, int, int, int, int], ...]
+    roi_quarter_turns: tuple[int, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,15 +326,25 @@ def validate_roi_coverage(
         raise SourcePixelProofError("roi-operation-count-invalid")
 
     normalized: list[TileROI] = []
+    has_extended_rows = False
     y_boundaries = {0, target_height}
     destination_area = 0
     for value in rois:
         if isinstance(value, TileROI):
             roi = value
+        elif isinstance(value, (tuple, list)) and len(value) == 9:
+            has_extended_rows = True
+            roi = _rotated_tile(
+                value,
+                source_dimensions=(source_width, source_height),
+                target_dimensions=(target_width, target_height),
+            )
         else:
             roi = TileROI.from_draw_image_numeric_args(value)
         if (
             any(type(number) is not int for number in roi.as_six_integers())
+            or type(roi.quarter_turns) is not int
+            or not 0 <= roi.quarter_turns <= 3
             or roi.source_x < 0
             or roi.source_y < 0
             or roi.destination_x < 0
@@ -308,14 +356,18 @@ def validate_roi_coverage(
         ):
             raise SourcePixelProofError("roi-source-bounds-invalid")
         if (
-            roi.destination_x + roi.width > target_width
-            or roi.destination_y + roi.height > target_height
+            roi.destination_x + roi.destination_width > target_width
+            or roi.destination_y + roi.destination_height > target_height
         ):
             raise SourcePixelProofError("roi-target-bounds-invalid")
         normalized.append(roi)
         destination_area += roi.width * roi.height
         y_boundaries.add(roi.destination_y)
-        y_boundaries.add(roi.destination_y + roi.height)
+        y_boundaries.add(roi.destination_y + roi.destination_height)
+
+    turns = tuple(roi.quarter_turns for roi in normalized)
+    if has_extended_rows and not any(turns):
+        raise SourcePixelProofError("roi-rotation-not-observed")
 
     # Coordinate compression keeps validation bounded by at most 2*512 y
     # edges, regardless of the target's pixel dimensions.
@@ -324,10 +376,10 @@ def validate_roi_coverage(
         if band_start == band_end:
             continue
         intervals = sorted(
-            (roi.destination_x, roi.destination_x + roi.width)
+            (roi.destination_x, roi.destination_x + roi.destination_width)
             for roi in normalized
             if roi.destination_y <= band_start
-            and roi.destination_y + roi.height >= band_end
+            and roi.destination_y + roi.destination_height >= band_end
         )
         cursor = 0
         for left, right in intervals:
@@ -341,7 +393,8 @@ def validate_roi_coverage(
     if destination_area != target_area:
         raise SourcePixelProofError("roi-target-coverage-invalid")
     roi_rows = tuple(roi.as_six_integers() for roi in normalized)
-    canonical = json.dumps(roi_rows, separators=(",", ":")).encode("ascii")
+    geometry = (roi_rows, turns) if any(turns) else roi_rows
+    canonical = json.dumps(geometry, separators=(",", ":")).encode("ascii")
     return ROICoverageProof(
         operation_count=len(normalized),
         destination_area=destination_area,
@@ -350,6 +403,7 @@ def validate_roi_coverage(
         destination_coverage_complete_once=True,
         roi_geometry_sha256=hashlib.sha256(canonical).hexdigest(),
         roi_six_integer_rows=roi_rows,
+        roi_quarter_turns=turns,
     )
 
 
@@ -386,11 +440,18 @@ def reconstruct_roi_part(
             Image.frombytes("RGBA", (source_width, source_height), source.rgba) as atlas,
             Image.new("RGBA", (target_width, target_height)) as candidate,
         ):
-            for source_x, source_y, destination_x, destination_y, width, height in coverage.roi_six_integer_rows:
+            transposes = (None, Image.Transpose.ROTATE_270, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_90)
+            for row, turns in zip(coverage.roi_six_integer_rows, coverage.roi_quarter_turns, strict=True):
+                source_x, source_y, destination_x, destination_y, width, height = row
                 with atlas.crop(
                     (source_x, source_y, source_x + width, source_y + height)
                 ) as tile:
-                    candidate.paste(tile, (destination_x, destination_y))
+                    transpose = transposes[turns]
+                    if transpose is None:
+                        candidate.paste(tile, (destination_x, destination_y))
+                    else:
+                        with tile.transpose(transpose) as rotated:
+                            candidate.paste(rotated, (destination_x, destination_y))
             rgba = candidate.tobytes()
     except SourcePixelProofError:
         raise

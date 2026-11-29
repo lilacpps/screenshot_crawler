@@ -81,13 +81,30 @@ SOURCE_OBSERVER_JS = r"""(() => {
     }catch{return null;}
   };
   const rectOf=values=>Array.isArray(values)&&values.length===8&&values.every(integer)
-    &&values[0]>=0&&values[1]>=0&&values[2]>0&&values[3]>0&&values[4]>=0&&values[5]>=0
+    &&values[0]>=0&&values[1]>=0&&values[2]>0&&values[3]>0
     &&values[6]>0&&values[7]>0&&values[2]===values[6]&&values[3]===values[7];
+  const quarterTurnMatrices=[[1,0,0,1],[0,1,-1,0],[-1,0,0,-1],[0,-1,1,0]];
+  // Canvas rotation leaves floating-point residue in the linear coefficients.
+  // Translation must still be exactly zero for integer tile placement.
+  const quarterTurn=matrix=>Array.isArray(matrix)&&matrix.length===6&&matrix[4]===0&&matrix[5]===0
+    ?quarterTurnMatrices.findIndex(expected=>expected.every((value,index)=>
+      finite(matrix[index])&&Math.abs(matrix[index]-value)<=1e-12)):-1;
+  const tileRow=(values,dimensions,canvas,turn)=>{
+    if(turn<0||!rectOf(values))return null;
+    const [sx,sy,w,h,dx,dy]=values;
+    if(sx+w>dimensions.width||sy+h>dimensions.height)return null;
+    // The observed rotation has no translation. Map the tile's top-left after
+    // rotation and leave right/bottom canvas clipping to the coverage proof.
+    const [x,y]=[[dx,dy],[-dy-h,dx],[-dx-w,-dy-h],[dy,-dx-w]][turn];
+    if(x<0||y<0||x>=canvas.width||y>=canvas.height)return null;
+    if(turn===0&&x+w<=canvas.width&&y+h<=canvas.height)return values;
+    return [sx,sy,w,h,x,y,w,h,turn];
+  };
   const ownDimensionPropertiesAbsent=canvas=>!Object.prototype.hasOwnProperty.call(canvas,'width')
     &&!Object.prototype.hasOwnProperty.call(canvas,'height');
   const freshCanvasState=canvas=>({canvas,canvasObjectId:idFor(canvasStates,canvas),epoch:0,resetSequence:0,
     currentContext:null,contextPrototype:null,contextObjectId:0,contextKnown:false,contextAttributes:null,drawCalls:0,successfulDraws:0,
-    roiRows:[],sourceImages:new Map(),clipCount:0,stateMutationCount:0,contextResetCount:0,contextLossCount:0,
+    roiRows:[],sourceImages:new Map(),roiDrawStateValid:true,clipCount:0,stateMutationCount:0,contextResetCount:0,contextLossCount:0,
     incompleteReason:'none',lastDrawState:null,latestBitmapId:0,latestTransferSequence:0,
     dirtySinceLatestTransfer:false,
     ownDimensionPropertiesAbsent:ownDimensionPropertiesAbsent(canvas),settersIntact:true});
@@ -96,14 +113,14 @@ SOURCE_OBSERVER_JS = r"""(() => {
   const resetEpoch=(canvas,reason)=>{
     const state=canvasStates.get(canvas);if(!state)return;
     state.epoch++;state.resetSequence++;state.drawCalls=0;state.successfulDraws=0;state.roiRows=[];
-    state.sourceImages=new Map();state.clipCount=0;state.stateMutationCount=0;state.contextResetCount=0;
+    state.sourceImages=new Map();state.roiDrawStateValid=true;state.clipCount=0;state.stateMutationCount=0;state.contextResetCount=0;
     state.contextLossCount=0;state.lastDrawState=null;state.incompleteReason='none';
     if(reason==='dimension-reset')state.settersIntact=true;
   };
   const resetTransferBatch=canvas=>{
     const state=canvasStates.get(canvas);if(!state)return;
     state.epoch++;state.drawCalls=0;state.successfulDraws=0;state.roiRows=[];
-    state.sourceImages=new Map();state.lastDrawState=null;
+    state.sourceImages=new Map();state.lastDrawState=null;state.roiDrawStateValid=true;
   };
   const targetState=canvas=>{let value=targetStates.get(canvas);if(!value){value={canvas,canvasObjectId:++nextObjectId,
     bindingToken:0,resetSequence:0,lastDrawSequence:0,lastBinding:null,lastFailureReason:'none',
@@ -137,16 +154,15 @@ SOURCE_OBSERVER_JS = r"""(() => {
       imageSmoothingEnabled:context.imageSmoothingEnabled===true,imageSmoothingQuality:String(context.imageSmoothingQuality||''),
       clipCount:state.clipCount,stateMutationCount:state.stateMutationCount,contextResetCount:state.contextResetCount,
       contextLossCount:state.contextLossCount,criticalWrappersMatch:contextWrapperCoverageComplete&&nativeDescriptorsMatch};
-    const identity=Array.isArray(transform)&&transform.length===6&&transform.every((v,i)=>finite(v)&&Math.abs(v-[1,0,0,1,0,0][i])<=1e-6);
-    const eligible=!!cleanAttributes&&cleanAttributes.alpha&&cleanAttributes.colorSpace==='srgb'
+    const turn=quarterTurn(transform);
+    const valid=!!cleanAttributes&&cleanAttributes.alpha&&cleanAttributes.colorSpace==='srgb'
       &&cleanAttributes.colorType==='unorm8'&&!cleanAttributes.desynchronized&&!cleanAttributes.willReadFrequently
-      &&identity&&stateSnapshot.globalAlpha===1&&stateSnapshot.compositeOperation==='source-over'
+      &&turn>=0&&stateSnapshot.globalAlpha===1&&stateSnapshot.compositeOperation==='source-over'
       &&stateSnapshot.filterValue==='none'&&['rgba(0, 0, 0, 0)','transparent'].includes(shadowColor)
       &&stateSnapshot.shadowBlur===0&&stateSnapshot.shadowOffsetX===0&&stateSnapshot.shadowOffsetY===0
       &&stateSnapshot.imageSmoothingEnabled&&stateSnapshot.imageSmoothingQuality==='low'
-      &&state.clipCount===0&&state.stateMutationCount===0&&state.contextResetCount===0&&state.contextLossCount===0
-      &&stateSnapshot.criticalWrappersMatch;
-    return {state:stateSnapshot,eligible};
+      &&state.clipCount===0&&state.stateMutationCount===0&&state.contextResetCount===0&&state.contextLossCount===0;
+    return {state:stateSnapshot,turn,valid};
   };
   const recordContextReturn=(canvas,args,didThrow,result)=>{
     if(!routeAllowed()||!(canvas instanceof OffscreenCanvas))return;
@@ -178,25 +194,32 @@ SOURCE_OBSERVER_JS = r"""(() => {
       return;
     }
     if(name==='getTransform'||name==='getContextAttributes')return;
+    // These calls are covered by measuring the effective matrix on every draw.
+    // The transfer still becomes stale if the viewer changes the matrix later.
+    if(!didThrow&&(
+      (name==='rotate'&&args.length===1&&[Math.PI/2,Math.PI,3*Math.PI/2].includes(args[0]))
+      ||(name==='setTransform'&&args.length===6&&args.every((value,index)=>value===[1,0,0,1,0,0][index]))
+    )){
+      state.dirtySinceLatestTransfer=true;
+      return;
+    }
     if(name==='drawImage'){
       state.drawCalls++;state.dirtySinceLatestTransfer=true;
       if(didThrow){fail(state,'offscreen-draw-threw');return;}
       const dimensions=sourceDimensions(args?.[0]);
       const values=Array.isArray(args)?args.slice(1):[];
-      const geometryKnown=values.length===8&&rectOf(values)
-        &&values[0]+values[2]<=dimensions.width&&values[1]+values[3]<=dimensions.height
-        &&values[4]+values[6]<=context.canvas.width&&values[5]+values[7]<=context.canvas.height;
       const isImage=args?.[0] instanceof HTMLImageElement;
       const currentSrc=isImage?String(args[0].currentSrc||''):'';
       const imageId=isImage?idFor(imageIds,args[0]):0;
       const drawState=defaultDrawState(context,state);
+      const row=tileRow(values,dimensions,context.canvas,drawState.turn);
       state.lastDrawState=drawState.state;state.successfulDraws++;
+      state.roiDrawStateValid=state.roiDrawStateValid&&drawState.valid;
       if(!isImage||!currentSrc)fail(state,'offscreen-image-source-unknown');
-      if(!geometryKnown)fail(state,'offscreen-roi-geometry-unknown');
-      if(!drawState.eligible)fail(state,'offscreen-draw-state-unknown');
+      if(!row)fail(state,'offscreen-roi-geometry-unknown');
+      if(!drawState.valid||!drawState.state.criticalWrappersMatch)fail(state,'offscreen-draw-state-unknown');
       if(state.roiRows.length>=MAX_ROIS){fail(state,'offscreen-roi-cap-exceeded');return;}
-      const row=geometryKnown?values.map(value=>Number(value)):null;
-      if(!row){fail(state,'offscreen-roi-geometry-unknown');return;}
+      if(!row)return;
       state.roiRows.push(row);
       if(isImage){
         state.sourceImages.set(imageId,{image:args[0],currentSrc,width:dimensions.width,height:dimensions.height});
@@ -225,7 +248,8 @@ SOURCE_OBSERVER_JS = r"""(() => {
       width:canvas.width,height:canvas.height,drawCalls:state.drawCalls,successfulDraws:state.successfulDraws,
       roiRows:state.roiRows.map(row=>row.slice()),sourceImages:[...state.sourceImages.entries()].map(([imageId,value])=>({
         imageId,image:value.image,currentSrc:value.currentSrc,width:value.width,height:value.height})),
-      drawState:state.lastDrawState,clipCount:state.clipCount,stateMutationCount:state.stateMutationCount,
+      drawState:state.lastDrawState,roiDrawStateValid:state.roiDrawStateValid,
+      clipCount:state.clipCount,stateMutationCount:state.stateMutationCount,
       contextResetCount:state.contextResetCount,contextLossCount:state.contextLossCount,
       contextKnown:state.contextKnown&&state.currentContext!==null,ownDimensionPropertiesAbsent:ownDimensionPropertiesAbsent(canvas),
       settersIntact:state.settersIntact&&nativeDescriptorsMatch,wrapperCoverageComplete:contextWrapperCoverageComplete,
@@ -325,7 +349,8 @@ SOURCE_OBSERVER_JS = r"""(() => {
           transferSequence:binding.transferSequence,width:metadata?.width??null,height:metadata?.height??null,
           drawCalls:metadata?.drawCalls??null,successfulDraws:metadata?.successfulDraws??null,
           roiRows:metadata?.roiRows?.map(row=>row.slice())??null,clipCount:metadata?.clipCount??null,
-          stateMutationCount:metadata?.stateMutationCount??null,contextResetCount:metadata?.contextResetCount??null,
+          stateMutationCount:metadata?.stateMutationCount??null,roiDrawStateValid:metadata?.roiDrawStateValid??false,
+          contextResetCount:metadata?.contextResetCount??null,
           contextLossCount:metadata?.contextLossCount??null,incompleteReason:metadata?.incompleteReason??'source-epoch-evicted',
           contextKnown:metadata?.contextKnown??false,ownDimensionPropertiesAbsent:metadata?.ownDimensionPropertiesAbsent??false,
           settersIntact:metadata?.settersIntact??false,wrapperCoverageComplete:metadata?.wrapperCoverageComplete??false,

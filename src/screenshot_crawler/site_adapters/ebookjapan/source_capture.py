@@ -541,6 +541,7 @@ class SourceResearchPartProof:
     roi_count: int
     roi_geometry_sha256: str
     roi_six_integer_rows: tuple[tuple[int, int, int, int, int, int], ...]
+    roi_quarter_turns: tuple[int, ...]
     source_response: BoundResponseFacts
     source_epoch: int
     source_reset_sequence: int
@@ -606,6 +607,7 @@ class SourceResearchPartProof:
             "roi_count": self.roi_count,
             "roi_geometry_sha256": self.roi_geometry_sha256,
             "roi_six_integer_rows": [list(row) for row in self.roi_six_integer_rows],
+            **({"roi_quarter_turns": list(self.roi_quarter_turns)} if any(self.roi_quarter_turns) else {}),
             "source_response": {
                 "request_id": self.source_response.request_id,
                 "response_id": self.source_response.response_id,
@@ -853,6 +855,7 @@ def comparison_proof_fields(
         roi_count=coverage.operation_count,
         roi_geometry_sha256=coverage.roi_geometry_sha256,
         roi_six_integer_rows=coverage.roi_six_integer_rows,
+        roi_quarter_turns=coverage.roi_quarter_turns,
         source_response=response,
         source_epoch=_integer(source_binding.get("epoch"), "source-epoch-invalid"),
         source_reset_sequence=_integer(source_binding.get("resetSequence"), "source-reset-sequence-invalid"),

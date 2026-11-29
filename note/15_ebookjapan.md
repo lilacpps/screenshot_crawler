@@ -18,6 +18,53 @@ pages. The Catalog SHA was unchanged by the dry-run. Apply behavior was
 verified on isolated synthetic Catalogs and ZIPs. The prepare-recrawl Unit
 selection and Batch sidecar regression passed 113 tests with zero skips.
 
+## Source ROI capture with quarter-turn tiles (2026-11-29)
+
+Purchased Reader capture supports the integer 1:1 tile layout observed in
+『暁のヨナ』48巻. The viewer calls `rotate()` with 90, 180 or 270 degrees and
+restores the identity with `setTransform(1,0,0,1,0,0)`. The hook checks each draw's
+actual matrix and default paint state, maps the tile to canvas coordinates, and
+records its orientation. It accepts floating-point error within `1e-12` in the
+linear matrix coefficients and requires zero translation. The Python proof
+maps implicit right/bottom canvas clipping back to the source crop, then
+requires all tiles to cover the target exactly once. Left/top or fully outside
+tiles, scaling, unsupported paint operations and other transforms fail the
+source proof. The existing per-spread screenshot fallback and access, reset,
+response-binding and pixel-equivalence guards still apply.
+
+For rotated results, `source_roi_proof.roi_quarter_turns` is parallel to the
+existing six-integer rows. Each row records source x/y, destination x/y and the
+unrotated source crop width/height. Its orientation is the count of clockwise
+90-degree turns on paste. The geometry hash covers the rows and orientations
+for this layout. Both same-frame D references still have to pass the existing
+comparison, and output must round-trip losslessly. The existing CLI and YAML
+settings select this capture automatically.
+
+The original 229-page ZIP for volume 48 contains 764 × 1200 D PNG pages. A
+before-fix live reproduction matched its cover and first spread byte for byte
+and returned `source-paint-state-unsupported`. The volume's observed source
+layout uses 228 tiles per part, including right/bottom tiles that extend past
+the canvas. A post-fix live sample saved the cover and first spread as three
+C WebP pages at 764 × 1200, with RGB deltas at most 2 against the two same-frame
+references and exact alpha and encoding round-trip.
+
+The isolated production Runner then reached verified END at 229/229 pages of
+the same owned volume and packaged all 229 as 764 × 1200 C/VP8L WebP pages, with
+zero D fallbacks. The ZIP and retained manifest are under
+`output/ej-yona-webp-20261129/`. The post-package audit verified ZIP CRC, page
+order, decoded dimensions, encoded and RGBA hashes, and rotated ROI hashes for
+all pages. Both current D references matched the original archive's decoded
+RGBA on all 229 pages. The new pages had zero alpha mismatches and zero pixels
+over the RGB tolerance. The new ZIP is 87,057,167 bytes (SHA-256
+`e90e1631a8038f3c6d05e53bb4293b0195381a0f632c1f325241bf504b5895be`). The original
+ZIP still matches the Catalog SHA-256. The acquisition used a dedicated Page
+on the shared Chrome session and wrote neither Catalog nor Watchlist data.
+
+The generated Chromium regression covers mixed rotations, clipped edges and
+rejection of an unsupported transform even when the final pixels look the same.
+The complete ebookjapan Unit and Integration selection passed 476 tests with
+zero skips.
+
 ## Common Batch retry boundary (2026-11-22)
 
 Normal CLI/GUI Batch can retry an eligible acquisition timeout once on a fresh

@@ -89,6 +89,43 @@ def test_reconstructs_exact_observed_rois_and_records_complete_six_integer_geome
     assert len(candidate.roi_proof.roi_geometry_sha256) == 64
 
 
+@pytest.mark.parametrize("turns", [1, 2, 3])
+def test_rotated_roi_clips_only_after_rotation(turns: int) -> None:
+    encoded = _webp()
+    candidate = reconstruct_webp_atlas_rgba(
+        encoded,
+        source_mime="image/webp",
+        expected_source_dimensions=(8, 6),
+        target_dimensions=(2, 3),
+        rois=[(1, 1, 4, 5, 0, 0, 4, 5, turns)],
+    )
+    transpose = (Image.Transpose.ROTATE_270, Image.Transpose.ROTATE_180, Image.Transpose.ROTATE_90)[turns - 1]
+    with (
+        Image.open(io.BytesIO(encoded)) as source,
+        source.convert("RGBA") as rgba,
+        rgba.crop((1, 1, 5, 6)) as full_tile,
+        full_tile.transpose(transpose) as rotated,
+        rotated.crop((0, 0, 2, 3)) as expected,
+    ):
+        assert candidate.rgba == expected.tobytes()
+    assert candidate.roi_proof.roi_quarter_turns == (turns,)
+
+
+@pytest.mark.parametrize(
+    ("roi", "reason"),
+    [
+        ((1, 1, 4, 5, -1, 0, 4, 5, 1), "roi-target-bounds-invalid"),
+        ((1, 2, 4, 5, 0, 0, 4, 5, 2), "roi-source-bounds-invalid"),
+        ((1, 1, 4, 5, 0, 0, 4, 5, 4), "roi-rotation-unsupported"),
+        ((1, 1, 4, 5, 0, 0, 4, 5, True), "roi-rotation-unsupported"),
+        ((1, 1, 4, 5, 0, 0, 4, 5, 0), "roi-rotation-not-observed"),
+    ],
+)
+def test_rotated_roi_rejects_unproven_geometry(roi: tuple[int, ...], reason: str) -> None:
+    with pytest.raises(SourcePixelProofError, match=reason):
+        validate_roi_coverage(source_dimensions=(8, 6), target_dimensions=(2, 3), rois=[roi])
+
+
 def test_pixel_and_encoded_buffers_are_not_exposed_by_dataclass_repr() -> None:
     secret = b"private-pixel-buffer-sentinel"
     info = WebPSourceInfo(

@@ -1893,6 +1893,8 @@ class EbookJapanAdapter(SiteAdapter):
             or source.get("drawCalls") != draw_count
         ):
             raise SourceCaptureProofError("source-roi-history-incomplete")
+        if source.get("roiDrawStateValid") is not True:
+            raise SourceCaptureProofError("source-roi-draw-state-unsupported")
         if (
             d_state.get("contextIs2d") is not True
             or d_state.get("drawGeneration") != binding.get("dDrawGeneration")
@@ -1929,6 +1931,16 @@ class EbookJapanAdapter(SiteAdapter):
             and attributes.get("willReadFrequently") is False
         )
         transform = draw_state.get("transform")
+        # The source hook measures every tile's transform and records rotated
+        # rows with a final clockwise quarter-turn count. Check the last draw
+        # against its row as well as its default paint attributes below.
+        last_row = rows[-1]
+        turns = last_row[8] if isinstance(last_row, list) and len(last_row) == 9 else 0
+        if type(turns) is not int or not 0 <= turns <= 3:
+            raise SourceCaptureProofError("source-roi-draw-state-unsupported")
+        expected_transform = (
+            (1, 0, 0, 1), (0, 1, -1, 0), (-1, 0, 0, -1), (0, -1, 1, 0),
+        )[turns]
         numeric_state_names = (
             "globalAlpha",
             "shadowBlur",
@@ -1940,7 +1952,11 @@ class EbookJapanAdapter(SiteAdapter):
             or not isinstance(transform, list)
             or len(transform) != 6
             or any(type(value) not in (int, float) for value in transform)
-            or tuple(float(value) for value in transform) != (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            or any(
+                not math.isclose(value, expected, rel_tol=0, abs_tol=1e-12)
+                for value, expected in zip(transform[:4], expected_transform, strict=True)
+            )
+            or transform[4:] != [0, 0]
             or any(type(draw_state.get(name)) not in (int, float) for name in numeric_state_names)
             or draw_state.get("globalAlpha") != 1
             or draw_state.get("compositeOperation") != "source-over"
@@ -1961,7 +1977,7 @@ class EbookJapanAdapter(SiteAdapter):
             False,
         )
         draw_attributes = (
-            (1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+            tuple(float(value) for value in (*expected_transform, 0, 0)),
             1.0,
             "source-over",
             "none",
