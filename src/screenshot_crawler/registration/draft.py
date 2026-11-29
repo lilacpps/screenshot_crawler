@@ -9,7 +9,7 @@ from screenshot_crawler.watchlist.models import WatchlistTarget
 
 PREVIEW_SITES = frozenset({
     "magapoke", "jumpplus", "zeblack", "comicdays", "piccoma", "hanayume", "younganimal",
-    "bookwalker", "kadocomi", "herosweb", "ebookjapan",
+    "bookwalker", "kadocomi", "herosweb", "ebookjapan", "comicfuz",
 })
 
 

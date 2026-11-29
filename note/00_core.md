@@ -482,9 +482,11 @@ ordinals do not become rows. WorkDraft and planner reject holes/empty assignment
 no exclusion replay is enabled, so Discovery rejects those scopes before writes.
 Boundary-only key editing preserves explicit open ends. Normal Discovery is
 unchanged; preview access is unknown/unavailable, never a capture permission.
-ComicFUZ/MangaONE remain visibly unsupported: safe complete-list proof is
-unresolved. Stage07 is partial, not complete (9/11 preview sites).
-Evidence/tests/independent review are in the registration PROGRESS.md.
+ComicFUZ now supports read-only complete-list preview and registration Work
+detail with continuous ranges and open ends. It reads the guarded canonical
+public Work document, returns unknown access, and uses the existing boundary-only
+contract. See `note/13_comicfuz.md` for live evidence. MANGA ONE remains
+unsupported. Earlier Stage07 evidence is in the registration PROGRESS.md.
 
 Native Windows GUI verified actual four-site listing workers (432/249/156/11),
 draft-only hole/segment ordering, readable saved-YAML preview, isolated atomic
@@ -601,7 +603,7 @@ below remain prior evidence, not a new live verification of this change.
 Complete-list preview supports magapoke/jumpplus/zeblack/comicdays/piccoma/
 hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan. Kadocomi requires
 a nonempty contiguous range. ebookjapan uses its authenticated Full listing proof and
-returns purchased and explicitly unpurchased volumes for scope editing. Its
+returns purchased, priced unpurchased, and explicitly free volumes for scope editing. Its
 scoped Full synchronizes only purchased volumes within the selected scope.
 See [ebookjapan Discovery](15_ebookjapan.md#scope) for verification details.
 Other sites needing detail are blocked.

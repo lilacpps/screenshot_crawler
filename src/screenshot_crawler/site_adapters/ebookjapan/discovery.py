@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from time import monotonic
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -330,7 +330,11 @@ class _SourceListingParser(HTMLParser):
 class _SourceCardWitness:
     path: str
     external_id: str
-    owned: bool
+    expected_state: Literal["owned", "explicitly_not_owned", "free"]
+
+    @property
+    def owned(self) -> bool:
+        return self.expected_state == "owned"
 
 
 def _source_nodes(node: _SourceNode):
@@ -366,12 +370,9 @@ def parse_ebookjapan_source_witness(
     *,
     series_id: str,
 ) -> tuple[_SourceCardWitness, ...]:
-    """Parse a same-response static ownership bitset, never a full rights state.
+    """Parse the expected card branches from the exact listing response.
 
-    A static purchase badge is an expected owned bit only when it is unique and
-    has no structural ambiguity. A missing badge is not proof of NOT_OWNED:
-    it only permits the hydrated card to prove that state with a positive price
-    and one visible basket action.
+    Hydrated rights must independently match the corresponding branch.
     """
 
     parser = _SourceListingParser()
@@ -396,27 +397,34 @@ def parse_ebookjapan_source_witness(
             node for node in _source_nodes(card)
             if node.tag == "span" and "book-caption__tagtext" in node.classes
         ]
-        owned_badges = [node for node in badge_nodes if _source_text(node) == "購入済み"]
+        badges = [(node, _source_text(node)) for node in badge_nodes]
+        owned_badges = [node for node, text in badges if text == "購入済み"]
+        free_badges = [node for node, text in badges if text == "無料"]
         price_nodes = [node for node in _source_nodes(card) if "book-caption__price" in node.classes]
-        purchase_branch_ambiguous = any(
+        rights_branch_ambiguous = any(
             node.attrs.get("hidden")
             or node.in_template
             or node.in_noscript
-            for node in (card, *owned_badges, *price_nodes)
+            for node in (card, *owned_badges, *free_badges, *price_nodes)
         )
-        if purchase_branch_ambiguous:
+        if rights_branch_ambiguous:
             raise DiscoveryIncompleteError("ebookjapan source card has hidden or templated rights structure")
-        if len(owned_badges) == 1 and len(price_nodes) == 0:
-            owned = True
-        elif len(owned_badges) == 0 and len(price_nodes) == 1:
-            owned = False
+        if len(owned_badges) == 1 and not free_badges and not price_nodes:
+            expected_state = "owned"
+        elif not owned_badges and not free_badges and len(price_nodes) == 1:
+            expected_state = "explicitly_not_owned"
+        elif (
+            not owned_badges and len(free_badges) == 1 and not price_nodes
+            and not any(_CONFLICTING_RIGHT.search(text) for _, text in badges)
+        ):
+            expected_state = "free"
         else:
             raise DiscoveryIncompleteError("ebookjapan source card rights branch is missing or ambiguous")
         witnesses.append(
             _SourceCardWitness(
                 path=path,
                 external_id=product_match.group("product"),
-                owned=owned,
+                expected_state=expected_state,
             )
         )
 
@@ -448,10 +456,7 @@ def _source_rights_match(
     for row, witness in zip(rows, witnesses, strict=True):
         if not isinstance(row, Mapping) or row.get("path") != witness.path:
             return False
-        state = _classify_card(row)
-        if witness.owned and state != "owned":
-            return False
-        if not witness.owned and state != "explicitly_not_owned":
+        if _classify_card(row) != witness.expected_state:
             return False
     return dom_paths == [witness.path for witness in witnesses]
 
@@ -497,26 +502,31 @@ def _classify_card(card: Mapping[str, Any]) -> str:
     badges = card.get("badges")
     if not isinstance(badges, list):
         return "unknown"
-    visible_owned = [
-        badge for badge in badges
-        if isinstance(badge, Mapping)
-        and badge.get("visible") is True
-        and _normalized(str(badge.get("text") or "")) == "購入済み"
-    ]
-    visible_badge_texts = [
-        _normalized(str(badge.get("text") or ""))
-        for badge in badges
-        if isinstance(badge, Mapping) and badge.get("visible") is True
-    ]
+    visible_badge_texts = []
+    for badge in badges:
+        if not isinstance(badge, Mapping):
+            return "unknown"
+        text = _normalized(str(badge.get("text") or ""))
+        if badge.get("visible") is True:
+            visible_badge_texts.append(text)
+        elif text in {"購入済み", "無料"}:
+            return "unknown"
     if any(_CONFLICTING_RIGHT.search(text) for text in visible_badge_texts):
         return "unknown"
     prices = card.get("visiblePrices")
     basket_count = card.get("basketCount")
     if not isinstance(prices, list) or type(basket_count) is not int:
         return "unknown"
-    if len(visible_owned) == 1:
-        return "owned" if len(prices) == 0 and basket_count == 0 else "unknown"
-    if not visible_owned and len(prices) == 1 and _positive_yen_price(prices[0]) and basket_count == 1:
+    owned_badge_count = visible_badge_texts.count("購入済み")
+    free_badge_count = visible_badge_texts.count("無料")
+    if owned_badge_count or free_badge_count:
+        if not prices and basket_count == 0:
+            if (owned_badge_count, free_badge_count) == (1, 0):
+                return "owned"
+            if (owned_badge_count, free_badge_count) == (0, 1):
+                return "free"
+        return "unknown"
+    if len(prices) == 1 and _positive_yen_price(prices[0]) and basket_count == 1:
         return "explicitly_not_owned"
     return "unknown"
 
@@ -594,7 +604,7 @@ def parse_ebookjapan_listing(
             source=DiscoveredSource(
                 external_id=external_id,
                 url=f"{SITE_ORIGIN}{path}",
-                access_mode="owned" if ownership == "owned" else "unknown",
+                access_mode="unknown" if ownership == "explicitly_not_owned" else ownership,
                 available=ownership == "owned",
                 global_display_position=position,
             ),
@@ -605,7 +615,8 @@ def parse_ebookjapan_listing(
 
     if len(product_ids) != len(set(product_ids)):
         raise DiscoveryIncompleteError("ebookjapan listing contains duplicate product IDs")
-    if observed_volumes != sorted(observed_volumes) or len(observed_volumes) != len(set(observed_volumes)):
+    # Different native products can share a volume label in the same series.
+    if observed_volumes != sorted(observed_volumes):
         raise DiscoveryIncompleteError("ebookjapan explicit volume labels conflict with native order")
     if payload.get("domPaths") != [
         f"/books/{series_id}/{external_id}/" for external_id in product_ids
@@ -700,7 +711,7 @@ class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
                 site_position=position,
                 display_title=record.item.canonical_title or "",
                 access_observation=(
-                    "owned" if record.source.access_mode == "owned" else "explicitly_not_owned"
+                    "explicitly_not_owned" if record.source.access_mode == "unknown" else record.source.access_mode
                 ),
                 listing_identity=identity,
             ))

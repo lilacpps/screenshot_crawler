@@ -52,19 +52,21 @@ Every card must have an explicit ownership state:
   basket action or conflicting rental/free/trial right.
 - **Not owned:** one positive visible price and one card-local basket action,
   with no owned or conflicting right.
+- **Free:** one visible card-local `無料` badge with no purchased badge, price,
+  basket action or conflicting right. The product is included in the listing
+  preview and inventory; Full Discovery emits purchased products only.
 - **Unknown:** hidden, missing, duplicate or contradictory signals. The whole
   Full run fails before yielding any record.
 
 Before trusting hydrated rights, the adapter also parses the bounded body
 (maximum 32 MiB) of
 the exact HTTP 200, non-redirect main-document `page.goto` response. It retains
-only each card's official product path and a structural ownership bit: a
-unique exact `購入済み` span with no price element, or no such span with one
-price element. This is a hydration witness, not a complete rights result. A
-static unowned bit never makes a card `NOT_OWNED`; the visible positive price
-and unique basket action must be observed in the hydrated card. The complete
-static ID/order/bit set must match the dynamic listing before any record can be
-emitted. Unknown, duplicate, hidden/template/noscript, partial, reordered or
+only each card's official product path and the expected rights branch. A
+unique exact `購入済み` or `無料` span must have no price element or counterpart
+badge. A priced card must have one price element and neither exact badge. The
+complete static ID/order/branch set must match the hydrated listing, including
+visible positive price and one basket action for priced cards, before any record
+can be emitted. Unknown, duplicate, hidden/template/noscript, partial, reordered or
 mismatched source structure fails closed. Raw HTML is parsed in memory and is
 not retained.
 
@@ -72,8 +74,8 @@ The adapter yields owned records only. Their external IDs are the official
 product A-IDs, URLs are the exact card product paths, `access_mode` is `owned`,
 `available` is true, and global display positions come from the observed
 oldest-first listing. Explicit volume labels are used only when present in the
-card title; an unnumbered title keeps an unknown volume label while retaining
-its observed global position. Complete listing inventory records all cards and
+card title. Different product IDs can share a volume label, with each retaining
+its native global position. Complete listing inventory records all cards and
 marks the purchased books selected by the requested scope through the existing
 `CompleteListingInventory` hook.
 

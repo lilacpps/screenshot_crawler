@@ -13,6 +13,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlparse
 
 from playwright.async_api import Error as PlaywrightError
@@ -20,6 +21,7 @@ from playwright.async_api import Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from screenshot_crawler.discovery.base import DiscoveryAdapter
+from screenshot_crawler.discovery.listing import ListingPreview, ListingRow, listing_digest
 from screenshot_crawler.discovery.models import (
     DiscoveredItem,
     DiscoveredRecord,
@@ -28,6 +30,11 @@ from screenshot_crawler.discovery.models import (
 )
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.registration.models import UrlResolution, resolved_url
+from screenshot_crawler.registration.observation import (
+    ObservationUnavailable,
+    registration_document,
+    require_canonical,
+)
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
 SITE_HOST = "comic-fuz.com"
@@ -39,6 +46,8 @@ STABLE_READS_REQUIRED = 2
 
 _WORK_PATH = re.compile(r"^/manga/(?P<work_id>[0-9]+)$")
 _EPISODE_PATH = re.compile(r"^/manga/viewer/(?P<chapter_id>[0-9]+)$")
+_PUBLIC_WORK_FIELDS = {"authorships", "chapters", "isCommentEnabled", "manga", "sns", "tags", "viewButton"}
+_MAX_PUBLIC_LISTING_JSON_CHARS = 4_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +138,38 @@ def _flatten_chapters(page_props: Mapping[str, object]) -> list[tuple[str, str]]
     return chapters
 
 
+def _public_listing_chapters(data: object, work_id: str) -> list[tuple[str, str]]:
+    if (
+        not isinstance(data, dict)
+        or data.get("page") != "/manga/[mangaId]"
+        or data.get("query") != {"mangaId": work_id}
+    ):
+        raise DiscoveryIncompleteError("ComicFUZ public listing route does not match the Work")
+    props = data.get("props")
+    page_props = props.get("pageProps") if isinstance(props, dict) else None
+    if not isinstance(page_props, dict) or not page_props.keys() <= _PUBLIC_WORK_FIELDS:
+        raise DiscoveryIncompleteError("ComicFUZ public listing has an unsupported shape")
+    manga = page_props.get("manga")
+    if not isinstance(manga, dict) or str(manga.get("mangaId")) != work_id:
+        raise DiscoveryIncompleteError("ComicFUZ public listing metadata does not match the Work")
+
+    chapters = _flatten_chapters(page_props)
+    issue_ids: set[str] = set()
+    for index, group in enumerate(page_props["chapters"]):
+        if group.keys() != {"bookIssueHeader", "chapters"}:
+            raise DiscoveryIncompleteError("ComicFUZ public chapter group has an unsupported shape")
+        header = group["bookIssueHeader"]
+        if not isinstance(header, dict):
+            raise DiscoveryIncompleteError("ComicFUZ public chapter group has no issue header")
+        if index == 0 and header == {"text": "最新エピソードはこちら！"}:
+            continue
+        issue_id = str(header.get("bookIssueId"))
+        if not re.fullmatch(r"[0-9]+", issue_id) or issue_id in issue_ids:
+            raise DiscoveryIncompleteError("ComicFUZ public chapter group has an invalid or duplicate issue ID")
+        issue_ids.add(issue_id)
+    return chapters
+
+
 class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
     """Reconcile ComicFUZ's current public chapter list into Discovery records."""
 
@@ -147,11 +188,8 @@ class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
 
     async def observe_registration_metadata(self, page, resolution):
         from screenshot_crawler.registration.observation import (
-            ObservationUnavailable,
             observation_failure,
             observed_title,
-            registration_document,
-            require_canonical,
         )
         try:
             async with registration_document(page, resolution.discovery_url):
@@ -171,6 +209,38 @@ class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
             return result
         except ObservationUnavailable as exc:
             return observation_failure(resolution, exc)
+
+    async def preview_complete_listing(self, page: Page, target: WatchlistTarget) -> ListingPreview:
+        """Read the public chapter groups on a dedicated Page with scripts disabled."""
+        work = parse_comicfuz_work_url(target.url)
+        if target.site != "comicfuz" or work is None:
+            raise DiscoveryIncompleteError("ComicFUZ preview requires a canonical Work target")
+        url = f"https://{SITE_HOST}/manga/{work.work_id}"
+        try:
+            async with registration_document(page, url):
+                await require_canonical(page, url)
+                native_data = page.locator('script#__NEXT_DATA__[type="application/json"]')
+                if await native_data.count() != 1:
+                    raise DiscoveryIncompleteError("ComicFUZ public chapter data is missing or ambiguous")
+                raw = await native_data.text_content(timeout=WAIT_TIMEOUT_MS)
+                if not raw or len(raw) > _MAX_PUBLIC_LISTING_JSON_CHARS:
+                    raise DiscoveryIncompleteError("ComicFUZ public chapter data has an invalid size")
+                chapters = _public_listing_chapters(json.loads(raw), work.work_id)
+        except ObservationUnavailable as exc:
+            raise DiscoveryIncompleteError("ComicFUZ public Work document could not be verified") from exc
+        except json.JSONDecodeError as exc:
+            raise DiscoveryIncompleteError("ComicFUZ public chapter data is invalid") from exc
+
+        identity = f"comicfuz-work:{work.work_id}"
+        rows = tuple(
+            ListingRow(f"{work.work_id}:{chapter_id}", f"https://{SITE_HOST}/manga/viewer/{chapter_id}",
+                       len(chapters) - index, label, "unknown", identity)
+            for index, (chapter_id, label) in enumerate(chapters)
+        )
+        return ListingPreview(
+            target.site, target.key, target.url, identity, rows, True, datetime.now(UTC),
+            listing_digest(identity, rows, supports_exclusions=False), supports_exclusions=False,
+        )
 
     async def iter_records(
         self,

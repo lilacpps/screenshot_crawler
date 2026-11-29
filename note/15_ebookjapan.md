@@ -190,7 +190,7 @@ Incremental Discovery is rejected before Catalog reconciliation.
 Watchlist editing and URL registration details use the read-only complete-list
 preview. The same authenticated listing proof as Full Discovery supplies all
 products, newest first, with their title, canonical URL, oldest-first position,
-and `owned` or `explicitly_not_owned` observation. The preview writes no
+and `owned`, `explicitly_not_owned`, or `free` observation. The preview writes no
 Catalog or Watchlist state. Full resolves `from_url` (newer) and `through_url`
 (older) against the entire listing before keeping purchased books. If a scope
 has exclusions, Full preflight binds its fresh validated list to the same Page
@@ -205,6 +205,15 @@ exclusion replay. The affected Unit/Qt and CLI/Policy selections passed 468
 tests, with zero skips across the selections. Live verification covered the
 preview and selection proposal for that series.
 
+On 2026-11-29, shared-CDP preview for series 128230 (暁のヨナ) returned all 50
+products: ten `free`, 39 `explicitly_not_owned`, and the purchased volume 48 at
+global position 50. Volumes 35 and 47 each had two products with the same
+volume label and distinct native product IDs, all retained in native order.
+The preview produced a valid scope proposal for volume 48. A separate
+read-only Full adapter run returned only that purchased product and retained
+all 50 inventory positions. The related Unit and Chromium selections passed
+177 tests with zero skips, including eight purchased Reader entry regressions.
+
 ## Full listing and ownership
 
 The adapter requires an exact series path, structural signed-in account shell
@@ -213,23 +222,25 @@ bottom listing IDs/count, matching DOM and layout order, and no list-local
 pagination/load-more control. It buffers all card metadata and validates the
 whole listing before the first yield. It first parses only the card structure
 from the exact HTTP 200, non-redirect main-document response returned by
-`page.goto`. The HTML parser accepts up to 32 MiB and retains each card's official path and a static
-purchase-bit witness; raw HTML and inline JSON are discarded after parsing.
+`page.goto`. The HTML parser accepts up to 32 MiB and retains each card's official
+path and expected rights branch. Raw HTML and inline JSON are discarded after parsing.
 
 Each card is classified independently. One visible card-local `購入済み`
 without a price, basket action, or conflicting right is owned. One positive
 visible price plus one card-local basket action and no owned/conflicting badge
-is explicitly not owned. Hidden, missing or conflicting evidence aborts the
-whole run as unknown. Static purchase bits are a hydration witness, not a
-complete rights classification: an unowned static bit cannot prove
-`NOT_OWNED`; only hydrated positive price text and one visible basket action
-can do that. Before emission, the entire static ID/order/bit set must match the
-authenticated hydrated listing, including each card's tri-state evidence.
+is explicitly not owned. One exact visible card-local `無料` badge without a
+purchase badge, price, basket action or conflicting right marks a free card for
+preview and inventory. The source response must show the corresponding unique
+badge with no purchase badge or price. Hidden, missing or conflicting evidence
+aborts the whole run as unknown. Before emission, the entire static product
+ID/order/branch set must match the authenticated hydrated listing.
 Unknown, duplicate, hidden/template/noscript, partial, reordered or mismatched
 source structure fails closed. Only owned records are emitted, with official product
 A-ID external IDs, exact card product URLs, `access_mode=owned`,
 `available=True`, and oldest-first global display positions. Volume labels are
 only populated from explicit title text; missing numbering remains unknown.
+Different product IDs may have equal volume labels. Decreasing volume labels
+still block the listing, and positions are assigned by native product order.
 All cards and positions are attached using the existing
 `CompleteListingInventory` hook. Its membership mask marks purchased books
 selected by the current scope. For bounded Full, that mask supplies the

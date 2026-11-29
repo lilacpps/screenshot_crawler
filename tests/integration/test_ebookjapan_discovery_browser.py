@@ -31,12 +31,15 @@ def _card(
     not_owned: bool = False,
     unknown: bool = False,
     hidden_owned: bool = False,
+    free: bool = False,
 ) -> str:
     badges = (
         '<span class="book-caption__tagtext" style="display:none">購入済み</span>'
         if hidden_owned
         else '<span class="book-caption__tagtext">購入済み</span>' if owned else ""
     )
+    if free:
+        badges += '<span class="book-caption__tagtext">無料</span>'
     price = '<div class="book-caption__price">646円（税込）</div>' if not_owned else ""
     cart = '<button><i class="font-basket-v1">カゴ</i></button>' if not_owned else ""
     if unknown:
@@ -55,6 +58,7 @@ def _card(
 def _html(
     *,
     second_owned: bool = False,
+    second_free: bool = False,
     first_not_owned: bool = False,
     first_unknown: bool = False,
     delayed_owned_hydration: bool = False,
@@ -76,9 +80,10 @@ def _html(
         ),
         _card(
             "A000000002",
-            "Example series 2巻",
+            "Example series（1）" if second_free else "Example series 2巻",
             owned=second_owned and not all_not_owned,
-            not_owned=not second_owned or all_not_owned,
+            not_owned=(not second_owned and not second_free) or all_not_owned,
+            free=second_free,
         ),
         _card("A000000003", "Example series（3）", owned=not all_not_owned, not_owned=all_not_owned),
     ]
@@ -171,17 +176,17 @@ async def _serve_html(page: Page, html: str) -> None:
     await page.route("**/*", route)
 
 
-@pytest.mark.parametrize("unknown_ownership", [False, True])
+@pytest.mark.parametrize("case", ["priced", "unknown", "free"])
 async def test_complete_listing_preview_requires_verified_ownership(
-    browser_page: Page, unknown_ownership: bool,
+    browser_page: Page, case: str,
 ) -> None:
-    await _serve_html(browser_page, _html(first_unknown=unknown_ownership))
+    await _serve_html(browser_page, _html(first_unknown=case == "unknown", second_free=case == "free"))
     target = _target()
     preview = await ListingPreviewService(_discovery_registry()).preview_complete_listing(
         browser_page, target
     )
 
-    if unknown_ownership:
+    if case == "unknown":
         assert not preview.ready and not preview.rows and preview.digest is None
         assert any("rights branch" in blocker for blocker in preview.blockers)
         return
@@ -192,10 +197,12 @@ async def test_complete_listing_preview_requires_verified_ownership(
     )
     assert preview.listing_identity == "ebookjapan-series:134336"
     assert preview.digest == listing_digest(preview.listing_identity, preview.rows)
+    second_title = "Example series（1）" if case == "free" else "Example series 2巻"
+    second_access = "free" if case == "free" else "explicitly_not_owned"
     assert [(row.external_id, row.site_position, row.display_title, row.access_observation)
             for row in preview.rows] == [
         ("A000000003", 3, "Example series（3）", "owned"),
-        ("A000000002", 2, "Example series 2巻", "explicitly_not_owned"),
+        ("A000000002", 2, second_title, second_access),
         ("A000000001", 1, "Example series（1）", "owned"),
     ]
 
@@ -211,7 +218,7 @@ async def test_scope_from_preview_limits_full_to_owned_books_and_keeps_global_po
         await request_route.fulfill(
             status=200,
             content_type="text/html; charset=utf-8",
-            body=_html(second_owned=with_exclusion),
+            body=_html(second_owned=with_exclusion, second_free=not with_exclusion),
         )
 
     await browser_page.route("**/*", route)

@@ -27,12 +27,15 @@ def _row(
     price: str | None = None,
     basket_count: int = 0,
     conflicting_badge: str | None = None,
+    free: bool = False,
 ) -> dict[str, Any]:
     badges = []
     if owned:
         badges.append({"text": "購入済み", "visible": True})
     if hidden_owned:
         badges.append({"text": "購入済み", "visible": False})
+    if free:
+        badges.append({"text": "無料", "visible": True})
     if conflicting_badge:
         badges.append({"text": conflicting_badge, "visible": True})
     return {
@@ -72,7 +75,8 @@ def test_full_inventory_preserves_observed_oldest_positions_and_owned_mask() -> 
     rows = [
         _row(0, "A000000001", "Example series", owned=True),
         _row(1, "A000000002", "Example series 2巻", price="646円（税込）", basket_count=1),
-        _row(2, "A000000003", "Example series（3）", owned=True),
+        _row(2, "A000000003", "Example series 2巻", free=True),
+        _row(3, "A000000004", "Example series（3）", owned=True),
     ]
 
     all_records, owned_records = parse_ebookjapan_listing(_payload(rows), series_id="134336")
@@ -95,10 +99,12 @@ def test_full_inventory_preserves_observed_oldest_positions_and_owned_mask() -> 
         ("A000000001", 1),
         ("A000000002", 2),
         ("A000000003", 3),
+        ("A000000004", 4),
     ]
+    assert (all_records[2].source.access_mode, all_records[2].source.available) == ("free", False)
     assert [(row.source.external_id, row.source.access_mode) for row in owned_records] == [
         ("A000000001", "owned"),
-        ("A000000003", "owned"),
+        ("A000000004", "owned"),
     ]
     assert owned_records[0].item.order_key is None
     assert owned_records[0].item.order_label is None
@@ -110,7 +116,8 @@ def test_full_inventory_preserves_observed_oldest_positions_and_owned_mask() -> 
     ] == [
         ("A000000001", 1, True),
         ("A000000002", 2, False),
-        ("A000000003", 3, True),
+        ("A000000003", 3, False),
+        ("A000000004", 4, True),
     ]
 
 
@@ -162,6 +169,12 @@ async def test_exclusion_replay_requires_a_fresh_matching_prepared_listing(monke
         _row(0, "A000000001", "Example series", owned=True, conflicting_badge="試し読み"),
         _row(0, "A000000001", "Example series", price="0円（税込）", basket_count=1),
         _row(0, "A000000001", "Example series", price="646円（税込）", basket_count=2),
+        _row(0, "A000000001", "Example series", free=True, owned=True),
+        _row(0, "A000000001", "Example series", free=True, hidden_owned=True),
+        _row(0, "A000000001", "Example series", free=True, conflicting_badge="無料"),
+        _row(0, "A000000001", "Example series", free=True, conflicting_badge="試し読み"),
+        _row(0, "A000000001", "Example series", free=True, basket_count=1),
+        _row(0, "A000000001", "Example series", free=True, price="0円（税込）"),
     ],
 )
 def test_unknown_or_conflicting_card_state_aborts_the_full_snapshot(row: dict[str, Any]) -> None:
@@ -218,8 +231,11 @@ def _source_card(
     purchased: bool = False,
     price_element: bool = False,
     wrapper: str = "",
+    free: bool = False,
 ) -> str:
     badge = '<span class="book-caption__tagtext">購入済み</span>' if purchased else ""
+    if free:
+        badge += '<span class="book-caption__tagtext">無料</span>'
     price = '<div class="book-caption__price"></div>' if price_element else ""
     return (
         f"<{wrapper}>" if wrapper else ""
@@ -231,17 +247,19 @@ def _source_card(
     ) + (f"</{wrapper}>" if wrapper else "")
 
 
-def test_source_document_witness_records_only_explicit_owned_bits() -> None:
+def test_source_document_witness_distinguishes_owned_priced_and_free_branches() -> None:
     html = (
         _source_card("A000000001", purchased=True)
         + _source_card("A000000002", price_element=True)
+        + _source_card("A000000003", free=True)
     )
 
     witnesses = parse_ebookjapan_source_witness(html, series_id="134336")
 
-    assert [(row.external_id, row.owned) for row in witnesses] == [
-        ("A000000001", True),
-        ("A000000002", False),
+    assert [(row.external_id, row.expected_state, row.owned) for row in witnesses] == [
+        ("A000000001", "owned", True),
+        ("A000000002", "explicitly_not_owned", False),
+        ("A000000003", "free", False),
     ]
 
 
@@ -250,6 +268,14 @@ def test_source_document_witness_records_only_explicit_owned_bits() -> None:
     [
         '<li class="book-list__item"><a class="book-item" href="/books/134336/A000000001/"></a></li>',
         _source_card("A000000001", purchased=True, price_element=True),
+        _source_card("A000000001", purchased=True, free=True),
+        _source_card("A000000001", price_element=True, free=True),
+        _source_card("A000000001", free=True).replace(
+            'class="book-caption__tagtext"', 'class="book-caption__tagtext" hidden'
+        ),
+        _source_card("A000000001", free=True).replace(
+            "</span></li>", '</span><span class="book-caption__tagtext">無料</span></li>'
+        ),
         _source_card("A000000001", purchased=True, wrapper="template"),
         _source_card("A000000001", purchased=True, wrapper="noscript"),
         _source_card("A000000001", purchased=True).replace(
@@ -276,7 +302,7 @@ def test_source_document_witness_rejects_incomplete_ambiguous_or_foreign_rows(ht
         parse_ebookjapan_source_witness(html, series_id="134336")
 
 
-def test_dynamic_rights_must_match_source_owned_bitset() -> None:
+def test_dynamic_rights_must_match_each_source_card_branch() -> None:
     owned = _row(0, "A000000001", "Example series", owned=True)
     not_owned = _row(
         1,
@@ -285,12 +311,16 @@ def test_dynamic_rights_must_match_source_owned_bitset() -> None:
         price="646円（税込）",
         basket_count=1,
     )
+    free = _row(2, "A000000003", "Example series 3巻", free=True)
     witness = parse_ebookjapan_source_witness(
         _source_card("A000000001", purchased=True)
-        + _source_card("A000000002", price_element=True),
+        + _source_card("A000000002", price_element=True)
+        + _source_card("A000000003", free=True),
         series_id="134336",
     )
-    assert _source_rights_match(_payload([owned, not_owned]), witness)
+    assert _source_rights_match(_payload([owned, not_owned, free]), witness)
+    priced_free = _row(2, "A000000003", "Example series 3巻", price="646円（税込）", basket_count=1)
+    assert not _source_rights_match(_payload([owned, not_owned, priced_free]), witness)
 
     transient_not_owned = _row(
         0,
@@ -299,12 +329,12 @@ def test_dynamic_rights_must_match_source_owned_bitset() -> None:
         price="646円（税込）",
         basket_count=1,
     )
-    assert not _source_rights_match(_payload([transient_not_owned, not_owned]), witness)
+    assert not _source_rights_match(_payload([transient_not_owned, not_owned, free]), witness)
 
-    reordered = _payload([not_owned, owned])
+    reordered = _payload([not_owned, owned, free])
     assert not _source_rights_match(reordered, witness)
 
-    wrong_path = _payload([owned, not_owned])
+    wrong_path = _payload([owned, not_owned, free])
     wrong_path["domPaths"] = list(reversed(wrong_path["domPaths"]))
     assert not _source_rights_match(wrong_path, witness)
 

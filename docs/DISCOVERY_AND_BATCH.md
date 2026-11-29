@@ -3288,9 +3288,13 @@ scope/order settings. URL, member, setting or Catalog/Watchlist changes still
 invalidate their bound proof. Explicit listing refresh still requires confirmation;
 normal Discovery and reader entry remain responsible for current access checks.
 Complete-list preview supports magapoke/jumpplus/zeblack/comicdays/piccoma/
-hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan. ebookjapan requires
-a signed-in session and displays purchased and explicitly unpurchased volumes.
-Kadocomi requires a nonempty contiguous range. Other sites needing detail are blocked.
+hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan/comicfuz. ebookjapan requires
+a signed-in session and displays purchased, priced unpurchased, and explicitly
+free volumes. Its Full Discovery synchronizes only purchased products.
+Kadocomi and ComicFUZ require a nonempty contiguous range. ComicFUZ previews
+the public Work document's chapter groups with scripts disabled. Access status
+is unknown in the preview and is checked by normal Discovery. Other sites
+needing detail are blocked.
 New single-source Works may skip detail.
 Existing scope/order/segments/enabled are loaded unchanged; only explicitly
 previewed scope/layout edits are allowed. No Source, Item, Artifact or ZIP moves.

@@ -27,18 +27,38 @@ site setting. Existing listing-page waits remain independent. See
 [shared runtime details](00_core.md#phase-1-runtime-settings--pacing).
 Synthetic CLI/worker ordering is verified; live timing is unverified.
 
-## Stage07 complete-list investigation (2026-11-03)
+## Read-only complete-list preview (2026-11-29)
 
-Preview/detail remains unsupported. Static Work1970 has34native chapter rows
-in4groups but no chapter DOM while scripts/resources are denied. Matching native
-and visible public inventory, count/terminal and access evidence remain unproven.
-The current work frontend references WEB_MANGA_VIEWER with useTicket/consumePoint
-arguments; enabling this bootstrap just to obtain a listing is not authorized
-by the read-only preview contract. No viewer/API/ticket/point/purchase/Capture or
-store operation was attempted. This does not assert normal acquisition failure:
-ordinary Discovery is unchanged. Safe single-key URL/title registration remains.
-Follow-up must establish a list-only complete public path before enabling detail.
-See Stage07 runbook/PROGRESS for evidence boundaries.
+The Watchlist and Work editors can temporarily fetch all episode names from a
+public `/manga/<id>` document, including rows outside the saved scope. The
+existing `?position=thumbnail` entry resolves to that canonical document for
+the fetch. The adapter checks the canonical URL, Next.js route and native Work
+ID, then parses nonempty chapter groups in their supplied newest-first order.
+It rejects duplicate chapter IDs, malformed groups and unrecognized listing
+shapes. Rows use `<work_id>:<chapter_id>` and full-list positions. The preview
+describes the currently served list. Access stays `unknown` until normal
+Discovery reads the rendered rows. The editor supports nonempty contiguous
+ranges and open ends. Individual exclusions fail closed because ComicFUZ has
+no same-observation exclusion replay.
+
+The dedicated Page uses the existing document guard to block scripts,
+redirects and other requests. Preview does not start the frontend's viewer
+bootstrap or write the Catalog or Watchlist. Normal Discovery keeps its
+existing hydrated listing, access and bounded-scope checks.
+
+Shared-CDP live verification returned 158, 34 and 242 rows for Work409,
+Work1970 and Work3140 respectively, with one successful Work document GET
+per preview and no POST. The Work1970 ordered IDs and positions exactly
+matched all 34 rows from the prior isolated normal Discovery. The current
+public frontend maps the native group/row arrays directly into the list and
+has no paging branch in that projection. There is no independent declared
+total in the sampled Work documents. A guarded hydration check confirmed that
+the public Work page tried the viewer API when scripts were enabled, which is
+why the preview keeps scripts disabled.
+
+The related Unit and local Chromium selections passed 301 tests with zero
+skips. Scoped Ruff and `git diff --check` passed. Repository-wide Ruff still
+reports the two existing `DTZ001` findings in the ComicFUZ policy tests.
 
 ## Watchlist URL registration hook (Stage 06A, 2026-11-03)
 
@@ -52,7 +72,7 @@ unique og:title equal to document.title. Redirects/subresources/POSTs are blocke
 Viewer-to-work conversion remains unsupported. One-work shared-CDP live check
 passed for work 1970 (城下町のダンデライオン), 2026-11-03 05:54 JST; no reader,
 Discovery, Catalog/Watchlist/ZIP write or resource operation occurred.
-Complete-list preview capability is unchanged (see the site behavior below).
+Complete-list preview uses the separate public chapter-group check above.
 The registration Page is dedicated and its restrictive route remains through
 caller cleanup until Page close, including error/delayed-script paths. It is
 never reused for reading or Discovery; shared browser/context routing is untouched.

@@ -248,6 +248,13 @@ The inventory position writer preserves that Source's prior position and
 history; ordinary Full Discovery availability reconciliation keeps its normal
 site behavior.
 
+ComicFUZ preview reads the canonical public Work document's complete native
+chapter groups with scripts disabled. Its newest-first rows use the same
+composite chapter IDs and global positions as ordinary Discovery. The editor
+accepts nonempty continuous ranges and open boundaries. Access is unknown in
+preview, and individual exclusions require a replay capability ComicFUZ does
+not provide.
+
 ## 8. Catalog / Batch semantics
 
 bounded DiscoveryはCatalog schemaを変更しない。各recordは既存contractで同期する。
