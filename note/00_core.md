@@ -3801,7 +3801,7 @@ are not inspected. It does not run Discovery or modify
 sources, source targets, crawl runs, or ZIP contents. The current site policy
 mapping is intentionally limited to the confirmed production capture paths:
 Comic DAYS and Magapoke prefer JPEG (`.jpg`/`.jpeg`) with PNG fallback, while
-MANGA ONE, Hanayume, Younganimal, and Yanmaga prefer source-native WebP with PNG fallback. Hanayume's
+MANGA ONE, Hanayume, Younganimal, Yanmaga, and ebookjapan prefer WebP with PNG fallback. Hanayume's
 mapping was added on 2026-10-18 for the observed resized Yona PNG archives; Younganimal's
 mapping was added on 2026-10-19 after the fractional-destination capture correction.
 Yanmaga's explicit mapping was added on 2026-11-16 with no positional PNG
@@ -3814,6 +3814,11 @@ bytes. The complete recrawl Unit file passed 105 tests with 0 skipped, and the
 existing Batch recrawl-sidecar boundary also passed. The related site-local
 capture correction and isolated 16-WebP live verification are recorded in
 `14_yanmaga.md`; generic Batch/packaging behavior is unchanged.
+Ebookjapan's mapping was added on 2026-11-29. Every page member must use the
+`.webp` extension for `PREFERRED_ONLY`. A PNG at any position makes the archive
+`FALLBACK_INCLUDED`, and any other unexpected member makes it `UNEXPECTED_FORMAT`.
+The same extension and ZIP CRC checks apply. See `15_ebookjapan.md` for the
+volume 48 dry-run and the exact CLI scope.
 BookWalker is supported as of 2026-10-22 with JPEG preferred and PNG fallback.
 Only last-five-saved-page PNGs are accepted when the archive also contains
 at least one JPEG companion; opening PNGs outside that tail remain recrawl candidates.

@@ -1,5 +1,23 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## Archive check and recrawl preparation (2026-11-29)
+
+`python scripts/prepare_recrawl.py --site ebookjapan --show-all` checks completed
+Catalog items. Add `--work "暁のヨナ"` or `--item-id 60654` for an exact scope.
+After the normal ZIP integrity checks, an archive with all page extensions
+`.webp` is `PREFERRED_ONLY`, with case ignored. Any PNG is a fallback, including
+on the cover and final page. Any unexpected format is `UNEXPECTED_FORMAT`.
+The scanner checks extensions and ZIP CRC without decoding page pixels.
+The default is a dry-run. Explicit `--apply` uses the existing backup and
+Catalog `pending` workflow for recrawl candidates.
+
+The live Catalog dry-run for 『暁のヨナ』48巻 (Item 60654) reported
+`FALLBACK_INCLUDED` with 229 PNGs and one recrawl candidate. The separately
+generated WebP ZIP passed the same archive check as `PREFERRED_ONLY` with 229
+pages. The Catalog SHA was unchanged by the dry-run. Apply behavior was
+verified on isolated synthetic Catalogs and ZIPs. The prepare-recrawl Unit
+selection and Batch sidecar regression passed 113 tests with zero skips.
+
 ## Common Batch retry boundary (2026-11-22)
 
 Normal CLI/GUI Batch can retry an eligible acquisition timeout once on a fresh

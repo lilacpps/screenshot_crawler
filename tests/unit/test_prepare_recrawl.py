@@ -116,6 +116,11 @@ def _add_completed_archive(
         ("comicdays", ["001.JPG", "002.jpeg"], "PREFERRED_ONLY"),
         ("comicdays", ["001.png"], "FALLBACK_INCLUDED"),
         ("comicdays", ["001.jpg", "002.PNG"], "FALLBACK_INCLUDED"),
+        ("ebookjapan", ["page-0001.WEBP", "page-0002.webp"], "PREFERRED_ONLY"),
+        ("ebookjapan", ["page-0001.png"], "FALLBACK_INCLUDED"),
+        ("ebookjapan", ["page-0001.png", "page-0002.webp"], "FALLBACK_INCLUDED"),
+        ("ebookjapan", ["page-0001.webp", "page-0002.png"], "FALLBACK_INCLUDED"),
+        ("ebookjapan", ["page-0001.webp", "page-0002.jpg"], "UNEXPECTED_FORMAT"),
         ("mangaone", ["001.WEBP"], "PREFERRED_ONLY"),
         ("mangaone", ["001.webp", "002.png"], "FALLBACK_INCLUDED"),
         ("hanayume", ["001.WEBP"], "PREFERRED_ONLY"),
@@ -445,7 +450,7 @@ def test_force_without_item_scope_is_rejected_before_opening_catalog(tmp_path: P
     assert not path.exists()
 
 
-@pytest.mark.parametrize("site", ["comicdays", "hanayume", "younganimal", "yanmaga"])
+@pytest.mark.parametrize("site", ["comicdays", "ebookjapan", "hanayume", "younganimal", "yanmaga"])
 def test_fallback_apply_moves_archive_updates_locator_and_pending(tmp_path: Path, site: str) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     _work, item, _source, _target, _run, artifact, archive_path = _add_completed_archive(
@@ -458,6 +463,7 @@ def test_fallback_apply_moves_archive_updates_locator_and_pending(tmp_path: Path
     source_before = catalog.get_source(_source.id)
     run_before = catalog.get_crawl_run(_run.id)
     report = prepare_recrawl.scan_catalog(catalog, site=site)
+    assert report.results[0].classification is prepare_recrawl.FALLBACK_INCLUDED
     applied = prepare_recrawl.apply_scan_results(
         catalog,
         report,
@@ -516,12 +522,14 @@ def test_missing_default_marks_artifact_missing_and_pending(tmp_path: Path) -> N
     assert catalog.get_item(item.id).status == "pending"
 
 
-def test_preferred_apply_is_unchanged(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("site", "extension"), [("comicdays", "jpg"), ("ebookjapan", "webp")])
+def test_preferred_apply_is_unchanged(tmp_path: Path, site: str, extension: str) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     _work, item, _source, _target, _run, artifact, archive_path = _add_completed_archive(
-        catalog, tmp_path
+        catalog, tmp_path, site=site, archive_entries=[f"page-0001.{extension}"]
     )
-    report = prepare_recrawl.scan_catalog(catalog, site="comicdays")
+    report = prepare_recrawl.scan_catalog(catalog, site=site)
+    assert report.results[0].classification is prepare_recrawl.PREFERRED_ONLY
     applied = prepare_recrawl.apply_scan_results(catalog, report, timestamp="run")
 
     assert applied.archives_moved == 0
