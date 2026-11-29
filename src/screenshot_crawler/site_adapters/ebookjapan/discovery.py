@@ -26,6 +26,13 @@ from screenshot_crawler.discovery.models import (
 )
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.registration.models import UrlResolution, resolved_url
+from screenshot_crawler.registration.observation import (
+    ObservationRejected,
+    ObservationUnavailable,
+    observation_failure,
+    observed_title,
+    registration_document,
+)
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
 SITE_HOST = "ebookjapan.yahoo.co.jp"
@@ -44,6 +51,7 @@ _VOLUME_SUFFIX = re.compile(
     r"(?:\s*(?P<volume>[0-9]{1,3})\s*巻|\s*[（(]\s*(?P<paren>[0-9]{1,3})\s*[）)])\s*$"
 )
 _CONFLICTING_RIGHT = re.compile(r"レンタル|無料で読む|試し読み|読み放題|期限付き|無料巻")
+_DISCOUNT_LIMIT = re.compile(r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])まで")
 
 _FULL_LISTING_JS = r"""() => {
   const host = 'ebookjapan.yahoo.co.jp';
@@ -59,6 +67,21 @@ _FULL_LISTING_JS = r"""() => {
       node = node.parentElement;
     }
     return false;
+  };
+  const priceText = element => (element.innerText || element.textContent || '')
+    .trim().normalize('NFKC').replace(/\s+/g, ' ');
+  const discountParts = (price, card) => {
+    if (!price.querySelector('.price-block__original,.price--discount,.price__limit')) return null;
+    // An incomplete discount must not pass as an ordinary price.
+    if (!price.matches('div.price-block') || price.children.length !== 2) return [];
+    const [original, discount] = price.children;
+    if (!original.matches('span.price-block__original.strike')
+        || !discount.matches('p.price-block__wrap.price.price--discount')
+        || discount.children.length !== 2) return [];
+    const [amount, limit] = discount.children;
+    if (!amount.matches('span.price__item') || !limit.matches('span.price__limit')) return [];
+    const parts = [original, amount, limit];
+    return parts.every(element => visible(element, card)) ? parts.map(priceText) : [];
   };
   const safePath = href => {
     try {
@@ -113,9 +136,8 @@ _FULL_LISTING_JS = r"""() => {
       text: (element.innerText || element.textContent || '').trim().normalize('NFKC').replace(/\s+/g, ' '),
       visible: visible(element, card),
     })).filter(badge => badge.text);
-    const prices = [...card.querySelectorAll('.book-caption__price')]
-      .filter(element => visible(element, card))
-      .map(element => (element.innerText || element.textContent || '').trim().normalize('NFKC').replace(/\s+/g, ' '));
+    const priceNodes = [...card.querySelectorAll('.book-caption__price')]
+      .filter(element => visible(element, card));
     const controls = [...card.querySelectorAll('button,[role="button"]')]
       .filter(element => visible(element, card));
     const basketCount = controls.filter(control =>
@@ -134,7 +156,8 @@ _FULL_LISTING_JS = r"""() => {
       top: Math.round(cardRect.top + window.scrollY),
       left: Math.round(cardRect.left),
       badges,
-      visiblePrices: prices,
+      visiblePrices: priceNodes.map(priceText),
+      discountPriceParts: priceNodes.length === 1 ? discountParts(priceNodes[0], card) : null,
       basketCount,
       conflictingRights: allBadgeTexts.filter(text => /レンタル|無料で読む|試し読み|読み放題|期限付き|無料巻/.test(text)),
     };
@@ -216,6 +239,7 @@ def _rights_signature(payload: Mapping[str, Any]) -> tuple[object, ...]:
                     for badge in badges if isinstance(badge, Mapping)
                 ) if isinstance(badges, list) else (),
                 tuple(row.get("visiblePrices", ())) if isinstance(row.get("visiblePrices"), list) else (),
+                tuple(row["discountPriceParts"]) if isinstance(row.get("discountPriceParts"), list) else None,
                 row.get("basketCount"),
                 tuple(row.get("conflictingRights", ()))
                 if isinstance(row.get("conflictingRights"), list) else (),
@@ -483,17 +507,35 @@ def _explicit_volume(title: str) -> tuple[str | None, str | None]:
     return str(int(number_text)), match.group(0).strip()
 
 
-def _positive_yen_price(value: object) -> bool:
+def _positive_yen_amount(value: object) -> int | None:
     if not isinstance(value, str):
-        return False
+        return None
     normalized = _normalized(value).replace(" ", "")
     match = re.fullmatch(r"([0-9][0-9,]*)円(?:\(税込\))?", normalized)
     if match is None:
-        return False
+        return None
     try:
-        return int(match.group(1).replace(",", "")) > 0
+        amount = int(match.group(1).replace(",", ""))
     except ValueError:
+        return None
+    return amount if amount > 0 else None
+
+
+def _valid_discount_price(value: object, parts: object) -> bool:
+    if (
+        not isinstance(value, str) or not isinstance(parts, list) or len(parts) != 3
+        or not all(isinstance(part, str) for part in parts)
+    ):
         return False
+    original, discounted, limit = parts
+    original_amount = _positive_yen_amount(original)
+    discounted_amount = _positive_yen_amount(discounted)
+    return (
+        original_amount is not None and discounted_amount is not None
+        and discounted_amount < original_amount
+        and _DISCOUNT_LIMIT.fullmatch(_normalized(limit)) is not None
+        and _normalized(value).replace(" ", "") == _normalized("".join(parts)).replace(" ", "")
+    )
 
 
 def _classify_card(card: Mapping[str, Any]) -> str:
@@ -526,9 +568,14 @@ def _classify_card(card: Mapping[str, Any]) -> str:
             if (owned_badge_count, free_badge_count) == (0, 1):
                 return "free"
         return "unknown"
-    if len(prices) == 1 and _positive_yen_price(prices[0]) and basket_count == 1:
-        return "explicitly_not_owned"
-    return "unknown"
+    if len(prices) != 1 or basket_count != 1:
+        return "unknown"
+    parts = card.get("discountPriceParts")
+    if parts is None:
+        valid_price = _positive_yen_amount(prices[0]) is not None
+    else:
+        valid_price = _valid_discount_price(prices[0], parts)
+    return "explicitly_not_owned" if valid_price else "unknown"
 
 
 def parse_ebookjapan_listing(
@@ -683,6 +730,34 @@ class EbookJapanDiscoveryAdapter(DiscoveryAdapter):
             f"{SITE_ORIGIN}/books/all/{series_id}/",
             f"ebookjapan-series:{series_id}",
         )
+
+    async def observe_registration_metadata(self, page: Page, resolution: UrlResolution) -> UrlResolution:
+        url = resolution.discovery_url
+        series_id = parse_ebookjapan_series_url(url)
+        if series_id is None:
+            return resolution.blocked("ebookjapanの正規の全巻一覧URLを確認できません")
+
+        try:
+            async with registration_document(page, url):
+                canonical = await page.locator('link[rel="canonical"]').evaluate_all("els => els.map(e => e.href)")
+                if canonical and canonical != [url]:
+                    raise ObservationRejected("ebookjapanのcanonicalが対象の全巻一覧と一致しません")
+                # Observed full-list documents omit canonical and og:title.
+                # The detail link binds the listing heading to its native Work ID.
+                links = await page.locator(
+                    '.page-books-all__bottom a[href]:not([href="#page-top"])'
+                ).evaluate_all("els => els.map(e => e.href)")
+                if not links:
+                    raise ObservationUnavailable("ebookjapanの作品詳細リンクを確認できません（手動確認可）")
+                if links != [f"{SITE_ORIGIN}{_PRODUCT_PATH_TEMPLATE.format(series=series_id)}"]:
+                    raise ObservationRejected("ebookjapanの作品詳細リンクが対象作品と一意に一致しません")
+                headings = await page.locator(".page-books-all__heading").all_text_contents()
+                if len(headings) != 1:
+                    raise ObservationUnavailable("ebookjapanの作品名が一意に確認できません（手動確認可）")
+                result = observed_title(resolution, headings[0], url)
+            return result
+        except ObservationUnavailable as exc:
+            return observation_failure(resolution, exc)
 
     async def preview_complete_listing(self, page: Page, target: WatchlistTarget) -> ListingPreview:
         self._prepared_listing = None

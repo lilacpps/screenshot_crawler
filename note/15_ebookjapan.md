@@ -182,10 +182,22 @@ BrowserSession/Playwright Page. The adapter never writes Catalog state itself.
 
 The registration URL is exactly
 `https://ebookjapan.yahoo.co.jp/books/all/<positive-series-id>/`, with no
-query, fragment, alias, foreign host or ambiguous redirect. Registration leaves
-title unknown so the existing manual label confirmation supplies a new Work
-title. Full Discovery accepts inclusive ranges and individual exclusions.
+query, fragment, alias, foreign host or ambiguous redirect. The URL registration
+dialog can prefill the Work title when safe title observation is enabled. A
+single guarded GET of the full-list document checks the same-series detail link
+and unique heading. A canonical tag, if present, must match the full-list URL.
+Missing metadata permits manual title entry; conflicting identity or a redirect
+blocks the observation. The operator still confirms the title and Work key.
+The saved entry is the original canonical full-list URL. Full Discovery accepts
+inclusive ranges and individual exclusions.
 Incremental Discovery is rejected before Catalog reconciliation.
+
+On 2026-11-29, the production resolver on shared CDP returned `暁のヨナ` for
+`/books/all/128230/`, kept that URL and the same native series ID, and passed
+save validation. Only the full-list document returned HTTP 200. The local Qt
+registration test exercises prefill, confirmation, preview and isolated YAML
+save. Live verification used read-only registration metadata.
+Related Unit, Qt and Chromium tests passed 494 cases with zero skips.
 
 Watchlist editing and URL registration details use the read-only complete-list
 preview. The same authenticated listing proof as Full Discovery supplies all
@@ -214,6 +226,13 @@ read-only Full adapter run returned only that purchased product and retained
 all 50 inventory positions. The related Unit and Chromium selections passed
 177 tests with zero skips, including eight purchased Reader entry regressions.
 
+The sale-card fix was verified on the supplied series 587790. Its full-list
+preview returned six products, with volumes 1–5 priced at 99 yen in the observed
+sale and classified as `explicitly_not_owned`. Volume 6 was `owned`. A
+read-only Full adapter run returned only volume 6 and retained all six
+inventory positions. No viewer was opened during the live check.
+Related Unit and Chromium selections passed 188 tests with zero skips.
+
 ## Full listing and ownership
 
 The adapter requires an exact series path, structural signed-in account shell
@@ -226,9 +245,13 @@ from the exact HTTP 200, non-redirect main-document response returned by
 path and expected rights branch. Raw HTML and inline JSON are discarded after parsing.
 
 Each card is classified independently. One visible card-local `購入済み`
-without a price, basket action, or conflicting right is owned. One positive
-visible price plus one card-local basket action and no owned/conflicting badge
-is explicitly not owned. One exact visible card-local `無料` badge without a
+without a price, basket action, or conflicting right is owned. One visible
+price block plus one card-local basket action and no owned/conflicting badge
+is explicitly not owned when the block shows a positive regular price or the
+observed discount layout. The discount layout has separate visible original
+price, positive lower price, and `M/Dまで` deadline. The three parts must
+account for the full price-block text. An incomplete sale fails the price check.
+One exact visible card-local `無料` badge without a
 purchase badge, price, basket action or conflicting right marks a free card for
 preview and inventory. The source response must show the corresponding unique
 badge with no purchase badge or price. Hidden, missing or conflicting evidence

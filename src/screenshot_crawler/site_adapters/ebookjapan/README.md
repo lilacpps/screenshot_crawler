@@ -20,8 +20,10 @@ Angel END accepts `.book-last-dead-end__new-arrival` only when absent or present
   `https://ebookjapan.yahoo.co.jp/books/all/<positive-series-id>/` form.
 - Query strings, fragments, aliases, foreign hosts, zero/leading-zero IDs and
   ambiguous redirects are rejected.
-- Registration metadata leaves the work title unknown. The existing manual
-  label confirmation remains the title source for a new Work.
+- Optional registration metadata reads the unique series heading from one
+  guarded GET of the exact full-list document. The same-series detail link
+  binds the heading to the native series ID. Missing metadata permits manual
+  title entry, and the existing confirmation step remains required.
 - Full Discovery supports whole-series targets, inclusive volume ranges and
   individual exclusions. `from_url` is the newer boundary and `through_url`
   is the older boundary. Incremental mode is rejected before synchronization.
@@ -50,8 +52,9 @@ Every card must have an explicit ownership state:
 
 - **Owned:** one visible card-local `購入済み` badge, with no visible price,
   basket action or conflicting rental/free/trial right.
-- **Not owned:** one positive visible price and one card-local basket action,
-  with no owned or conflicting right.
+- **Not owned:** one visible price block and one card-local basket action,
+  with no owned or conflicting right. A sale block must show a regular price,
+  a positive lower price, and a visible `M/Dまで` deadline in the native roles.
 - **Free:** one visible card-local `無料` badge with no purchased badge, price,
   basket action or conflicting right. The product is included in the listing
   preview and inventory; Full Discovery emits purchased products only.
@@ -65,8 +68,8 @@ only each card's official product path and the expected rights branch. A
 unique exact `購入済み` or `無料` span must have no price element or counterpart
 badge. A priced card must have one price element and neither exact badge. The
 complete static ID/order/branch set must match the hydrated listing, including
-visible positive price and one basket action for priced cards, before any record
-can be emitted. Unknown, duplicate, hidden/template/noscript, partial, reordered or
+a verified ordinary or sale price and one basket action for priced cards,
+before any record can be emitted. Unknown, duplicate, hidden/template/noscript, partial, reordered or
 mismatched source structure fails closed. Raw HTML is parsed in memory and is
 not retained.
 

@@ -28,6 +28,7 @@ def _row(
     basket_count: int = 0,
     conflicting_badge: str | None = None,
     free: bool = False,
+    discount_parts: list[str] | None = None,
 ) -> dict[str, Any]:
     badges = []
     if owned:
@@ -46,6 +47,7 @@ def _row(
         "visible": True,
         "badges": badges,
         "visiblePrices": [price] if price else [],
+        "discountPriceParts": discount_parts,
         "basketCount": basket_count,
     }
 
@@ -180,6 +182,21 @@ async def test_exclusion_replay_requires_a_fresh_matching_prepared_listing(monke
 def test_unknown_or_conflicting_card_state_aborts_the_full_snapshot(row: dict[str, Any]) -> None:
     with pytest.raises(DiscoveryIncompleteError, match="ownership is unknown"):
         parse_ebookjapan_listing(_payload([row]), series_id="134336")
+
+
+@pytest.mark.parametrize(("parts", "price", "baskets", "expected"), [
+    (["1,200円", "150円（税込）", "2/5まで"], "1,200円 150円（税込）2/5まで", 1, "explicitly_not_owned"),
+    (["1,200円", "150円（税込）", "2/5まで"], "1,200円 150円（税込）2/5まで", 0, "unknown"),
+    (None, "1,200円 150円（税込）2/5まで", 1, "unknown"),
+    ([], "150円（税込）", 1, "unknown"),
+    (["150円", "150円", "2/5まで"], "150円150円2/5まで", 1, "unknown"),
+    (["1,200円", "0円", "2/5まで"], "1,200円0円2/5まで", 1, "unknown"),
+    (["1,200円", "150円", "2/5まで"], "1,200円150円2/5まで 別条件", 1, "unknown"),
+    (["1,200円", "150円", "13/5まで"], "1,200円150円13/5まで", 1, "unknown"),
+])
+def test_discount_card_requires_verified_price_parts_and_basket(parts, price, baskets, expected) -> None:
+    row = _row(0, "A000000001", "Example series", price=price, basket_count=baskets, discount_parts=parts)
+    assert ebookjapan_discovery._classify_card(row) == expected
 
 
 def test_foreign_duplicate_and_wrong_order_listings_fail_closed() -> None:

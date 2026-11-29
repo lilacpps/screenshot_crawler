@@ -32,6 +32,7 @@ def _card(
     unknown: bool = False,
     hidden_owned: bool = False,
     free: bool = False,
+    sale: str | None = None,
 ) -> str:
     badges = (
         '<span class="book-caption__tagtext" style="display:none">購入済み</span>'
@@ -42,6 +43,15 @@ def _card(
         badges += '<span class="book-caption__tagtext">無料</span>'
     price = '<div class="book-caption__price">646円（税込）</div>' if not_owned else ""
     cart = '<button><i class="font-basket-v1">カゴ</i></button>' if not_owned else ""
+    if sale:
+        hidden = ' hidden' if sale == "hidden" else ""
+        price = (
+            '<div class="book-caption__price price-block">'
+            f'<span class="price-block__original strike"{hidden}>1,200円</span>'
+            '<p class="price-block__wrap price price--discount">'
+            '<span class="price__item"><span class="price__amount">150</span>円（税込）</span>'
+            f'<span class="price__limit"{hidden}>2/5まで</span></p></div>'
+        )
     if unknown:
         badges = ""
         price = ""
@@ -59,6 +69,7 @@ def _html(
     *,
     second_owned: bool = False,
     second_free: bool = False,
+    second_sale: str | None = None,
     first_not_owned: bool = False,
     first_unknown: bool = False,
     delayed_owned_hydration: bool = False,
@@ -84,6 +95,7 @@ def _html(
             owned=second_owned and not all_not_owned,
             not_owned=(not second_owned and not second_free) or all_not_owned,
             free=second_free,
+            sale=second_sale,
         ),
         _card("A000000003", "Example series（3）", owned=not all_not_owned, not_owned=all_not_owned),
     ]
@@ -176,19 +188,26 @@ async def _serve_html(page: Page, html: str) -> None:
     await page.route("**/*", route)
 
 
-@pytest.mark.parametrize("case", ["priced", "unknown", "free"])
+@pytest.mark.parametrize("case", ["priced", "unknown", "free", "sale", "hidden"])
 async def test_complete_listing_preview_requires_verified_ownership(
-    browser_page: Page, case: str,
+    browser_page: Page, monkeypatch, case: str,
 ) -> None:
-    await _serve_html(browser_page, _html(first_unknown=case == "unknown", second_free=case == "free"))
+    if case == "hidden":
+        monkeypatch.setattr(ebookjapan_discovery, "SCROLL_TIMEOUT_MS", 300)
+        monkeypatch.setattr(ebookjapan_discovery, "SCROLL_POLL_MS", 50)
+    await _serve_html(browser_page, _html(
+        first_unknown=case == "unknown", second_free=case == "free",
+        second_sale=case if case in {"sale", "hidden"} else None,
+    ))
     target = _target()
     preview = await ListingPreviewService(_discovery_registry()).preview_complete_listing(
         browser_page, target
     )
 
-    if case == "unknown":
+    if case in {"unknown", "hidden"}:
         assert not preview.ready and not preview.rows and preview.digest is None
-        assert any("rights branch" in blocker for blocker in preview.blockers)
+        expected_blocker = "rights branch" if case == "unknown" else "did not exhaust and stabilize"
+        assert any(expected_blocker in blocker for blocker in preview.blockers)
         return
 
     assert preview.ready and preview.supports_exclusions
@@ -207,10 +226,11 @@ async def test_complete_listing_preview_requires_verified_ownership(
     ]
 
 
-@pytest.mark.parametrize("with_exclusion", [False, True])
+@pytest.mark.parametrize("case", ["free", "sale", "exclude_owned"])
 async def test_scope_from_preview_limits_full_to_owned_books_and_keeps_global_positions(
-    browser_page: Page, tmp_path, with_exclusion: bool,
+    browser_page: Page, tmp_path, case: str,
 ) -> None:
+    with_exclusion = case == "exclude_owned"
     navigations = []
 
     async def route(request_route) -> None:
@@ -218,7 +238,8 @@ async def test_scope_from_preview_limits_full_to_owned_books_and_keeps_global_po
         await request_route.fulfill(
             status=200,
             content_type="text/html; charset=utf-8",
-            body=_html(second_owned=with_exclusion, second_free=not with_exclusion),
+            body=_html(second_owned=with_exclusion, second_free=case == "free",
+                       second_sale="sale" if case == "sale" else None),
         )
 
     await browser_page.route("**/*", route)

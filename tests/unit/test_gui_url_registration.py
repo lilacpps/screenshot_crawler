@@ -488,6 +488,49 @@ def test_yanmaga_work_url_paste_confirm_preview_and_save(gui, metadata, encoded_
     assert len(full) == 1 and full[0][0] == frozenset({target.key})
 
 
+def test_ebookjapan_full_listing_url_prefills_title_and_saves(gui, monkeypatch):
+    from screenshot_crawler.core.browser import BrowserSession
+    from screenshot_crawler.registration.observation import observed_title
+    from screenshot_crawler.watchlist.service import WatchlistService
+
+    class MetadataSession:
+        async def new_page(self):
+            return self
+
+        async def close_page(self, page):
+            assert page is self
+
+        async def close(self):
+            pass
+
+    async def connect(_endpoint):
+        return MetadataSession()
+
+    async def observe(_resolver, _page, resolution):
+        assert resolution.site_work_identity == "ebookjapan-series:128230"
+        return observed_title(resolution, title, url)
+
+    dialog, _app = gui
+    url = "https://ebookjapan.yahoo.co.jp/books/all/128230/"
+    title = "人工作品２！"
+    catalog_before = dialog.catalog.read_bytes()
+    monkeypatch.setattr(BrowserSession, "connect", connect)
+    monkeypatch.setattr(UrlResolver, "observe", observe)
+    dialog.metadata.setChecked(True)
+    populate(dialog, url)
+
+    assert dialog.label_edit.text() == title
+    assert dialog.draft.readiness("1").status == "needs_manual_confirmation"
+    dialog.work_edit.setText("sample-work")
+    dialog.confirm()
+    assert dialog.draft.readiness("1").status == "ready"
+    preview_and_save(dialog)
+
+    target = WatchlistService(dialog.path).get("sample-work-ebookjapan")
+    assert (target.site, target.url, target.label) == ("ebookjapan", url, title)
+    assert dialog.catalog.read_bytes() == catalog_before
+
+
 @pytest.mark.parametrize("outcome", ["no", "yes", "failure"])
 @pytest.mark.parametrize("separator", ["-", "_"])
 def test_url_to_atomic_save_main_reload_and_single_full_confirmation(gui, tmp_path, monkeypatch, outcome, separator):

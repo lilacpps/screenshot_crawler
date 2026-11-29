@@ -21,6 +21,7 @@ CASES = (
     ("kadocomi", "https://comic-walker.com/detail/KC_000123_S?episodeType=first"),
 )
 TITLE = "人工作品２！ | 副題"
+EBOOKJAPAN = ("ebookjapan", "https://ebookjapan.yahoo.co.jp/books/all/128230/")
 
 
 def document(site, url, mode):
@@ -52,6 +53,17 @@ def document(site, url, mode):
         link = 'https://foreign.invalid/series/abcdef1234567' if mode == "wrong_binding" else '/series/1234567abcdef'
         node = f'<a class="ep-h-main-h-series" href="{link}">{title}</a>'
         body += f'<div id="xHeader">{node * (2 if mode == "duplicate" else 1)}</div>'
+    elif site == "ebookjapan":
+        if mode not in {"wrong_canonical", "matching_canonical"}:
+            body = ""  # Live listing has no canonical tag.
+        node = f'<div class="page-books-all__heading">{title}</div>'
+        detail = '<a href="/books/999/">詳細</a>' if mode == "wrong_binding" else '<a href="/books/128230/">詳細</a>'
+        if mode == "missing_binding":
+            detail = ""
+        if mode == "duplicate_binding":
+            detail *= 2
+        body += '<title>サイトの共通タイトル</title>' + node * (2 if mode == "duplicate" else 1)
+        body += f'<div class="page-books-all__bottom">{detail}<a href="#page-top">上へ</a></div>'
     else:
         native = {"props": {"pageProps": {"dehydratedState": {"queries": [{
             "queryKey": ["/api/contents/details/work", {"workCode": "KC_000123_S"}],
@@ -73,6 +85,10 @@ MODES = [(*case, mode) for case in CASES for mode in (
 MODES += [(*CASES[i], 'wrong_title') for i in (0, 1, 2, 3, 5)]
 MODES += [(*CASES[i], mode) for i in (2, 3) for mode in ('missing_binding', 'nonstring_title')]
 MODES += [(*CASES[4], 'wrong_binding'), (*CASES[1], 'unknown_format'), (*CASES[5], 'og_fallback')]
+MODES += [(*EBOOKJAPAN, mode) for mode in (
+    'ok', 'matching_canonical', 'wrong_canonical', 'missing_title', 'duplicate',
+    'wrong_binding', 'missing_binding', 'duplicate_binding', 'redirect', 'http_error',
+)]
 
 
 @pytest.mark.parametrize('site,input_url,mode', MODES)
@@ -121,10 +137,10 @@ async def test_metadata_is_bound_and_non_consuming(browser_page, monkeypatch, si
     assert requests == [('GET', initial.discovery_url)] and escaped == []
     assert result.discovery_url == initial.discovery_url
     assert result.site_work_identity == initial.site_work_identity
-    if mode in {'ok', 'og_fallback'}:
+    if mode in {'ok', 'og_fallback', 'matching_canonical'}:
         assert result.title == TITLE and result.status == initial.status
         assert resolver.resolution_error(result) is None
-    elif mode in {'wrong_canonical', 'redirect', 'wrong_binding', 'wrong_title'}:
+    elif mode in {'wrong_canonical', 'redirect', 'wrong_binding', 'wrong_title', 'duplicate_binding'}:
         assert result.status == 'blocked' and result.title is None
     else:
         assert result.status == initial.status and result.title is None and result.warnings

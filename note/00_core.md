@@ -603,8 +603,9 @@ below remain prior evidence, not a new live verification of this change.
 Complete-list preview supports magapoke/jumpplus/zeblack/comicdays/piccoma/
 hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan. Kadocomi requires
 a nonempty contiguous range. ebookjapan uses its authenticated Full listing proof and
-returns purchased, priced unpurchased, and explicitly free volumes for scope editing. Its
-scoped Full synchronizes only purchased volumes within the selected scope.
+returns purchased, priced unpurchased (including verified sale cards), and
+explicitly free volumes for scope editing. Its scoped Full synchronizes only
+purchased volumes within the selected scope.
 See [ebookjapan Discovery](15_ebookjapan.md#scope) for verification details.
 Other sites needing detail are blocked.
 New single-source Works may skip detail.
@@ -684,7 +685,11 @@ https://pypi.org/project/pykakasi/2.3.0/ (checked 2026-11-02).
 
 Read-only registration/resolver.py injects the existing Discovery registry;
 site-owned optional hooks accept the supported Discovery entry forms, including
-ebookjapan's full-list URL and Yanmaga's work URL. A site can opt in to
+ebookjapan's full-list URL and Yanmaga's work URL. ebookjapan can prefill the
+work title from a single guarded GET of the full-list document. The site hook
+binds the heading to the native series ID using the detail link. The GUI keeps
+the full-list URL and existing confirmation and save flow. See
+[ebookjapan Discovery](15_ebookjapan.md#scope) for the verified URL. A site can opt in to
 percent-encoded non-ASCII path bytes via
 `registration_allows_encoded_path`. The resolver rejects escaped ASCII,
 malformed escapes, escaped authority/query components, and escapes in saved

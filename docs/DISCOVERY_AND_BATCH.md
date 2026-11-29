@@ -3183,8 +3183,13 @@ The Adapter reports `AccessConsumption` only after the requested ticket control 
 without invoking Discovery, opening a reader, or writing Watchlist/Catalog/ZIP.
 The new entry validates HTTPS/exact official host, authority, query and path
 strictly; existing Discovery parsers and saved targets retain their contracts.
-The supported site entry forms are recognized, including ebookjapan's full-list
-URL and Yanmaga's `https://yanmaga.jp/comics/<work-slug>` work URL.
+The supported site entry forms are recognized, including ebookjapan's
+`https://ebookjapan.yahoo.co.jp/books/all/<series-id>/` full-list URL and
+Yanmaga's `https://yanmaga.jp/comics/<work-slug>` work URL. ebookjapan's
+optional title observation reads only the exact full-list document. A unique
+series heading must be bound by the same-series detail link; a canonical tag,
+if present, must match the full-list URL. The saved URL remains the full-list
+entry. The registration dialog still requires human confirmation.
 Yanmaga uses its existing work parser and the decoded slug as same-site work
 identity, saving the literal work URL in the same form as Watchlist. Its title
 remains unknown until human confirmation; registration makes no browser request.
@@ -3290,7 +3295,9 @@ normal Discovery and reader entry remain responsible for current access checks.
 Complete-list preview supports magapoke/jumpplus/zeblack/comicdays/piccoma/
 hanayume/younganimal/bookwalker/kadocomi/herosweb/ebookjapan/comicfuz. ebookjapan requires
 a signed-in session and displays purchased, priced unpurchased, and explicitly
-free volumes. Its Full Discovery synchronizes only purchased products.
+free volumes. A priced unpurchased row can show a regular price or the verified
+combination of original price, lower sale price, and sale deadline. Its Full
+Discovery synchronizes only purchased products.
 Kadocomi and ComicFUZ require a nonempty contiguous range. ComicFUZ previews
 the public Work document's chapter groups with scripts disabled. Access status
 is unknown in the preview and is checked by normal Discovery. Other sites
