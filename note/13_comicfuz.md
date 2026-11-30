@@ -60,6 +60,30 @@ The related Unit and local Chromium selections passed 301 tests with zero
 skips. Scoped Ruff and `git diff --check` passed. Repository-wide Ruff still
 reports the two existing `DTZ001` findings in the ComicFUZ policy tests.
 
+## Relative rentals after rediscovery (2026-11-30)
+
+Normal Discovery stores `unknown` when the rendered row combines `無料`
+with a relative rental marker. For an available source with an exact-format
+native work/chapter ID, a timezone-aware `quota_started_at` at or before now,
+and no finite grant, ComicFUZ Site Policy schedules the existing `direct` +
+`work_ticket` revalidation for both `quota` and `unknown`. Both GUI inventory
+and normal `batch plan` reflect that candidate from the existing Catalog and
+Watchlist. This also covers a Full Discovery after a `discovery_scope` edit.
+
+The direct path confirms the live target rental and the zero-cost viewer
+exchange before capture. An `unknown` source stays ineligible for a consuming
+or grant-only pass. A relative countdown does not create a finite expiry. An
+`unknown` source without usable history remains in 要確認. The change requires
+no Catalog rewrite or rediscovery for existing `unknown` rows with usable
+history.
+
+The local Chromium regression changes the Watchlist scope, runs Full Discovery,
+checks inventory and both Batch plans, then captures through END and verifies
+the ZIP with exactly one zero-cost viewer request. The live Catalog is checked
+read-only for the affected Work1906/51507 and Work2430/36231 candidates. This
+policy change was not exercised in a new live viewer or ticket attempt.
+The related Unit and local Chromium tests passed 510 cases with zero skips.
+
 ## Watchlist URL registration hook (Stage 06A, 2026-11-03)
 
 Work entry and exact position=thumbnail hint; work identity.
@@ -107,7 +131,7 @@ The same-day Work3500 grant-only local skip was separately run with Page creatio
 
 Phase 04 A adds a fail-closed same-operation path for the observed relative rental marker `残り2日`: a positive matched ticket response and fresh exact-target React state must agree on the same relative marker and complete zero-point metadata. This marker permits only the current entry; it is not converted to an absolute expiry and does not create a future source grant. A separate non-consuming Work3342 snapshot saw the raw marker; a bounded Work3500 scalar probe confirmed SSR has an own typed amount 30 with no type field while row and runtime share the exact Chapter and point objects whose generated amount/type are known zero. The separate probe is not run5 response proof. Phase 04 A passed independent synthetic review. Run4/run5 remain untouched and no ticket action occurred during these probes. Detailed evidence and sanitizer boundaries are in the work-ticket progress ledger.
 
-Phase 04 B implements a separate non-consuming direct revalidation for a selected Catalog quota source with an old quota timestamp and no finite source grant. The timestamp is only a planning hint. The adapter revalidates the selected current Work row and exact chapter-native relative rental, then requires one strict `useTicket=false` viewer response with both point amounts zero before existing capture/END. Work3500 run10 completed the normal direct path through END/ZIP/Completed with the source quota timestamp and Work resource ledger unchanged and no source grant. The B-only `rental_listing` snapshot requires identical row/runtime Chapter and point objects, typed runtime zero, and own nonnegative SSR target amount (its meaning remains unknown and it is not current price or rights authority). This B snapshot requires an observed exact pair of row base and already-viewed classes, with an optional literal root `false`. Mixed pairs, extra root classes, descendant `false`, and unfamiliar price or access markers fail closed. Availability may be true or false independently of an active rental. Historical failures: runs7-9 failed closed before completion; run10 is the successful B capture. Work3152 run4 and Work3342 run5 remain unknown/potential, and Work3667 remains quarantined.
+Phase 04 B introduced the non-consuming direct revalidation now used for a selected Catalog `quota` or `unknown` source with a recorded quota timestamp and no finite source grant. The timestamp is only a planning hint. The adapter revalidates the selected current Work row and exact chapter-native relative rental, then requires one strict `useTicket=false` viewer response with both point amounts zero before existing capture/END. Work3500 run10 completed the normal direct path through END/ZIP/Completed with the source quota timestamp and Work resource ledger unchanged and no source grant. The B-only `rental_listing` snapshot requires identical row/runtime Chapter and point objects, typed runtime zero, and own nonnegative SSR target amount (its meaning remains unknown and it is not current price or rights authority). This B snapshot requires an observed exact pair of row base and already-viewed classes, with an optional literal root `false`. Mixed pairs, extra root classes, descendant `false`, and unfamiliar price or access markers fail closed. Availability may be true or false independently of an active rental. Historical failures: runs7-9 failed closed before completion; run10 is the successful B capture. Work3152 run4 and Work3342 run5 remain unknown/potential, and Work3667 remains quarantined.
 
 The accepted row-root pairs are `Chapter_chapter__wJPBe` with `Chapter_chapter__alreadyViewed__BYLMn` and `Chapter_chapter__yBHGE` with `Chapter_chapter__alreadyViewed__n_0yI`. The B-only recovery badge accepts either `Charge_charge__JSGmu` or `Charge_charge__ZMeYL` paired with literal `undefined`. It still requires matching native recovery state, visible label, and icon. Saved Batch diagnostics from 18:32 and 18:34 JST on 2026-11-25 showed the updated row pair with root `false`, `無料`, and `残り2日` and the updated badge for Work409/chapter2920 (item 57016, source 57323). The browser-backed Batch fixture reaches END and packages the archive with both updated class checks. Separate browser cases cover the previous row pair and reject a mixed pair.
 

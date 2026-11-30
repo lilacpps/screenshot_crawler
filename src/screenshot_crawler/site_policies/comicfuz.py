@@ -242,22 +242,30 @@ class ComicFuzSitePolicy(SitePolicy):
             grant_until = _parse_optional_grant(source.access_granted_until)
             if grant_until is not None and grant_until > current:
                 return PolicyDecision(True, "direct", "active_access_grant")
-            quota_started_at = source.quota_started_at
-            if quota_started_at is not None and source.access_granted_until is None:
-                consumed_at = _parse_aware(quota_started_at)
-                if (
-                    not re.fullmatch(r"[0-9]+:[0-9]+", source.external_id)
-                    or consumed_at is None
-                    or consumed_at > current
-                ):
-                    return PolicyDecision(False, None, "quota_history_timestamp_untrusted")
-                return PolicyDecision(
-                    True,
-                    "direct",
-                    "live_rental_revalidation",
-                    consumes_quota=False,
-                    quota_resource=self.WORK_TICKET_RESOURCE,
-                )
+
+        # A relative rental may appear unknown to Discovery. History can schedule
+        # the guarded live verification, but the adapter must prove usable access.
+        if (
+            source.access_mode in {"quota", "unknown"}
+            and source.quota_started_at is not None
+            and source.access_granted_until is None
+        ):
+            consumed_at = _parse_aware(source.quota_started_at)
+            if (
+                not re.fullmatch(r"[0-9]+:[0-9]+", source.external_id)
+                or consumed_at is None
+                or consumed_at > current
+            ):
+                return PolicyDecision(False, None, "quota_history_timestamp_untrusted")
+            return PolicyDecision(
+                True,
+                "direct",
+                "live_rental_revalidation",
+                consumes_quota=False,
+                quota_resource=self.WORK_TICKET_RESOURCE,
+            )
+
+        if source.access_mode == "quota":
             return PolicyDecision(
                 True,
                 "quota",
@@ -289,6 +297,7 @@ class ComicFuzSitePolicy(SitePolicy):
         decision = self.evaluate(source, now=now, quota_available=quota_available)
         if (
             quota_resource == self.WORK_TICKET_RESOURCE
+            and source.access_mode == "quota"
             and decision.reason == "live_rental_revalidation"
         ):
             return PolicyDecision(

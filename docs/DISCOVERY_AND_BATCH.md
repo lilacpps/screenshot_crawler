@@ -625,6 +625,16 @@ possible debit still ends the current attempt. Normal Batch and grant-only
 share this policy, and a confirmed consumption still drives the site's daily
 cooldown. Piccoma retains its separate same-Source history guard.
 
+ComicFUZ Discovery can record `unknown` for a relative-rental row. For an
+available source with an exact-format native ID, a recorded non-future ticket
+timestamp and no finite grant, normal Batch may schedule the existing
+non-consuming rental revalidation for `quota` or `unknown`. The adapter must
+confirm the exact live rental and zero-cost viewer request and response before
+capture. A source classified `unknown` is ineligible for ticket consumption,
+including in an explicit resource pass or grant-only plan. Inventory counts the
+eligible revalidation as a direct candidate. Discovery retains the observed
+access mode and the relative countdown creates no finite grant.
+
 `PolicyDecision.pending_quota` is an inventory/display signal; it does not by
 itself authorize execution. Piccoma's policy separately admits available quota
 sources in normal Batch through `piccoma_ticket_auto` and in grant-only through

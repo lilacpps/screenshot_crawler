@@ -32,6 +32,7 @@ from screenshot_crawler.core.models import RunConfig
 from screenshot_crawler.core.runner import CrawlerRunner
 from screenshot_crawler.core.state import PageState
 from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.management.inventory import InventoryService
 from screenshot_crawler.runtime_settings import SiteRuntimeSettings
 from screenshot_crawler.site_adapters.base import AccessConsumption
 from screenshot_crawler.site_adapters.comicfuz import (
@@ -47,7 +48,7 @@ from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
 )
 from screenshot_crawler.site_adapters.registry import AdapterRegistry
 from screenshot_crawler.site_policies import ComicFuzSitePolicy, SitePolicyRegistry
-from screenshot_crawler.watchlist import WatchlistTarget
+from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -2312,11 +2313,32 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     assert before_work_state is None
 
     current_listing[0] = current_relative_rental_listing
+    scoped_target = watchlist.update_target(
+        target.key, discovery_scope=DiscoveryScope(from_url=f"{BASE}/manga/viewer/{chapter_id}")
+    )
+    result = await discovery.discover(browser_page, scoped_target, "full")
+    assert result.complete is True
+    rediscovered = catalog.get_source(source.id)
+    assert rediscovered.access_mode == "unknown"
+    assert rediscovered.quota_started_at == before_source.quota_started_at
+    assert rediscovered.access_granted_until is None
+
+    inventory = InventoryService().load(
+        catalog.path, watchlist.path, now=now, runtime_path=tmp_path / "runtime.yaml"
+    )
+    summary = inventory.summaries[("site", "comicfuz")]
+    assert summary.sync_status == "synced"
+    assert summary.counts.direct == 1
+    assert summary.counts.unknown == 0
+
     policies = SitePolicyRegistry()
     policies.register("comicfuz", ComicFuzSitePolicy)
-    plan = BatchPlanner(catalog, policies, watchlist=watchlist).plan(
-        site="comicfuz", now=now
+    planner = BatchPlanner(catalog, policies, watchlist=watchlist)
+    grant_only = planner.plan(
+        site="comicfuz", now=now, quota_resource="work_ticket", output_mode="grant_only"
     )
+    assert not grant_only.candidates
+    plan = planner.plan(site="comicfuz", now=now)
     assert len(plan.candidates) == 1
     candidate = plan.candidates[0]
     assert candidate.external_id == f"{work_id}:{chapter_id}"
@@ -2365,7 +2387,7 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     assert (adapter._empty_ssr_reader_identity is not None) is empty_ssr
     assert api_requests == [direct_request]
     assert viewer_visits == [f"{BASE}/manga/viewer/{chapter_id}"]
-    assert len(work_visits) == 2
+    assert len(work_visits) == 3
 
 
 @pytest.mark.parametrize("entry", ["direct_rental", "grant_unavailable", "grant_unconfirmed"])

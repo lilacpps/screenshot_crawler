@@ -741,7 +741,7 @@ site integrationが対象・保存namespace・優先順を管理し、CoreはCat
 - incrementalで未観測過去sourceをunavailableにしない
 - default known-streakがsite固有access遷移に安全でない場合は、site-specific stable boundary policyを許容する
 - cross-site duplicateを自動mergeしない
-- paid/unknown sourceを自動crawlしない
+- 有償または現在の閲覧権限が未確認のsourceを自動crawlしない。COMIC FUZではCatalogが`unknown`でも、Site Policyが記録済みのチケット利用履歴をもとに非消費の事前確認を選べる。Adapterが対象話の現在の貸出と費用ゼロのviewer通信を確認した場合に限り取得へ進む。
 - active quota grantを新規quotaとして二重消費扱いしない
 - Site Policy ruleをCrawlerへ持ち込まない
 - BookWalker Discoveryでreaderを開いてまる読みtimerを開始しない

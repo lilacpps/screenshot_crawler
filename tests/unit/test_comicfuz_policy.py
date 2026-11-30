@@ -115,10 +115,13 @@ def test_comicfuz_episode_grant_is_direct_only_while_strictly_unexpired() -> Non
         policy.evaluate(naive_grant, now=NOW, quota_available=0)
 
 
-def test_comicfuz_past_quota_history_is_only_a_direct_revalidation_hint() -> None:
+@pytest.mark.parametrize("access_mode", ["quota", "unknown"])
+def test_comicfuz_past_quota_history_is_only_a_direct_revalidation_hint(
+    access_mode: str,
+) -> None:
     policy = ComicFuzSitePolicy()
     source = replace(
-        _source("quota"),
+        _source(access_mode),
         quota_started_at="2026-10-12T23:59:00+09:00",
     )
     decision = policy.evaluate(source, now=NOW, quota_available=0)
@@ -131,17 +134,19 @@ def test_comicfuz_past_quota_history_is_only_a_direct_revalidation_hint() -> Non
         decision.quota_commit_mode,
     ) == (True, "direct", "live_rental_revalidation", False, "work_ticket", "before_run")
 
-    # Explicit resource selection preserves the requested quota pass; the old
-    # timestamp never becomes a grant or a finite expiry.
+    # An explicit resource pass can spend only for a positively classified quota source.
     explicit = policy.evaluate_for_quota_resource(
         source,
         now=NOW,
         quota_available=0,
         quota_resource="work_ticket",
     )
-    assert (explicit.access_strategy, explicit.reason, explicit.consumes_quota) == (
-        "quota", "work_ticket", True
+    expected = (
+        ("quota", "work_ticket", True)
+        if access_mode == "quota"
+        else ("direct", "live_rental_revalidation", False)
     )
+    assert (explicit.access_strategy, explicit.reason, explicit.consumes_quota) == expected
     assert explicit.quota_resource == "work_ticket"
     assert policy.allows_automatic_candidate_retry() is False
 
@@ -152,21 +157,28 @@ def test_comicfuz_past_quota_history_is_only_a_direct_revalidation_hint() -> Non
     expired_decision = policy.evaluate(
         expired_finite_grant, now=NOW, quota_available=0
     )
-    assert (expired_decision.access_strategy, expired_decision.reason) == (
-        "quota",
-        "work_ticket",
+    expected = (
+        ("quota", "work_ticket", True) if access_mode == "quota" else (None, "unknown", False)
     )
-    assert expired_decision.consumes_quota is True
+    assert (
+        expired_decision.access_strategy, expired_decision.reason, expired_decision.consumes_quota
+    ) == expected
 
 
+@pytest.mark.parametrize("access_mode", ["quota", "unknown"])
 @pytest.mark.parametrize(
-    "quota_started_at",
-    ["2026-10-13T12:00:01+09:00", "2026-10-13T11:00:00", "not-a-timestamp"],
+    ("external_id", "quota_started_at"),
+    [
+        ("1970:80641", "2026-10-13T12:00:01+09:00"),
+        ("1970:80641", "2026-10-13T11:00:00"),
+        ("1970:80641", "not-a-timestamp"),
+        ("80641", "2026-10-13T11:00:00+09:00"),
+    ],
 )
 def test_comicfuz_untrusted_quota_history_does_not_select_direct_or_quota(
-    quota_started_at: str,
+    access_mode: str, external_id: str, quota_started_at: str,
 ) -> None:
-    source = replace(_source("quota"), quota_started_at=quota_started_at)
+    source = replace(_source(access_mode), external_id=external_id, quota_started_at=quota_started_at)
     decision = ComicFuzSitePolicy().evaluate(source, now=NOW, quota_available=0)
     assert (decision.eligible, decision.access_strategy, decision.reason) == (
         False,
