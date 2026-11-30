@@ -2172,9 +2172,14 @@ async def test_comicfuz_rental_listing_requires_runtime_refs_and_valid_ssr_amoun
 
 
 @pytest.mark.parametrize(
-    ("body_count", "first_page_blank", "empty_ssr"),
-    [(11, False, False), (12, True, False), (12, True, True)],
-    ids=["nonblank-first", "blank-first-even", "blank-first-even-empty-ssr"],
+    ("body_count", "first_page_blank", "empty_ssr", "expected_extra_group"),
+    [
+        (11, False, False, (12,)),
+        (12, True, False, (13,)),
+        (12, True, True, (13,)),
+        (14, False, False, (14, 15)),
+    ],
+    ids=["nonblank-first-odd", "blank-first-even", "blank-first-even-empty-ssr", "nonblank-first-even"],
 )
 async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     browser_page,
@@ -2184,6 +2189,7 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     body_count: int,
     first_page_blank: bool,
     empty_ssr: bool,
+    expected_extra_group: tuple[int, ...],
 ) -> None:
     work_id, chapter_id = "3342", "46741"
     work_url = f"{BASE}/manga/{work_id}"
@@ -2370,7 +2376,7 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     after_source = catalog.get_source(source.id)
     assert result.stop_reason == "end" and result.page_count == body_count
     assert run.status == "succeeded" and run.page_count == body_count
-    assert adapter._advanced_extra_groups == ((body_count + 1,),)
+    assert adapter._advanced_extra_groups == (expected_extra_group,)
     with zipfile.ZipFile(result.archive_path) as archive:
         assert len(archive.namelist()) == body_count
     assert "access_consumption_confirmed:" not in (run.stop_reason or "")
@@ -2726,17 +2732,19 @@ async def test_comicfuz_batch_four_extra_tail(
 
 
 @pytest.mark.parametrize(
-    ("body_count", "first_page_blank"), [(13, True), (12, False)],
-    ids=["blank-first-odd", "nonblank-first-even-rejected"],
+    ("body_count", "first_page_blank", "skip_last_extra"),
+    [(13, True, False), (14, False, False), (14, False, True)],
+    ids=["blank-first-odd", "nonblank-first-even", "nonblank-first-even-missing-extras"],
 )
 async def test_comicfuz_public_free_empty_ssr_batch_linked_tail(
     browser_page, tmp_path: Path, sync_legacy_unscoped_work, body_count: int,
-    first_page_blank: bool,
+    first_page_blank: bool, skip_last_extra: bool,
 ) -> None:
     catalog, _, _, _, candidate, executor, _, _ = await _comicfuz_batch_fixture(
         browser_page, tmp_path, sync_legacy_unscoped_work,
         empty_free_ssr=True,
         extra_tail_linked_pair=True,
+        skip_last_extra=skip_last_extra,
         first_mode_body_page_count=body_count,
         true_mode_body_page_count=body_count,
         first_page_blank=first_page_blank,
@@ -2751,8 +2759,8 @@ async def test_comicfuz_public_free_empty_ssr_batch_linked_tail(
         max_pages=body_count,
         now=NOW,
     )
-    if not first_page_blank:
-        with pytest.raises(CandidateExecutionError, match="conflicts with the first-page layout"):
+    if skip_last_extra:
+        with pytest.raises(CandidateExecutionError, match="skipped the final linked extra"):
             await operation
         assert catalog.get_item(candidate.item_id).status == "pending"
         assert catalog.list_artifacts(item_id=candidate.item_id) == []

@@ -1498,13 +1498,6 @@ class ComicFuzAdapter(SiteAdapter):
             if self._chapter_id != snapshot.get("viewer_chapter_id"):
                 raise UnknownPageStateError("ComicFUZ viewer page list belongs to another episode")
             if (
-                extra_index is not None and len(pages) == extra_index + 4
-                and not is_first_page_blank and extra_index % 2 == 0
-            ):
-                raise UnknownPageStateError(
-                    "ComicFUZ linked extra pair conflicts with the first-page layout"
-                )
-            if (
                 extra_index is not None and len(pages) == extra_index + 6
                 and (is_first_page_blank or extra_index % 2 == 0)
             ):
@@ -2140,10 +2133,12 @@ class ComicFuzAdapter(SiteAdapter):
             raise UnknownPageStateError("ComicFUZ extra tail is out of sequence")
 
     def _linked_extra_pair_group(self, extra: int) -> tuple[int, ...]:
-        # With a blank opening half-spread, an odd body count fills the final
-        # body spread. The other supported alignments pair its last body with
-        # the first linked extra, leaving only the second extra to advance.
-        return (extra, extra + 1) if self._is_first_page_blank and extra % 2 else (extra + 1,)
+        # `extra` is the first extra's native index and thus the body count.
+        # A blank opening leaves one body image on the first spread. The
+        # remaining body images fill pairs when the total is odd (blank-first)
+        # or even (nonblank-first), leaving both extras together.
+        complete_body_spread = extra % 2 == (1 if self._is_first_page_blank else 0)
+        return (extra, extra + 1) if complete_body_spread else (extra + 1,)
 
     def _require_extra_tail_end(self) -> None:
         extra = self._extra_page_index

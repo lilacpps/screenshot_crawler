@@ -16,7 +16,7 @@ The run9 non-consuming role probe observed the stable native tail `[unlinked_ext
 
 Work409/chapter2920 also verifies a nonblank first spread with an odd body prefix followed by two linked extras, `google_ads`, and `last_page`. The adapter requires the final body and first linked extra to share a spread, then advances the second linked extra once before END. This target passed a live direct capture and isolated ZIP verification with 11 body PNGs and zero ticket consumption.
 
-Work409/chapter2919 verifies the blank-first alignment with 13 body pages. The adapter requires a complete final body spread, then advances both linked extras in one spread before END.
+Work409/chapter2919 verifies the blank-first odd alignment with 13 body pages. Work474/chapter2622 verifies the nonblank-first even alignment with 14 body pages. Both layouts finish the body on a complete spread and require one advance of the following two-linked-extra spread before END. An isolated direct-rental Batch execution for chapter 2622 reached END, verified a body-only 14-PNG ZIP, and recorded Completed with zero ticket consumption. The mixed spreads documented for chapters 2920 and 2618 require the corresponding final single-extra advance.
 
 Work474/chapter2618 verifies a blank-first alignment with 12 body pages. The final body shares its spread with the first linked extra, then the second linked extra advances alone before END. The successful direct rental proof also binds an exact empty-SSR reader on the same Page after the matched zero-cost API response and the live rental cross-check. This target reached END in an isolated live capture with 12 body PNGs and zero ticket consumption.
 
