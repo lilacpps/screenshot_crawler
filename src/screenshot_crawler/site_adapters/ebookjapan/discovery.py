@@ -53,7 +53,7 @@ _VOLUME_SUFFIX = re.compile(
 _CONFLICTING_RIGHT = re.compile(r"レンタル|無料で読む|試し読み|読み放題|期限付き|無料巻")
 _DISCOUNT_LIMIT = re.compile(r"(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12][0-9]|3[01])まで")
 
-_FULL_LISTING_JS = r"""() => {
+_FULL_LISTING_JS = r"""readerProductPath => {
   const host = 'ebookjapan.yahoo.co.jp';
   const visible = (element, stopAt = document.documentElement) => {
     if (!element || element.getClientRects().length === 0) return false;
@@ -130,6 +130,11 @@ _FULL_LISTING_JS = r"""() => {
   const rows = cards.map((card, index) => {
     const cardRect = card.getBoundingClientRect();
     const links = [...card.querySelectorAll('a.book-item[href]')];
+    const path = links.length === 1 ? safePath(links[0].href) : null;
+    // The caption can be truncated. Reader entry can recover the full title
+    // from the cover inside the exact product link it is about to open.
+    const covers = path && path === readerProductPath
+      ? links[0].querySelectorAll('img.lazy-img') : [];
     const titleNodes = [...card.querySelectorAll('.book-caption__title')].filter(element => visible(element, card));
     const badgeNodes = [...card.querySelectorAll('span.book-caption__tagtext')];
     const badges = badgeNodes.map(element => ({
@@ -146,8 +151,9 @@ _FULL_LISTING_JS = r"""() => {
     const allBadgeTexts = badges.filter(badge => badge.visible).map(badge => badge.text);
     return {
       index,
-      path: links.length === 1 ? safePath(links[0].href) : null,
+      path,
       linkCount: links.length,
+      coverAlt: covers.length === 1 ? covers[0].getAttribute('alt') : null,
       title: titleNodes.length === 1
         ? (titleNodes[0].innerText || titleNodes[0].textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160)
         : null,

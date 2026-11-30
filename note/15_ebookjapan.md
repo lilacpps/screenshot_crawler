@@ -403,6 +403,28 @@ Independent actual v5 pilot evidence for one Muda 2 cover: `output/ebookjapan_ex
 
 **Source-host evidence:** A metadata-only normal-owned Muda 2 observation established exact hostname `prod-contents-br-page.akamaized.net` for currentSrc, stable natural dimensions 1280 x 1792, one exact current-document Request match and no overflow; it read no response body or pixels. Evidence: `output/ebookjapan_experiment/e2e-validation/source-url-metadata-20261109/source-url-metadata-live-v1.json` (SHA-256 `58cd4c442f4160cb39ba0e74752760ba006a95b4de054967991e8ecd2b5f7487`). The adapter allows only this exact observed hostname for source Request/currentSrc binding and AccessGuard relevance; no suffix or wildcard matching. The actual v5 C pilot cited above is separate evidence of one successful source capture.
 
+## Purchased Reader title verification
+
+Reader entry compares the normalized title with the exact owned product's
+title. It also accepts the observed `作品名 2巻` to `作品名(2)` alias. For a
+listing caption ending in `...（巻番号）`, it reads the full `alt` from the
+unique `img.lazy-img` inside the exact product link. The full title must extend
+the visible prefix and preserve the volume number. The adapter requires the
+resolved title to settle with the owned card and verifies it again before
+clicking `読む`. It compares the complete title with the Reader, then pins the
+Reader's own title to check for drift. Missing, ambiguous or conflicting
+evidence prevents entry. Discovery keeps using the visible caption.
+
+On 2026-11-30, shared-CDP Chrome confirmed that owned product `A004020934`
+showed an abbreviated caption ending in `...（6）`, while its cover `alt`
+matched the complete Reader title. After the fix, production `direct`
+initialization reached `CONTENT` at `1/203` on `/viewer/purchased/B00164020934/`.
+The bounded live check covered entry and frame readiness. The local Chromium
+regression covers capture through END and ZIP for the abbreviated-title case
+and rejects a Reader with the same caption prefix and volume but a different
+complete title. The affected Unit and Chromium selections passed 373 tests
+with zero skips.
+
 ## Stage 02 bounded Viewer observations and accepted one-work D baseline
 
 The probe entered Angel position 10 (`A000083590`) and Mudazumo global position

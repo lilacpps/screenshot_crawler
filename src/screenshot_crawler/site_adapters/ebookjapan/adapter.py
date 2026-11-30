@@ -67,6 +67,7 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     NAVIGATION_TARGET_JS,
     normalize_title,
     reader_title_matches_owned_title,
+    resolve_owned_card_title,
 )
 from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
@@ -402,7 +403,8 @@ class EbookJapanAdapter(SiteAdapter):
             "https", SITE_HOST, f"/books/all/{series_id}/", "", ""
         ):
             raise UnknownPageStateError("ebookjapan left the exact full-list entry route")
-        payload = await page.evaluate(_FULL_LISTING_JS)
+        target_path = f"/books/{series_id}/{external_id}/"
+        payload = await page.evaluate(_FULL_LISTING_JS, target_path)
         if not isinstance(payload, Mapping):
             raise UnknownPageStateError("ebookjapan listing identity is unavailable")
         if (
@@ -419,7 +421,6 @@ class EbookJapanAdapter(SiteAdapter):
         rows = payload.get("rows")
         if not isinstance(rows, list):
             raise UnknownPageStateError("ebookjapan listing rows are malformed")
-        target_path = f"/books/{series_id}/{external_id}/"
         matches = [
             row for row in rows
             if isinstance(row, Mapping) and row.get("path") == target_path
@@ -435,7 +436,7 @@ class EbookJapanAdapter(SiteAdapter):
         return {
             "payload": payload,
             "row": row,
-            "title": title,
+            "title": resolve_owned_card_title(title, row.get("coverAlt")),
             "ownership": _classify_card(row),
         }
 
@@ -453,12 +454,13 @@ class EbookJapanAdapter(SiteAdapter):
             # A matching SSR-owned bit is a hydration witness, not a live
             # entitlement. Wait through a transient client price/basket state;
             # never click until the visible card independently says owned.
-            if snapshot["ownership"] == "owned":
+            if snapshot["ownership"] == "owned" and snapshot["title"] is not None:
                 signature = (
                     payload.get("pageUrl"),
                     payload.get("accountAuthenticated"),
                     row.get("path"),
                     row.get("title"),
+                    snapshot["title"],
                     _rights_signature({"rows": [row]}),
                 )
                 if signature == previous:
@@ -477,7 +479,7 @@ class EbookJapanAdapter(SiteAdapter):
                     min(round(_OWNERSHIP_POLL_SECONDS * 1000), max(1, round(remaining * 1000)))
                 )
         raise UnknownPageStateError(
-            "ebookjapan owned-card hydration did not settle to the static ownership witness"
+            "ebookjapan owned-card title and ownership did not settle to a verified state"
         ) from None
 
     async def _wait_for_signed_in_listing(self, page: Page) -> None:
@@ -559,7 +561,12 @@ class EbookJapanAdapter(SiteAdapter):
         self, page: Page, *, target_path: str, card, action
     ) -> None:
         snapshot = await self._owned_listing_snapshot(page)
-        if snapshot["ownership"] != "owned" or normalize_title(str(snapshot["title"])) != normalize_title(self._owned_title or ""):
+        title = snapshot["title"]
+        if (
+            snapshot["ownership"] != "owned"
+            or not isinstance(title, str)
+            or normalize_title(title) != normalize_title(self._owned_title or "")
+        ):
             raise UnknownPageStateError(
                 "ebookjapan owned card changed immediately before Reader entry"
             )

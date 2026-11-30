@@ -16,10 +16,27 @@ MAX_PART_PIXELS = 2_000_000
 _COUNTER = re.compile(r"^(\d+)\s*/\s*(\d+)$")
 _CARD_VOLUME_SUFFIX = re.compile(r"^(?P<base>.+?)(?P<number>[1-9][0-9]{0,2})巻$")
 _READER_VOLUME_SUFFIX = re.compile(r"^(?P<base>.+)\((?P<number>[1-9][0-9]{0,2})\)$")
+_ABBREVIATED_CARD_TITLE = re.compile(r"^(?P<prefix>.+)\.\.\.\((?P<number>[1-9][0-9]{0,2})\)$")
 
 
 def normalize_title(value: str) -> str:
     return "".join(unicodedata.normalize("NFKC", value).split())
+
+
+def resolve_owned_card_title(caption: str, cover_alt: object) -> str | None:
+    """Recover an abbreviated volume title from its own product link's cover."""
+    abbreviated = _ABBREVIATED_CARD_TITLE.fullmatch(normalize_title(caption))
+    if abbreviated is None:
+        return caption
+    if not isinstance(cover_alt, str):
+        return None
+    full_title = _READER_VOLUME_SUFFIX.fullmatch(normalize_title(cover_alt))
+    if full_title is None or full_title["number"] != abbreviated["number"]:
+        return None
+    prefix, base = abbreviated["prefix"], full_title["base"]
+    if not base.startswith(prefix) or base == prefix or base.endswith("..."):
+        return None
+    return cover_alt.strip()
 
 
 def reader_title_matches_owned_title(owned_title: str, reader_title: str) -> bool:

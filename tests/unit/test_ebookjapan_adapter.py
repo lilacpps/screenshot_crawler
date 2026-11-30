@@ -15,6 +15,7 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     normalize_title,
     parse_page_counter,
     reader_title_matches_owned_title,
+    resolve_owned_card_title,
 )
 
 
@@ -498,6 +499,25 @@ def test_reader_title_accepts_only_exact_or_observed_one_way_volume_alias(
     owned: str, reader: str, expected: bool
 ) -> None:
     assert reader_title_matches_owned_title(owned, reader) is expected
+
+
+@pytest.mark.parametrize(
+    ("caption", "cover_alt", "expected"),
+    [
+        ("漫画 2巻", "別作品(3)", "漫画 2巻"),
+        ("漫画...（2）", "漫画の続き（２）", "漫画の続き（２）"),
+        ("漫画...（2）", None, None),
+        ("漫画...（2）", "別作品(2)", None),
+        ("漫画...（2）", "漫画の続き(3)", None),
+        ("漫画...（2）", "漫画(2)", None),
+        ("漫画...（2）", "漫画の続き...(2)", None),
+        ("漫画...（2）", "漫画の続き", None),
+    ],
+)
+def test_abbreviated_card_title_requires_a_complete_consistent_cover_title(
+    caption: str, cover_alt: str | None, expected: str | None,
+) -> None:
+    assert resolve_owned_card_title(caption, cover_alt) == expected
 
 
 def test_toolbar_shortcut_frame_guard_binds_viewport_nodes_and_paint() -> None:

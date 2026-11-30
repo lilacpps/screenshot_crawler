@@ -97,9 +97,17 @@ shows price/cart, it waits; it never clicks before the visible badge settles to
 owned. Immediately before the click it rechecks the target A-ID path, card
 title, owned state, and unique observed `読む` action.
 
+When a card caption uses `作品名の先頭...（巻番号）`, Reader entry resolves its
+full title from the `alt` of the unique `img.lazy-img` inside that exact
+product link. The cover title must extend the caption's visible prefix and
+carry the same volume number. A missing or conflicting cover title prevents
+entry. The resolved title participates in owned-card stabilization and the
+pre-click recheck. Discovery continues to use the visible listing caption.
+
 The entry slice accepts only the same-page HTTPS purchased Viewer route
-`/viewer/purchased/B<digits>/`, exact title equality with the owned card, the
-observed harmless onboarding notice, a visible native counter whose total
+`/viewer/purchased/B<digits>/`, normalized equality with the resolved owned
+title or the observed `作品名 2巻` to `作品名(2)` title alias, the observed
+harmless onboarding notice, a visible native counter whose total
 matches all actual slot nodes, and the observed horizontal RTL spread layout.
 It pins the Page document, exact route, slot node references/order and the same
 layout element. A resumed Reader is returned to 1/N using the observed native

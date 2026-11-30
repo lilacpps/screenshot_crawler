@@ -327,7 +327,9 @@ async def _show_terminal_profile(page: Page, profile: str) -> dict[str, object]:
     return await _frame(page, current=3)
 
 
-def _runner_listing_html(*, account_mode: str = "present") -> str:
+def _runner_listing_html(*, account_mode: str = "present", abbreviated_title: bool = False) -> str:
+    title = "Neutral Fixture...（2）" if abbreviated_title else TITLE
+    cover = '<img class="lazy-img" alt="Neutral Fixture Volume（２）">' if abbreviated_title else ""
     account_markup = (
         '<div class="account__user"><a href="/mypage/">signed-in</a></div>'
         if account_mode == "present"
@@ -349,7 +351,7 @@ def _runner_listing_html(*, account_mode: str = "present") -> str:
       {account_markup}
       <h1 class="page-books-all__heading">Neutral Fixture Work</h1>
       <ul><li class="book-list__item">
-        <a class="book-item" href="/books/134336/A000083590/"><span class="book-caption__title">{TITLE}</span></a>
+        <a class="book-item" href="/books/134336/A000083590/">{cover}<span class="book-caption__title">{title}</span></a>
         <span class="book-caption__tagtext">\u8cfc\u5165\u6e08\u307f</span>
         <button class="icon-btn-wrapper__btn icon-btn"><span class="font-read">\u8aad\u3080</span></button>
       </li></ul>
@@ -490,9 +492,20 @@ async def _run_neutral_core_flow(
                 "delayed-account": "delayed",
                 "missing-account": "missing",
             }.get(mode, "present")
-            await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=_runner_listing_html(account_mode=account_mode))
+            await route.fulfill(
+                status=200,
+                content_type="text/html; charset=utf-8",
+                body=_runner_listing_html(
+                    account_mode=account_mode,
+                    abbreviated_title=mode in {"abbreviated-title", "abbreviated-wrong-title"},
+                ),
+            )
         elif path == READER_URL:
-            title = "Other Volume" if mode == "wrong-title" else TITLE
+            title = {
+                "wrong-title": "Other Volume",
+                "abbreviated-title": "Neutral Fixture Volume(2)",
+                "abbreviated-wrong-title": "Neutral Fixture Other Volume(2)",
+            }.get(mode, TITLE)
             reader_body = (
                 _runner_seven_slot_reader_html(mode=mode)
                 if total_slots == 7
@@ -523,15 +536,18 @@ async def _run_neutral_core_flow(
     return adapter, result
 
 
+@pytest.mark.parametrize("mode", ["normal", "abbreviated-title"])
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
-    browser_page: Page, tmp_path
+    browser_page: Page, tmp_path, mode: str,
 ) -> None:
-    _adapter, result = await _run_neutral_core_flow(
-        browser_page, tmp_path, total_slots=7, max_pages=10
+    adapter, result = await _run_neutral_core_flow(
+        browser_page, tmp_path, mode=mode, total_slots=7, max_pages=10
     )
 
     assert result.stop_state.value == "end"
     assert len(result.pages) == 7
+    if mode == "abbreviated-title":
+        assert adapter._reader_title == "Neutral Fixture Volume(2)"
     output = tmp_path / "catalog-isolated" / "run"
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert [page["sequence"] for page in manifest["pages"]] == list(range(1, 8))
@@ -774,6 +790,7 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("premature-end", 5, UnknownPageStateError),
         ("wrong-route", 5, UnknownPageStateError),
         ("wrong-title", 5, UnknownPageStateError),
+        ("abbreviated-wrong-title", 5, UnknownPageStateError),
         ("half-spread", 5, UnknownPageStateError),
     ],
 )
@@ -791,7 +808,8 @@ async def test_core_runner_incomplete_neutral_flow_never_writes_completed_or_pac
         monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 250)
         monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 10)
 
-    with pytest.raises(error_type):
+    match = "purchased Reader title differs" if mode == "abbreviated-wrong-title" else None
+    with pytest.raises(error_type, match=match):
         await _run_neutral_core_flow(
             browser_page, tmp_path, mode=mode, max_pages=max_pages
         )
