@@ -1030,6 +1030,9 @@ targets:
     url: https://zebrack-comic.shueisha.co.jp/title/3957/chapter/list
     enabled: true
     label: "夜桜さんちの大作戦"
+    discovery_scope:
+      from_url: https://zebrack-comic.shueisha.co.jp/title/3957/chapter/716834/viewer
+    archive_order: 1
 
   # ふつうの軽音部
   - key: futsuu-no-keionbu-jumpplus-001-030
@@ -1425,12 +1428,6 @@ targets:
     enabled: false
     label: "がっこうぐらし！"
 
-  - key: akatsuki-no-yona
-    work_key: akatsuki-no-yona
-    site: piccoma
-    url: https://piccoma.com/web/viewer/13590/670124
-    enabled: false
-    label: "暁のヨナ"
 
   - key: seichou-cheat-mushoku
     work_key: seichou-cheat-mushoku
@@ -1453,8 +1450,11 @@ targets:
     work_key: akatsuki-no-yona
     site: hanayume
     url: https://hanayume.com/episodes/98310df5b64a5
-    enabled: false
+    enabled: true
     label: "暁のヨナ"
+    discovery_scope:
+      from_url: https://hanayume.com/episodes/209e25d120624
+    archive_order: 1
 
   - key: colette-wa-shinu-koto-ni-shita
     work_key: colette-wa-shinu-koto-ni-shita
@@ -1511,6 +1511,9 @@ targets:
     url: https://hanayume.com/episodes/7d00cf82cf2ee
     enabled: true
     label: "東京クレイジーパラダイス"
+    discovery_scope:
+      from_url: https://hanayume.com/episodes/a1d301c67aa24
+    archive_order: 1
 
   - key: nante-suteki-ni-japanesque
     work_key: nante-suteki-ni-japanesque
@@ -1583,6 +1586,9 @@ targets:
     url: https://hanayume.com/episodes/5fa301a1e55e3
     enabled: true
     label: "NGライフ"
+    discovery_scope:
+      from_url: https://hanayume.com/episodes/0447f8d723b0a
+    archive_order: 1
 
   - key: boku-no-chikyuu-wo-mamotte
     work_key: boku-no-chikyuu-wo-mamotte
@@ -1632,6 +1638,9 @@ targets:
     url: https://younganimal.com/series/26f84ff0b2666
     enabled: true
     label: "自殺島"
+    discovery_scope:
+      from_url: https://younganimal.com/episodes/55a1e0326cf49
+    archive_order: 1
 
   - key: muhoutou
     work_key: muhoutou
@@ -1639,6 +1648,9 @@ targets:
     url: https://younganimal.com/series/f0918b40a7c8d
     enabled: true
     label: "無法島"
+    discovery_scope:
+      from_url: https://younganimal.com/episodes/b4d45d81b9127
+    archive_order: 1
 
   - key: sousei-no-taiga
     work_key: sousei-no-taiga
@@ -1688,6 +1700,9 @@ targets:
     url: https://younganimal.com/series/61580be25d2c1
     enabled: true
     label: "あそびあそばせ"
+    discovery_scope:
+      from_url: https://younganimal.com/episodes/189c3d0341b83
+    archive_order: 1
 
   - key: ueno-san-wa-bukiyou
     work_key: ueno-san-wa-bukiyou
@@ -1988,7 +2003,7 @@ targets:
     work_key: hatarakiman
     site: piccoma
     url: https://piccoma.com/web/viewer/436/28609
-    enabled: true
+    enabled: false
     label: 働きマン
 
   - key: sugar-sugar-lune-piccoma
@@ -2264,6 +2279,7 @@ targets:
     label: NOT LIVES
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/4922/286561
+    archive_order: 1
 
   - key: taboo-tatoo-piccoma
     work_key: taboo-tatoo
@@ -2273,6 +2289,7 @@ targets:
     label: タブー・タトゥー
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/5449/313627
+    archive_order: 1
 
   - key: black-black-rotus-piccoma
     work_key: black-black-rotus
@@ -2282,6 +2299,7 @@ targets:
     label: ブラック・ブラック・ロータス
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/155344/4549348
+    archive_order: 1
 
   - key: dears-piccoma
     work_key: dears
@@ -2291,6 +2309,7 @@ targets:
     label: DearS
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/50653/2229068
+    archive_order: 1
 
   - key: makenhime-piccoma
     work_key: makenhime
@@ -2300,6 +2319,7 @@ targets:
     label: マケン姫っ！
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/13220/718298
+    archive_order: 1
 
   - key: mitsuboshi-colors-piccoma
     work_key: mitsuboshi-colors
@@ -2309,6 +2329,7 @@ targets:
     label: 三ツ星カラーズ
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/7253/402877
+    archive_order: 1
 
   - key: you-akuarisuto-piccoma
     work_key: you-akuarisuto
@@ -2318,6 +2339,7 @@ targets:
     label: よぅ、アクアリスト
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/162671/4720286
+    archive_order: 1
 
   - key: saotome-shimai-ha-manga-notamenara-jumpplus
     work_key: saotome-shimai-ha-manga-notamenara
@@ -2565,6 +2587,7 @@ targets:
     label: 偽聖女クソオブザイヤー
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/132445/4803864
+    archive_order: 1
 
   - key: mura-zukuri-game-npc-piccoma
     work_key: mura-zukuri-game-npc
@@ -2574,6 +2597,7 @@ targets:
     label: 村づくりゲームのNPCが生身の人間としか思えない
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/26530/2920962
+    archive_order: 1
 
   - key: bureikubureido-piccoma
     work_key: bureikubureido
@@ -2583,6 +2607,7 @@ targets:
     label: ブレイクブレイド
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/42479/3705779
+    archive_order: 1
 
   - key: aoi-hana-piccoma
     work_key: aoi-hana
@@ -2592,6 +2617,9 @@ targets:
     label: 青い花
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/1109/65865
+    archive_segments:
+      - order: 1
+        end_external_id: 1109:65865
 
   - key: tonarino-nobukunisanha-orenokotoga-sukinakigasuru-younganimal
     work_key: tonarino-nobukunisanha-orenokotoga-sukinakigasuru
@@ -2601,6 +2629,7 @@ targets:
     label: となりの信國さんは俺のことが好きな気がする
     discovery_scope:
       from_url: https://younganimal.com/episodes/88261092283ee
+    archive_order: 1
 
   - key: 3gatsuno-lion-shouwa-ibun-younganimal
     work_key: 3gatsuno-lion-shouwa-ibun
@@ -2610,6 +2639,7 @@ targets:
     label: 3月のライオン昭和異聞 灼熱の時代
     discovery_scope:
       from_url: https://younganimal.com/episodes/3e21dc1eac488
+    archive_order: 1
 
   - key: gogogoghost-piccoma
     work_key: gogogoghost
@@ -2619,6 +2649,7 @@ targets:
     label: ゴゴゴゴーゴーゴースト
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/82789/3592203
+    archive_order: 1
 
   - key: saraba-yokihi-piccoma
     work_key: saraba-yokihi
@@ -2628,6 +2659,7 @@ targets:
     label: さらば、佳き日
     discovery_scope:
       from_url: https://piccoma.com/web/viewer/3111/2018622
+    archive_order: 1
 
   - key: zakkaten-toaru-comicfuz
     work_key: zakkaten-toaru
@@ -2635,6 +2667,9 @@ targets:
     url: https://comic-fuz.com/manga/1906
     enabled: true
     label: 雑貨店とある
+    discovery_scope:
+      from_url: https://comic-fuz.com/manga/viewer/51570
+    archive_order: 1
 
   - key: shiunjike-no-kodomotachi-younganimal
     work_key: shiunjike-no-kodomotachi
@@ -2739,3 +2774,386 @@ targets:
     url: https://pocket.shonenmagazine.com/title/01893/episode/355115
     enabled: true
     label: グレイプニル
+
+  - key: anemone-ha-netsuwoobiru-comicfuz
+    work_key: anemone-ha-netsuwoobiru
+    site: comicfuz
+    url: https://comic-fuz.com/manga/2430
+    enabled: true
+    label: アネモネは熱を帯びる
+    discovery_scope:
+      from_url: https://comic-fuz.com/manga/viewer/61597
+    archive_order: 1
+
+  - key: nidome-no-jinsei-wo-isekai-de-piccoma
+    work_key: nidome-no-jinsei-wo-isekai-de
+    site: piccoma
+    url: https://piccoma.com/web/viewer/5450/313095
+    enabled: true
+    label: 二度目の人生を異世界で
+    discovery_scope:
+      from_url: https://piccoma.com/web/viewer/5450/1049580
+    archive_order: 1
+
+  - key: tenseikizoku-no-bannou-kaitaku-magapoke
+    work_key: tenseikizoku-no-bannou-kaitaku
+    site: magapoke
+    url: https://pocket.shonenmagazine.com/title/02101/episode/371772
+    enabled: true
+    label: 転生貴族の万能開拓～【拡大＆縮小】スキルを使っていたら最強領地になりました～
+
+  - key: akatsuki-no-yona_ebookjapan
+    work_key: akatsuki-no-yona
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/128230/
+    enabled: true
+    label: 暁のヨナ
+    discovery_scope:
+      from_url: https://ebookjapan.yahoo.co.jp/books/128230/A007133313/
+      through_url: https://ebookjapan.yahoo.co.jp/books/128230/A007133313/
+    archive_order: 2
+
+  - key: mura-zukuri-game-npc_ebookjapan
+    work_key: mura-zukuri-game-npc
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/587790/
+    enabled: true
+    label: 村づくりゲームのNPCが生身の人間としか思えない
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/587790/A004020934/
+    archive_order: 2
+
+  - key: muhoutou_ebookjapan
+    work_key: muhoutou
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/560111/
+    enabled: true
+    label: 無法島
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/560111/A003328785/
+    archive_order: 2
+
+  - key: bureikubureido_ebookjapan
+    work_key: bureikubureido
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/129475/
+    enabled: true
+    label: ブレイクブレイド
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/129475/A003369181/
+    archive_order: 2
+
+  - key: nise-seijo-kusoobuzaiyaa_ebookjapan
+    work_key: nise-seijo-kusoobuzaiyaa
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/755041/
+    enabled: true
+    label: 偽聖女クソオブザイヤー
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/755041/A005963249/
+    archive_order: 2
+
+  - key: tonarino-nobukunisanha-orenokotoga-sukinakigasuru_ebookjapan
+    work_key: tonarino-nobukunisanha-orenokotoga-sukinakigasuru
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/635647/
+    enabled: true
+    label: となりの信國さんは俺のことが好きな気がする
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/635647/A005490833/
+    archive_order: 2
+
+  - key: tokyo-crazy-paradise_ebookjapan
+    work_key: tokyo-crazy-paradise
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/129697/
+    enabled: true
+    label: 東京クレイジーパラダイス
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/129697/A000074011/
+    archive_order: 2
+
+  - key: jisatsutou_ebookjapan
+    work_key: jisatsutou
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/127669/
+    enabled: true
+    label: 自殺島
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/127669/A001698522/
+    archive_order: 2
+
+  - key: 3gatsuno-lion-shouwa-ibun_ebookjapan
+    work_key: 3gatsuno-lion-shouwa-ibun
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/330257/
+    enabled: true
+    label: 3月のライオン昭和異聞 灼熱の時代
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/330257/A002384786/
+    archive_order: 2
+
+  - key: gogogoghost_ebookjapan
+    work_key: gogogoghost
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/674906/
+    enabled: true
+    label: ゴゴゴゴーゴーゴースト
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/674906/A004286493/
+    archive_order: 2
+
+  - key: ng-life_ebookjapan
+    work_key: ng-life
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/306352/
+    enabled: true
+    label: NGライフ
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/306352/A001514887/
+    archive_order: 2
+
+  - key: anemone-ha-netsuwoobiru_ebookjapan
+    work_key: anemone-ha-netsuwoobiru
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/642378/
+    enabled: true
+    label: アネモネは熱を帯びる
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/642378/A006052446/
+    archive_order: 2
+
+  - key: asobi-asobase_ebookjapan
+    work_key: asobi-asobase
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/351533/
+    enabled: true
+    label: あそびあそばせ
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/351533/A003599552/
+    archive_order: 2
+
+  - key: aoi-hana_ebookjapan
+    work_key: aoi-hana
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/120097/
+    enabled: true
+    label: 青い花
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/120097/A000249955/
+    archive_segments:
+    - order: 2
+      start_external_id: A000249955
+
+  - key: you-akuarisuto_ebookjapan
+    work_key: you-akuarisuto
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/826337/
+    enabled: true
+    label: よぅ、アクアリスト
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/826337/A006180262/
+    archive_order: 2
+
+  - key: black-black-rotus_ebookjapan
+    work_key: black-black-rotus
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/805105/
+    enabled: true
+    label: ブラック・ブラック・ロータス
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/805105/A005690775/
+    archive_order: 2
+
+  - key: angel-densetsu-zeblack
+    work_key: angel-densetsu
+    site: zeblack
+    url: https://zebrack-comic.shueisha.co.jp/title/240/chapter/list
+    enabled: true
+    label: エンジェル伝説
+    discovery_scope:
+      from_url: https://zebrack-comic.shueisha.co.jp/title/240/chapter/37383/viewer
+    archive_order: 1
+
+  - key: angel-densetsu_ebookjapan
+    work_key: angel-densetsu
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/134336/
+    enabled: true
+    label: エンジェル伝説
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/134336/A000083590/
+    archive_order: 2
+
+  - key: nidome-no-jinsei-wo-isekai-de_ebookjapan
+    work_key: nidome-no-jinsei-wo-isekai-de
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/387396/
+    enabled: true
+    label: 二度目の人生を異世界で
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/387396/A002493607/
+    archive_order: 2
+
+  - key: zakkaten-toaru_ebookjapan
+    work_key: zakkaten-toaru
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/581604/
+    enabled: true
+    label: 雑貨店とある
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/581604/A002800126/
+    archive_order: 2
+
+  - key: saraba-yokihi_ebookjapan
+    work_key: saraba-yokihi
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/344777/
+    enabled: true
+    label: さらば、佳き日
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/344777/A002794566/
+    archive_order: 2
+
+  - key: mitsuboshi-colors_ebookjapan
+    work_key: mitsuboshi-colors
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/310519/
+    enabled: true
+    label: 三ツ星カラーズ
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/310519/A002257515/
+    archive_order: 2
+
+  - key: makenhime_ebookjapan
+    work_key: makenhime
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/124159/
+    enabled: true
+    label: マケン姫っ！
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/124159/A001848332/
+    archive_order: 2
+
+  - key: not-lives_ebookjapan
+    work_key: not-lives
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/210010/
+    enabled: true
+    label: NOT LIVES
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/210010/A001625276/
+    archive_order: 2
+
+  - key: dears_ebookjapan
+    work_key: dears
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/337635/
+    enabled: true
+    label: DearS
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/337635/A001587983/
+    archive_order: 2
+
+  - key: taboo-tatoo_ebookjapan
+    work_key: taboo-tatoo
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/116652/
+    enabled: true
+    label: タブー・タトゥー
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/116652/A001625706/
+    archive_order: 2
+
+  - key: yozakura-san-chi-no-daisakusen_ebookjapan
+    work_key: yozakura-san-chi-no-daisakusen
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/576676/
+    enabled: true
+    label: 夜桜さんちの大作戦
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/576676/A005588141/
+    archive_order: 2
+
+  - key: one-outs-zeblack
+    work_key: one-outs
+    site: zeblack
+    url: https://zebrack-comic.shueisha.co.jp/title/259/chapter/list
+    enabled: true
+    label: ONE OUTS
+    discovery_scope:
+      from_url: https://zebrack-comic.shueisha.co.jp/title/259/chapter/67336/viewer
+    archive_order: 1
+
+  - key: one-outs_ebookjapan
+    work_key: one-outs
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/146498/
+    enabled: true
+    label: ONE OUTS
+    discovery_scope:
+      through_url: https://ebookjapan.yahoo.co.jp/books/146498/A000103202/
+    archive_order: 2
+
+  - key: hako-no-otoko-ebookjapan
+    work_key: hako-no-otoko
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/963329/
+    enabled: true
+    label: 箱の男
+
+  - key: youkai-hantaa-hieda-no-seito-tachi-ebookjapan
+    work_key: youkai-hantaa-hieda-no-seito-tachi
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/391574/
+    enabled: true
+    label: 妖怪ハンター 稗田の生徒たち
+
+  - key: mirai-saijiki-baio-no-mokujiroku-ebookjapan
+    work_key: mirai-saijiki-baio-no-mokujiroku
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/391583/
+    enabled: true
+    label: 未来歳時記 バイオの黙示録
+
+  - key: mudazumo-naki-kaikaku-ebookjapan
+    work_key: mudazumo-naki-kaikaku
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/115888/
+    enabled: true
+    label: ムダヅモ無き改革
+
+  - key: itazura-na-kiss-ebookjapan
+    work_key: itazura-na-kiss
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/132615/
+    enabled: true
+    label: イタズラなKiss(フルカラー版)
+
+  - key: orufiina-saga-ebookjapan
+    work_key: orufiina-saga
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/125856/
+    enabled: true
+    label: オルフィーナSAGA
+
+  - key: youkai-hunter-ebookjapan
+    work_key: youkai-hunter
+    site: ebookjapan
+    url: https://ebookjapan.yahoo.co.jp/books/all/391537/
+    enabled: true
+    label: 妖怪ハンター
+
+  - key: kateikyoushi-hitman-reborn-jumpplus
+    work_key: kateikyoushi-hitman-reborn
+    site: jumpplus
+    url: https://shonenjumpplus.com/episode/10833519556325021851
+    enabled: true
+    label: 家庭教師ヒットマンREBORN!
+
+  - key: kaonidenai-kashiwadasanto-kaonideru-ootakun-kadocomi
+    work_key: kaonidenai-kashiwadasanto-kaonideru-ootakun
+    site: kadocomi
+    url: https://comic-walker.com/detail/KC_005096_S
+    enabled: true
+    label: 顔に出ない柏田さんと顔に出る太田君
