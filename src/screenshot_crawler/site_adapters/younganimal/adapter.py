@@ -462,6 +462,7 @@ class YounganimalAdapter(SiteAdapter):
         self._initial_canvas_quiet: dict[str, object] | None = None
         self._initial_native_redraw: dict[str, object] | None = None
         self._prefetch_wait: dict[str, object] = {"status": "not_started"}
+        self._prefetch_timeout_reason: str | None = None
         self._access_stop: dict[str, object] | None = None
         self._response_listener = None
         self._access_strategy: AccessStrategy = "auto"
@@ -685,6 +686,7 @@ class YounganimalAdapter(SiteAdapter):
         self._initial_canvas_quiet = None
         self._initial_native_redraw = None
         self._prefetch_wait = {"status": "not_started"}
+        self._prefetch_timeout_reason = None
         if self._access_strategy == "quota":
             if self._premium_entry is not None:
                 await self._premium_entry.enter(
@@ -1560,6 +1562,7 @@ class YounganimalAdapter(SiteAdapter):
         reason: str,
         timeout_ms: int,
         include_pixels: bool = False,
+        tolerate_unknown: bool = True,
     ) -> ViewerObservation:
         deadline = time.monotonic() + timeout_ms / 1000
         previous_signature: tuple[object, ...] | None = None
@@ -1571,6 +1574,8 @@ class YounganimalAdapter(SiteAdapter):
             try:
                 observation = await self._observe(page)
             except UnknownPageStateError:
+                if not tolerate_unknown:
+                    raise
                 observation = None
             if observation is not None:
                 last = observation
@@ -1578,10 +1583,14 @@ class YounganimalAdapter(SiteAdapter):
                     if include_pixels and observation.page_state == "content":
                         observation = await self._observe(page, pixel_slots=observation.active_slots)
                         last = observation
-                        if observation.ready_slots != observation.active_slots or any(
-                            not observation.raw["slots"][index]["canvas"].get("pixels")
-                            or observation.raw["slots"][index]["canvas"].get("pixelError")
-                            for index in observation.active_slots
+                        if (
+                            (not tolerate_unknown and not predicate(observation))
+                            or observation.ready_slots != observation.active_slots
+                            or any(
+                                not observation.raw["slots"][index]["canvas"].get("pixels")
+                                or observation.raw["slots"][index]["canvas"].get("pixelError")
+                                for index in observation.active_slots
+                            )
                         ):
                             previous_signature = None
                             await page.wait_for_timeout(PAGE_CHANGE_POLL_MS)
@@ -1677,11 +1686,16 @@ class YounganimalAdapter(SiteAdapter):
 
     async def get_capture_targets(self, page: Page) -> tuple[Locator, ...]:
         del page
+        if self._prefetch_timeout_reason is not None:
+            # Runner asks for a fallback after a capture timeout. Preserve the
+            # typed timeout for Batch without returning screenshot targets.
+            raise PageChangeTimeoutError(self._prefetch_timeout_reason)
         raise UnknownPageStateError("Younganimal generic locator and screenshot fallback is unsupported")
 
     async def capture_page(self, page: Page) -> tuple[CaptureResult, ...] | None:
         self._native_cleanup_expected = ()
         self._native_cleanup_token = None
+        self._prefetch_timeout_reason = None
         completed = False
         try:
             result = await self._capture_page_selected(page)
@@ -1722,28 +1736,55 @@ class YounganimalAdapter(SiteAdapter):
         # before selecting a proof; never waive an epoch change after selection.
         layout = self._layout_signature(observation)
         identity = self._canvas_identity_signature(observation, observation.active_slots)
+        reason = "Younganimal offscreen body prefetch did not settle before capture"
+
+        def require_same_spread(row: ViewerObservation) -> None:
+            if (
+                row.page_state != "content"
+                or row.seek_value != observation.seek_value
+                or row.active_slots != observation.active_slots
+                or row.ready_slots != observation.active_slots
+                or row.raw["viewport"] != observation.raw["viewport"]
+                or self._layout_signature(row) != layout
+                or self._canvas_identity_signature(row, row.active_slots) != identity
+            ):
+                raise UnknownPageStateError(f"{reason}; active spread changed while waiting")
+
+        def prefetch_settled(row: ViewerObservation) -> bool:
+            require_same_spread(row)
+            return not self._pending_prefetch_slots(row)
+
         try:
             settled = await self._wait_for_observation(
                 page,
-                lambda row: (
-                    row.page_state == "content"
-                    and row.seek_value == observation.seek_value
-                    and row.active_slots == observation.active_slots
-                    and row.ready_slots == observation.active_slots
-                    and row.raw["viewport"] == observation.raw["viewport"]
-                    and self._layout_signature(row) == layout
-                    and self._canvas_identity_signature(row, row.active_slots) == identity
-                    and not self._pending_prefetch_slots(row)
-                ),
-                reason="Younganimal offscreen body prefetch did not settle before capture",
+                prefetch_settled,
+                reason=reason,
                 timeout_ms=PREFETCH_READY_TIMEOUT_MS,
                 include_pixels=True,
+                tolerate_unknown=False,
             )
         except PageChangeTimeoutError as exc:
             self._prefetch_wait["status"] = "timeout"
-            # Core treats PageChangeTimeoutError from capture as a request for
-            # locator fallback, which this adapter deliberately does not support.
+            if self._access_strategy == "direct":
+                # A fresh-page Batch retry is justified only if the active
+                # body is still readable and the offscreen load is pending.
+                self._raise_if_access_stopped()
+                current = await self._observe(page, pixel_slots=observation.active_slots)
+                require_same_spread(current)
+                if self._pending_prefetch_slots(current) and all(
+                    current.raw["slots"][index]["canvas"].get("pixels")
+                    and not current.raw["slots"][index]["canvas"].get("pixelError")
+                    and current.raw["slots"][index]["canvas"]["writes"]
+                    == observation.raw["slots"][index]["canvas"]["writes"]
+                    for index in current.active_slots
+                ):
+                    self._prefetch_timeout_reason = str(exc)
+                    self._prefetch_wait["retryable"] = True
+                    raise
             raise UnknownPageStateError(str(exc)) from exc
+        except UnknownPageStateError:
+            self._prefetch_wait["status"] = "invalidated"
+            raise
         self._prefetch_wait["status"] = "settled"
         return settled
 

@@ -2623,7 +2623,9 @@ async def test_younganimal_capture_rejects_valid_profile_mapping_drift_after_det
     assert not list(tmp_path.glob("*.zip"))
 
 
-@pytest.mark.parametrize("outcome", ["native", "rendered", "timeout", "wrapper_replaced", "seek_changed"])
+@pytest.mark.parametrize(
+    "outcome", ["native", "rendered", "timeout", "wrapper_replaced", "seek_changed", "active_redrawn"],
+)
 async def test_younganimal_drains_offscreen_prefetch_before_selecting_capture(
     browser_page, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, outcome: str
 ) -> None:
@@ -2656,7 +2658,8 @@ async def test_younganimal_drains_offscreen_prefetch_before_selecting_capture(
         async def initialize(self, page) -> None:
             await super().initialize(page)
             await page.evaluate("""() => {
-              document.querySelector('#xCVPages').children[18].className = '-cv-page mode-loading';
+              document.querySelector('#xCVPages').children[18].className =
+                '-cv-page mode-req-render mode-loading';
             }""")
 
         async def _wait_for_prefetch(self, page, observation):
@@ -2668,7 +2671,12 @@ async def test_younganimal_drains_offscreen_prefetch_before_selecting_capture(
               const pages = document.querySelector('#xCVPages');
               const wrapper = pages.children[18];
               setTimeout(() => {
-                wrapper.classList.remove('mode-loading');
+                if (outcome === 'active_redrawn') {
+                  const ctx = pages.children[1].querySelector('canvas').getContext('2d');
+                  ctx.fillRect(0, 0, 1, 1);
+                  return;
+                }
+                wrapper.classList.remove('mode-req-render', 'mode-loading');
                 wrapper.classList.add('mode-loaded');
                 if (outcome === 'wrapper_replaced') wrapper.replaceWith(wrapper.cloneNode(true));
                 if (outcome === 'seek_changed') {
@@ -2680,19 +2688,25 @@ async def test_younganimal_drains_offscreen_prefetch_before_selecting_capture(
             }""", outcome)
             return await super()._wait_for_prefetch(page, observation)
 
-    adapter = PrefetchAdapter(preflight_work_url=WORK_URL)
+    adapter = PrefetchAdapter()
+    await adapter.configure_target_identity(f"{WORK_ID}:{EPISODE_ID}", "fixture-work")
     output_dir = tmp_path / "prefetch-crawl"
     runner = CrawlerRunner(RunConfig(
         site="younganimal", source_url=EPISODE_URL, output_dir=output_dir,
         diagnostics_dir=tmp_path / "diagnostics", page_turn_delay_ms=0,
-        max_pages=20, page_change_timeout_ms=3_000,
+        max_pages=20, page_change_timeout_ms=3_000, access_strategy="direct",
     ))
     if not successful:
-        with pytest.raises(UnknownPageStateError, match="offscreen body prefetch did not settle"):
+        error_type = PageChangeTimeoutError if outcome == "timeout" else UnknownPageStateError
+        with pytest.raises(error_type, match="offscreen body prefetch did not settle") as error:
             await runner.run(browser_page, adapter)
+        assert type(error.value) is error_type
         assert selections == []
         assert not list(output_dir.glob("page-*.*"))
-        assert adapter._prefetch_wait["status"] == "timeout"
+        assert adapter._prefetch_wait["status"] == (
+            "timeout" if outcome in {"timeout", "active_redrawn"} else "invalidated"
+        )
+        assert adapter._prefetch_wait.get("retryable", False) is (outcome == "timeout")
         assert await browser_page.evaluate("() => window.__younganimalNativeCapture.status()") == {
             "candidateCount": 0, "proofCount": 0, "integrity": True,
         }

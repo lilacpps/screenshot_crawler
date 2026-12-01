@@ -456,6 +456,30 @@ site-local change. No full live capture or normal Batch rerun was performed.
 
 ## Current verification snapshot (2026-11-04)
 
+### Normal Batch prefetch timeout (2026-12-01)
+
+Item 58429 / Source 58736 (講座13) reached the first visible body at seek
+19. Physical slot 3 stayed in `mode-req-render mode-loading` after the
+five-second prefetch wait, so the attempt saved zero pages. The diagnostic
+identified the pending slot. It did not identify why the load stalled.
+
+When an exact direct viewer has a pending offscreen load at the deadline,
+the adapter rechecks the same seek, viewport, role mapping, wrapper and
+active-canvas identities, and readable active pixels with no new canvas
+writes. It reports `PageChangeTimeoutError` and records
+`prefetch_wait.retryable=true` only after those checks. Normal Batch can use
+its existing single retry on a fresh Page after revalidating the direct
+candidate. Viewer drift, unreadable pixels or a prefetch whose state cannot
+be classified still fail as UNKNOWN. Neither path offers locator targets.
+The capture proof and five-second prefetch budget still apply.
+
+An isolated shared-CDP direct run of the exact episode reached END with
+14 ordered 960x1364 WebP pages. ZIP CRC and full decode passed in
+`.tmp/dec01-batch-live/younganimal/`. The live run did not reproduce the stalled
+prefetch. Local Chromium fixtures exercise the typed timeout, native and
+rendered success, seek drift, wrapper replacement and an active-canvas write
+while a prefetch is pending.
+
 ### Capture versus offscreen prefetch: Item/Source 35445
 
 The normal direct Batch on episode `64f1700ff1ea6`, work `2021bfca96ab9`,
@@ -479,18 +503,17 @@ mapping, every wrapper identity and active canvas identity/dimensions/generation
 Once no body prefetch is pending, the existing stable-observation helper
 requires matching active pixel/epoch signatures on two consecutive polls.
 Untouched/unrequested base wrappers are not required to load, and no request,
-seek, redraw, reload or entry action is added by this wait. A timeout becomes
-`UnknownPageStateError` so Core cannot interpret it as permission for locator
-fallback. Failure/cancellation still releases the bounded candidate/proof window.
+seek, redraw, reload or entry action is added by this wait. See the December 1
+entry for timeout classification. Failure/cancellation releases the bounded
+candidate/proof window.
 
 No mutation is exempted from the capture epoch. All native source/replay,
 selection/post-encoding, rendered atomic PNG, contiguous-coverage, END,
 max-pages and same-content guards remain. A new load completion after selection
-still fails closed. There is no retry, new CLI/config option, access-resource
-change, Core change or episode-specific production branch.
+still fails closed. The prefetch wait adds no in-page retry or CLI setting.
 Top-level `prefetch_wait` debug/manifest metadata records `status`
-(`not_started`, `not_needed`, `waiting`, `settled`, `timeout`), initial physical
-`slots`, and `seek_value` for the current capture attempt.
+(`not_started`, `not_needed`, `waiting`, `settled`, `timeout`, `invalidated`),
+initial physical `slots`, and `seek_value` for the current capture attempt.
 
 Synthetic browser regression covers a delayed offscreen load in the same
 19-body layout, complete native and rendered capture through END/ZIP with
@@ -2973,9 +2996,10 @@ synthetic B=6/12 coverage are detailed above; shorter shapes remain unsupported.
 Before capture selection, the adapter drains already-pending inactive body
 loads within five seconds while preserving the route, frozen layout, seek,
 viewport and selected canvas identity. It then requires two matching stable
-pixel observations. Unrequested wrappers need not load. Timeout fails closed;
-`prefetch_wait` exposes the initial pending slots and result. This wait applies
-to both capture paths and does not exempt any post-selection epoch change.
+pixel observations. Unrequested wrappers need not load. An isolated prefetch
+timeout with a stable, readable direct viewer can use the normal Batch retry.
+`prefetch_wait` records the pending slots and classification. The same wait
+and post-selection epoch checks apply to both capture paths.
 
 The adapter prefers verified C source-native pixels when every active half has a
 supported full-frame draw candidate. The observer copies the source canvas into a
