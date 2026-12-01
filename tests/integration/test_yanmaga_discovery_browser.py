@@ -9,7 +9,7 @@ from urllib.parse import quote, urlsplit
 import pytest
 
 from screenshot_crawler.catalog import ArtifactInput, CatalogService
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.discovery.models import DiscoverySourceSnapshot
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.site_adapters.yanmaga import YanmagaDiscoveryAdapter
@@ -20,6 +20,7 @@ from screenshot_crawler.site_adapters.yanmaga.rental_history import (
 )
 from screenshot_crawler.site_policies import YanmagaSitePolicy
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -328,7 +329,7 @@ async def _run_discovery(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("yanmaga", YanmagaDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     try:
         result, state["listeners_clean"] = await _discover_with_listener_check(
             browser_page, service, _target(scope), mode
@@ -1560,7 +1561,7 @@ async def test_yanmaga_bounded_scope_is_unsupported_without_navigation(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("yanmaga", YanmagaDiscoveryAdapter)
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(scope), "full"
     )
 

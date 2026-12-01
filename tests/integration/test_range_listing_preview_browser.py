@@ -9,11 +9,11 @@ from playwright.async_api import Route
 
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.cli import _discovery_registry
-from screenshot_crawler.discovery import DiscoveryService
 from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.watchlist.models import DiscoveryScope
 from screenshot_crawler.watchlist.selection import SelectionPlanner
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 from tests.integration import test_hanayume_discovery_browser as hana
 from tests.integration import test_younganimal_discovery_browser as ya
 
@@ -110,7 +110,7 @@ async def test_exclusion_discovery_uses_only_preflight_ranges(browser_page, upst
     target = replace(module._target(), discovery_scope=DiscoveryScope(
         excluded_external_ids=(f'{module.WORK_ID}:{module._episode_id(4)}',)))
     catalog = CatalogService(tmp_path / 'catalog.sqlite')
-    result = await DiscoveryService(catalog, _discovery_registry()).discover(browser_page, target, 'full')
+    result = await synthetic_discovery_service(catalog, _discovery_registry()).discover(browser_page, target, 'full')
     assert result.complete and result.observed_count == 31
     assert len(catalog.list_sources()) == 31
     assert len(upstream['calls']) == 3

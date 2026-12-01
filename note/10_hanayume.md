@@ -1058,6 +1058,10 @@ force 764x1200 or 960x1508 onto other episodes.
 
 ### Preparing existing Yona archives for re-crawl
 
+The shared GUI and CLI scanner skips archived Works. Use `--work-key` for
+exact Work scope and `--watchlist` for a separate Watchlist. The current
+transactional preparation and recovery are described in [Core](00_core.md).
+
 `scripts/prepare_recrawl.py` now has an explicit Hanayume archive policy: WebP is preferred,
 PNG is the fallback format. This labels formats, not pixel fidelity; native-size codec-fallback
 PNGs also match, so use the dry-run before applying. For the known resized Yona archives,

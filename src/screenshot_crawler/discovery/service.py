@@ -35,8 +35,9 @@ from screenshot_crawler.maintenance.source_identity import (
     SourceIdentityError,
     SourceIdentityMaintenance,
 )
-from screenshot_crawler.maintenance.work_deletion_gate import assert_work_deletion_gate_clear
+from screenshot_crawler.maintenance.work_deletion_gate import catalog_work_lock
 from screenshot_crawler.watchlist.fingerprints import target_scope_fingerprint
+from screenshot_crawler.watchlist.service import WatchlistError, WatchlistService
 
 if TYPE_CHECKING:
     from playwright.async_api import Page
@@ -55,9 +56,13 @@ class DiscoveryIncompleteError(RuntimeError):
 class DiscoveryService:
     """Run a Discovery adapter and synchronize its results into Catalog v4."""
 
-    def __init__(self, catalog: CatalogService, registry: DiscoveryAdapterRegistry) -> None:
+    def __init__(
+        self, catalog: CatalogService, registry: DiscoveryAdapterRegistry, *,
+        watchlist: WatchlistService | None = None,
+    ) -> None:
         self.catalog = catalog
         self.registry = registry
+        self.watchlist = watchlist or WatchlistService(catalog.path.parent / "watchlist.yaml")
         self.listing_previews = ListingPreviewService(registry)
 
     async def preview_complete_listing(
@@ -85,18 +90,20 @@ class DiscoveryService:
                 stopped_reason="disabled",
                 warnings=(),
             )
-        adapter = self.registry.create(target.site)
-        capability_error = discovery_capability_error(adapter, target, mode)
-        if capability_error is not None:
-            if (
-                mode == "incremental"
-                and getattr(adapter, "supports_incremental_discovery", True) is not True
+        with catalog_work_lock(self.catalog.path):
+            if self.watchlist.read_document(require_file=True).is_archived(
+                target.work_key
             ):
-                raise DiscoveryIncompleteError(capability_error)
-            return blocked_discovery_result(target, mode, capability_error)
-        assert_work_deletion_gate_clear(self.catalog.path)
-        with self.catalog.job_lock():
-            assert_work_deletion_gate_clear(self.catalog.path)
+                raise WatchlistError(f"Archived Work: {target.work_key}")
+            adapter = self.registry.create(target.site)
+            capability_error = discovery_capability_error(adapter, target, mode)
+            if capability_error is not None:
+                if (
+                    mode == "incremental"
+                    and getattr(adapter, "supports_incremental_discovery", True) is not True
+                ):
+                    raise DiscoveryIncompleteError(capability_error)
+                return blocked_discovery_result(target, mode, capability_error)
             return await self._discover_locked(page, target, mode, adapter=adapter)
 
     async def _discover_locked(

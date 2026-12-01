@@ -435,6 +435,9 @@ class ExecutionPlanService:
             if key is None:
                 blockers.append(f"unknown Watchlist key: {identity}")
                 continue
+            if key.work_key in snapshot.archived_work_keys:
+                skipped.append((identity, f"Archived Work: {key.work_key}"))
+                continue
             selected_records.append(key)
             if key.target is None:
                 skipped.append((identity, "unmanaged"))
@@ -464,8 +467,13 @@ class ExecutionPlanService:
                 candidate_count += 1 if key.target is not None and key.target.enabled else 0
             else:
                 candidate_count += counts.direct + counts.quota
-        if not selected.selected_keys:
+        eligible_keys = {key.identity for key in selected_records}
+        if not eligible_keys:
             blockers.append("no Watchlist keys selected")
+        if any(reason.startswith("Archived Work:") for _, reason in skipped):
+            selected = ExecutionSelection.from_keys(
+                identity for identity in selected.selected_keys if identity in eligible_keys
+            )
         if action == "discover" and not any(
             key.target is not None and key.target.enabled for key in selected_records
         ):
@@ -590,6 +598,13 @@ class ExecutionPlanService:
         )
         sync_blockers = []
         key_map = {key.identity: key for key in inventory.keys}
+        archived_keys = {
+            identity for identity in selection.selected_keys
+            if identity in key_map and key_map[identity].work_key in inventory.archived_work_keys
+        }
+        selection = ExecutionSelection.from_keys(
+            identity for identity in selection.selected_keys if identity not in archived_keys
+        )
         for identity in selection.selected_keys:
             key = key_map.get(identity)
             if key is None:
@@ -625,6 +640,7 @@ class ExecutionPlanService:
         if not selection.selected_keys:
             blockers.append("no Watchlist keys selected")
         warnings = [warning for item in plans for warning in item.warnings]
+        warnings.extend(f"Archived Work skipped: {identity}" for identity in sorted(archived_keys))
         warnings.extend(
             f"{identity}: {note}; using saved acquisition flags"
             for identity in selection.selected_keys if identity in key_map

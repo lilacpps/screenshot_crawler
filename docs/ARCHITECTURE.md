@@ -171,13 +171,14 @@ P1 inventory reads remain strictly read-only. The main screen's separate Discove
 writes only a key's Watchlist `enabled` field through the existing locked/CAS
 service. InventorySnapshot carries the Watchlist revision computed from the same
 read as its parsed targets. Work archiving additionally uses a Watchlist-only
-save worker and the top-level `archived_work_keys` list. `read_document()`
-returns frozen targets, Work visibility and revision from one file read;
+CAS save worker and the top-level `archived_work_keys` list. `read_document()`
+returns frozen targets, Work archive state and revision from one file read;
 the legacy `read_snapshot()` target/revision API remains compatible.
 InventorySnapshot carries the archived Work-key set without removing domain
-rows, changing numbering or writing Catalog. Main-window visibility and
-execution selection are enforced in the Qt tree model; maintenance editors
-retain the All view. Qt model/delegate emit intent; the main window owns
+rows, changing numbering or writing Catalog. The Qt model keeps archived
+history visible in Archived/All and excludes those Works from execution.
+CLI, planner, executor, and queued worker enforce the archive gate. Archive
+saves and browser operations share Catalog job exclusion. Qt model/delegate emit intent; the main window owns
 save serialization, editor rebasing and GUI job-start exclusion. Saved values
 are committed before Inventory refresh; refresh failure never reports a failed
 save or rolls back the file. Selected execution uses a lightweight
@@ -942,3 +943,12 @@ and execution controls retain their existing order and meaning.
 ハッシュ検証後に作品フォルダを公開する。処理途中の操作はjournalから検出・
 復旧できる。完了manifestはWork、入力IDとハッシュ、計画、明示除外、出力ページ
 順とハッシュ、旧完成品の退避先、検証日時を保持する。
+
+`maintenance/work_finalize.py` は入力・品質判断・未収録了承を再読込し、生成manifestの
+巻構造、入力ID/ハッシュ、ページ順と現在の完成品を照合する。終了確定は生成manifestと
+別のversioned receiptを保存し、Watchlistのアーカイブフラグと操作IDを同じCASで反映する。
+Catalog側のjournalが二資源の確定状態を証明する。手動解除は操作IDの関連を削除する。
+
+`maintenance/finalization_cleanup.py` は有効な終了記録と現在の完成品で収録済み元ZIPを特定する。
+退避と復元はCatalog CASとファイル移動のjournalを使う。永久削除は退避履歴との照合後に
+別の操作として開始し、途中中断時にはファイル不在とCatalog状態を照合して再開する。

@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from tests.helpers.acquisition_scope import synthetic_discovery_service
+
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QDialog
 
@@ -27,7 +29,6 @@ from screenshot_crawler.discovery import (
     DiscoveryAdapter,
     DiscoveryAdapterRegistry,
     DiscoveryIncompleteError,
-    DiscoveryService,
 )
 from screenshot_crawler.discovery.listing import ListingPreview, ListingRow, listing_digest
 from screenshot_crawler.gui.work_editor import WorkEditorDialog
@@ -308,7 +309,7 @@ def test_comicdays_replacement_isolated_gui_full_and_batch(app, tmp_path, monkey
     )
     assert len(comic_preview.rows) == 27
 
-    discovery = DiscoveryService(catalog, registry)
+    discovery = synthetic_discovery_service(catalog, registry)
     mag_result = asyncio.run(discovery.discover(_Page(), saved["mag"], "full"))
     comic_result = asyncio.run(discovery.discover(_Page(), saved["comic"], "full"))
     assert mag_result.complete is True

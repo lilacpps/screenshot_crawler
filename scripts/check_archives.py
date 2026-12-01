@@ -35,6 +35,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     scope.add_argument("--all", dest="all_sources", action="store_true", help="Audit all Works")
     parser.add_argument("--json", action="store_true", help="Print one JSON document")
+    parser.add_argument("--include-archived", action="store_true", help="Explicitly audit archived Works")
     return parser
 
 
@@ -50,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
             site=args.site,
             all_sources=args.all_sources,
             watchlist=watchlist,
+            include_archived=args.include_archived,
         )
     except ArchiveAuditUsageError as exc:
         payload = {"work_keys": [], "findings": [], "errors": [str(exc)]}
@@ -69,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, sort_keys=True))
     else:
+        for key in report.skipped_archived:
+            print(f"SKIP Archived Work: {key}")
         for finding in report.findings:
             print(f"FINDING {finding}")
         for error in report.errors:

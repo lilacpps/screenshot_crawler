@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.acquisition_scope import synthetic_discovery_service
+
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -30,7 +32,6 @@ from screenshot_crawler.discovery import (
     DiscoveredSource,
     DiscoveryAdapter,
     DiscoveryAdapterRegistry,
-    DiscoveryService,
 )
 from screenshot_crawler.discovery.listing import ListingPreview, ListingRow, listing_digest
 from screenshot_crawler.gui.model import ViewMode
@@ -421,7 +422,8 @@ def test_active_job_blocks_edits_and_dirty_full(qt_app, tmp_path):
     assert editor.label_edit.isEnabled()
 
 
-def test_unsupported_listing_never_connects_to_browser(qt_app, tmp_path, monkeypatch):
+def test_unsupported_listing_never_connects_to_browser(qt_app, monkeypatch):
+    from screenshot_crawler import cli
     from screenshot_crawler.core.browser import BrowserSession
     from screenshot_crawler.gui.watchlist_editor import _ListingWorker
     called = []
@@ -430,8 +432,11 @@ def test_unsupported_listing_never_connects_to_browser(qt_app, tmp_path, monkeyp
         called.append(True)
         raise AssertionError("Unsupported listing must not connect")
 
+    registry = DiscoveryAdapterRegistry()
+    registry.register("magapoke", _SyntheticFullAdapter)
+    monkeypatch.setattr(cli, "_discovery_registry", lambda: registry)
     monkeypatch.setattr(BrowserSession, "connect", forbidden)
-    target = WatchlistTarget("unsupported", "work", "comicfuz", "https://comic-fuz.com/manga/1970", "Unsupported")
+    target = WatchlistTarget("unsupported", "work", "magapoke", "https://example.invalid/work", "Unsupported")
     worker = _ListingWorker(target)
     errors = []
     worker.signals.failed.connect(errors.append)
@@ -588,7 +593,7 @@ def test_gui_save_full_scope_apply_and_batch_end_to_end(qt_app, tmp_path):
     assert requested == ["one"]
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", _SyntheticFullAdapter)
-    result = asyncio.run(DiscoveryService(catalog, registry).discover(object(), WatchlistService(editor.watchlist_path).get(requested[0]), "full"))
+    result = asyncio.run(synthetic_discovery_service(catalog, registry).discover(object(), WatchlistService(editor.watchlist_path).get(requested[0]), "full"))
     assert result.complete is True, result
     editor.preview_scope_sync()
     _wait(lambda: editor._scope_worker is None, editor)
@@ -617,7 +622,7 @@ def test_snapshot_refresh_during_apply_rereads_committed_state(qt_app, tmp_path,
     editor, catalog = _catalog_editor(tmp_path)
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", _SyntheticFullAdapter)
-    asyncio.run(DiscoveryService(catalog, registry).discover(object(), editor.targets[0], "full"))
+    asyncio.run(synthetic_discovery_service(catalog, registry).discover(object(), editor.targets[0], "full"))
     editor.preview_scope_sync()
     _wait(lambda: editor._scope_worker is None, editor)
     assert editor._last_scope_preview.ready

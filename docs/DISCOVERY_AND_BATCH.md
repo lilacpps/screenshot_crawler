@@ -1371,7 +1371,7 @@ targets: []
 省略時は空のlist。同じ `work_key` の全site/keyと保持済みCatalog行へ共通に適用する。
 各要素は前後の空白を含まない非空stringで、重複は禁止。登録targetがなくなっても
 アーカイブ設定は保持でき、後から同じWorkへ登録を追加してもアーカイブ扱いを引き継ぐ。
-`archive_order` / `archive_segments` は取得物の並び設定であり、この表示設定とは独立する。
+`archive_order` / `archive_segments` は取得物の並び設定であり、アーカイブ除外とは独立する。
 
 `WatchlistService.read_document()` はtargets・アーカイブWork一覧・revisionを同じreadから
 返す。`set_work_archived(work_key, archived, expected_revision=...)` は既存のper-path lock、
@@ -1379,10 +1379,15 @@ CAS、atomic replaceでこの項目だけを保存する。既存のtarget編集
 周囲のコメント・未知field・改行を保持し、安全に書き換えられないflow形式のroot、
 アーカイブfield内のコメントやanchor等では書き込まず停止する。直接YAML編集も可能。
 
-これは手動の表示管理であり、Item status、Watchlist `enabled`、Source担当flag、
-Discovery/BatchのCLI対象選択、quota、番号、Catalog、ZIPを変更しない。
-GUIの通常表示ではアーカイブWorkを親行の実行選択からも除外する。
+通常のDiscovery、Batch、Grant-only、再開、採番、検査、再取得準備から除外する。
+CLIの混合集合は対象外Workを表示し、通常Workを処理する。管理対象の実行直前に
+Catalog job lock下で最新のWatchlistを検証する。アーカイブ操作と解除も同じlockを使用する。
+実行開始は先に短いadmission lockで直列化する。サイト全体のquota計算では消費済みの履歴を保持する。
+Item status、Watchlist `enabled`、Source担当flag、quota、番号、Catalog取得履歴、ZIPは保持する。
+GUIはすべての表示モードで、アーカイブWorkを実行選択から除外する。
 GUIの保存・表示・復帰手順は `GUI_README.md` を参照する。
+終了確定済みのWorkだけが `archived_work_receipts` に終了記録の操作IDを持つ。
+手動でYAMLからアーカイブを解除する場合は同Workの関連操作IDも削除する。
 
 最低限、次を提供する。
 

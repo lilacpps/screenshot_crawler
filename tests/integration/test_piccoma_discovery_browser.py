@@ -8,13 +8,14 @@ import pytest
 
 from screenshot_crawler.batch import BatchPlanner
 from screenshot_crawler.catalog import CatalogService
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.management.inventory import InventoryService
 from screenshot_crawler.site_adapters.piccoma import PiccomaDiscoveryAdapter
 from screenshot_crawler.site_policies import PiccomaSitePolicy, SitePolicyRegistry
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -112,7 +113,7 @@ async def test_piccoma_full_discovery_validates_and_syncs_complete_latest_first_
     await _install_listing(browser_page, _listing_html(quota_markers=quota_markers))
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -181,7 +182,7 @@ async def test_piccoma_campaign_point_price_refreshes_unknown_and_counts_paid(
       <div class="PCM-epList_status_point">エントリーしたら還元! 18 60</div>''')}
     await _install_listing(browser_page, lambda: current["body"])
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
     await service.discover(browser_page, _target(), "full")
     source = catalog.find_source("piccoma", "900:103")
     assert source.access_mode == "unknown"
@@ -216,7 +217,7 @@ async def test_piccoma_status_markers_on_wrapper_conflict_with_nested_free(
     )
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -233,7 +234,7 @@ async def test_piccoma_full_rediscovery_updates_access_state_and_preserves_compl
     current_html = {"body": _listing_html()}
     await _install_listing(browser_page, lambda: current_html["body"])
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
 
     initial = await service.discover(browser_page, _target(), "full")
     assert initial.complete is True
@@ -277,7 +278,7 @@ async def test_piccoma_incremental_refreshes_old_manual_grants_and_clears_stale_
     current_html = {"body": _listing_html(declared_count=6, extra_known_rows=True)}
     await _install_listing(browser_page, lambda: current_html["body"])
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
 
     target = _target()
     full_result = await service.discover(browser_page, target, "full")
@@ -356,7 +357,7 @@ async def test_piccoma_bounded_full_preserves_complete_list_positions(
         )
     )
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, target, "full"
     )
 
@@ -381,7 +382,7 @@ async def test_piccoma_incomplete_listing_never_writes_partial_sources(
     await _install_listing(browser_page, html)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -410,7 +411,7 @@ async def test_piccoma_cross_product_redirect_fails_before_catalog_writes(
     await browser_page.route("https://piccoma.com/**", redirect)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -427,7 +428,7 @@ async def test_piccoma_target_must_belong_to_complete_product_listing(
     await _install_listing(browser_page, _listing_html())
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(episode_id="999"), "full"
     )
 
@@ -455,7 +456,7 @@ async def test_piccoma_invalid_boundaries_fail_before_catalog_writes(
     await _install_listing(browser_page, _listing_html())
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(discovery_scope=scope), "full"
     )
 

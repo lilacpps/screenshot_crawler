@@ -7,7 +7,6 @@ from screenshot_crawler.catalog import CatalogService, ItemInput, SourceInput, W
 from screenshot_crawler.discovery import (
     DiscoveryAdapter,
     DiscoveryAdapterRegistry,
-    DiscoveryService,
     ListingPreview,
     ListingPreviewService,
     ListingRow,
@@ -21,6 +20,7 @@ from screenshot_crawler.watchlist import (
     WatchlistTarget,
 )
 from screenshot_crawler.watchlist.models import DiscoveryScope
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 
 class _Page:
@@ -96,7 +96,7 @@ def test_listing_digest_uses_only_identity_ids_and_positions() -> None:
 async def test_unsupported_site_preview_is_explicit_and_read_only(tmp_path) -> None:
     catalog_path = tmp_path / "catalog.sqlite"
     registry = DiscoveryAdapterRegistry()
-    service = DiscoveryService(CatalogService(catalog_path), registry)
+    service = synthetic_discovery_service(CatalogService(catalog_path), registry)
     preview = await service.preview_complete_listing(_Page(), _target())
     assert preview.ready is False
     assert preview.blockers == ("No Discovery adapter is registered for site 'unsupported'",)
@@ -486,7 +486,7 @@ async def test_optional_preview_capability_is_called_without_catalog_access(tmp_
     catalog_path = tmp_path / "catalog.sqlite"
     registry = DiscoveryAdapterRegistry()
     registry.register("fixture", _PreviewAdapter)
-    service = DiscoveryService(CatalogService(catalog_path), registry)
+    service = synthetic_discovery_service(CatalogService(catalog_path), registry)
     preview = await service.preview_complete_listing(_Page(), _target("fixture"))
     assert preview.ready is True
     assert [row.external_id for row in preview.rows] == ["episode-1"]
@@ -501,7 +501,7 @@ async def test_exclusion_preflight_rejects_noncanonical_listing_before_catalog_w
         _target("fixture"),
         discovery_scope=DiscoveryScope(excluded_external_ids=("episode-1",)),
     )
-    result = await DiscoveryService(CatalogService(catalog_path), registry).discover(
+    result = await synthetic_discovery_service(CatalogService(catalog_path), registry).discover(
         _Page(), target, "full"
     )
     assert result.complete is False

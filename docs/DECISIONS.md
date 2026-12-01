@@ -1011,3 +1011,11 @@ BLOCKED/RECOVERY_REQUIREDとして非成功終了にする。実サイト・実C
 不正・timezone不明・未来の観測日時は拒否する。URL修正・再解析や設定変更による
 確認の無効化、保存時のlock/CASは維持し、実アクセスはDiscovery/reader preflightで確認する。
 Discoveryのone-shot replay TTL、無料公開・レンタル等の権利期限は本変更の対象外。
+
+## Archived Works and normal operations
+
+Work archiving covers the whole `work_key` in both the Watchlist and Catalog.
+Discovery, acquisition, quality checks, preparation for re-acquisition and
+renumber use the current archive state. Archive saves share Catalog job
+exclusion with managed execution. A restore preserves historical status and
+requires an operator to review the location of the original ZIPs.

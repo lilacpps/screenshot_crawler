@@ -2112,6 +2112,56 @@ class CatalogService:
             ]
         return tuple(self._artifact_from_row(row) for row in updated_rows)
 
+    def transition_archive_maintenance(
+        self, *, item: Item, archive: Artifact, next_item: Item, next_archive: Artifact,
+        latest_run_id: int, expected_archive_ids: list[int],
+    ) -> None:
+        """CAS the related Item and Artifact in one Catalog transaction."""
+        if (
+            item.id != next_item.id or item.work_id != next_item.work_id
+            or archive.id != next_archive.id or archive.item_id != item.id
+            or next_archive.item_id != item.id or next_archive.crawl_run_id != archive.crawl_run_id
+        ):
+            raise CatalogValidationError("Archive maintenance identity changed")
+        self._validate_artifact_state(next_archive.state)
+        self._validate_locator(next_archive.locator, required=next_archive.state == "present")
+        with self._connection(initialize_schema=False) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            item_row = connection.execute("SELECT * FROM items WHERE id = ?", (item.id,)).fetchone()
+            archive_row = connection.execute(
+                "SELECT * FROM artifacts WHERE id = ?", (archive.id,),
+            ).fetchone()
+            latest = connection.execute(
+                "SELECT max(id) FROM crawl_runs WHERE item_id = ? AND status = 'succeeded'", (item.id,),
+            ).fetchone()
+            archive_ids = [row[0] for row in connection.execute(
+                "SELECT id FROM artifacts WHERE item_id = ? AND kind = 'archive' AND format = 'zip' ORDER BY id",
+                (item.id,),
+            )]
+            if (
+                item_row is None or self._item_from_row(item_row) != item
+                or archive_row is None or self._artifact_from_row(archive_row) != archive
+                or latest[0] != latest_run_id
+                or archive_ids != expected_archive_ids
+            ):
+                raise CatalogValidationError("Archive maintenance input changed")
+            if next_archive != archive:
+                connection.execute(
+                    "UPDATE artifacts SET locator = ?, state = ?, updated_at = ? WHERE id = ?",
+                    (next_archive.locator, next_archive.state, next_archive.updated_at, archive.id),
+                )
+            if next_item != item:
+                connection.execute(
+                    "UPDATE items SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?",
+                    (next_item.status, next_item.completed_at, next_item.updated_at, item.id),
+                )
+
+    def latest_successful_run_id(self, item_id: int) -> int | None:
+        with self._read_only_connection() as connection:
+            return connection.execute(
+                "SELECT max(id) FROM crawl_runs WHERE item_id = ? AND status = 'succeeded'", (item_id,),
+            ).fetchone()[0]
+
     # Read helpers retained for callers that only inspect Catalog rows. ----
 
     def read_items_and_sources(self, *, site: str) -> tuple[list[Item], list[Source]]:

@@ -23,6 +23,7 @@ from screenshot_crawler.discovery import (
     IncrementalStopDecision,
 )
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 
 class FakePage:
@@ -291,7 +292,7 @@ def setup_service(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register(site, lambda: adapter)
-    return DiscoveryService(catalog, registry), catalog, watch_target or target(site=site)
+    return synthetic_discovery_service(catalog, registry), catalog, watch_target or target(site=site)
 
 
 async def test_discovery_snapshot_hook_receives_only_same_key_same_site_run_start_sources(
@@ -439,7 +440,7 @@ async def test_same_work_key_shares_work_but_never_merges_items_cross_site(tmp_p
     registry = DiscoveryAdapterRegistry()
     registry.register("site-a", lambda: FakeDiscoveryAdapter([record("a", order_key="1")]))
     registry.register("site-b", lambda: FakeDiscoveryAdapter([record("b", order_key="1")]))
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     target_a = target(key="scope-a", work_key="shared", site="site-a")
     target_b = target(key="scope-b", work_key="shared", site="site-b")
 
@@ -470,7 +471,7 @@ async def test_bounded_same_work_key_still_never_merges_items_cross_site(
             [record("b", order_key="1", global_display_position=1)]
         ),
     )
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     scope = DiscoveryScope(from_url="https://example.test/from")
     target_a = target(
         key="scope-a",
@@ -500,7 +501,7 @@ async def test_different_work_keys_do_not_merge_by_same_label(tmp_path: Path) ->
     registry = DiscoveryAdapterRegistry()
     registry.register("site-a", lambda: FakeDiscoveryAdapter([record("a", order_key="1")]))
     registry.register("site-b", lambda: FakeDiscoveryAdapter([record("b", order_key="1")]))
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     await service.discover(FakePage(), target(site="site-a", work_key="work-a"), "full")
     await service.discover(FakePage(), target(site="site-b", work_key="work-b"), "full")
     assert len(catalog.list_works()) == 2

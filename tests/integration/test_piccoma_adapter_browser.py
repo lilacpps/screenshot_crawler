@@ -3984,11 +3984,7 @@ async def test_piccoma_native_timeout_retries_same_grant_once_without_screenshot
             args, Session(), executor, [candidate], phase="test", metrics=metrics,
             inter_candidate_delay_ms=0,
         )
-        if retry_fails:
-            with pytest.raises(CandidateExecutionError, match="native capture timed out"):
-                await operation
-        else:
-            assert await operation == (1, True)
+        assert await operation == (1, True)
         metrics.finish()
     finally:
         metrics.close()
@@ -3998,6 +3994,11 @@ async def test_piccoma_native_timeout_retries_same_grant_once_without_screenshot
     assert [run.status for run in runs] == ["failed", "failed" if retry_fails else "succeeded"]
     assert [run.access_strategy for run in runs] == ["direct", "direct"]
     assert runs[0].error_type == "PageChangeTimeoutError"
+    if retry_fails:
+        assert runs[1].error_type == "PageChangeTimeoutError"
+        assert "native capture timed out" in (runs[1].error_message or "")
+    finished = [fields for event, fields in events if event == "candidate_finished"]
+    assert [fields["result"] for fields in finished] == ["failed" if retry_fails else "succeeded"]
     assert catalog.get_item(item.id).status == ("pending" if retry_fails else "completed")
     assert len(catalog.list_artifacts(item_id=item.id)) == (0 if retry_fails else 1)
     assert catalog.get_source(source.id).quota_started_at is None

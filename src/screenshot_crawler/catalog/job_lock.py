@@ -97,6 +97,12 @@ class CatalogJobLock:
     def lock_path(self) -> Path:
         return self.catalog_path.with_name(f".{self.catalog_path.name}.job.lock")
 
+    def held_by_current(self) -> bool:
+        owner = _current_owner()
+        with _registry_guard:
+            state = _active.get(self._key)
+            return state is not None and state.owner == owner
+
     def _acquire_file_lock(self) -> None:
         self.catalog_path.parent.mkdir(parents=True, exist_ok=True)
         handle = self.lock_path.open("a+b", buffering=0)

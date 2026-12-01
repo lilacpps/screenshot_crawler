@@ -7,7 +7,6 @@ import pytest
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.discovery import (
     DiscoveryAdapterRegistry,
-    DiscoveryService,
 )
 from screenshot_crawler.site_adapters.mangaone import discovery as mangaone_discovery
 from screenshot_crawler.site_adapters.mangaone.discovery import (
@@ -15,6 +14,7 @@ from screenshot_crawler.site_adapters.mangaone.discovery import (
     MangaOneDiscoveryAdapter,
 )
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -100,7 +100,7 @@ async def test_mangaone_discovery_scans_pages_and_maps_cards(browser_page, tmp_p
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "full"
     )
 
@@ -159,7 +159,7 @@ async def test_mangaone_bounded_scope_selects_inclusive_listing_range(
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page,
         _target(scope),
         "full",
@@ -182,7 +182,7 @@ async def test_mangaone_bounded_scope_keeps_special_pr_record(
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page,
         _target(
             DiscoveryScope(
@@ -227,7 +227,7 @@ async def test_mangaone_invalid_bounded_scope_fails_without_catalog_mutation(
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page,
         _target(scope),
         "full",
@@ -264,7 +264,7 @@ async def test_mangaone_bounded_pagination_failure_does_not_write_partial_record
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page,
         _target(
             DiscoveryScope(
@@ -306,7 +306,7 @@ async def test_mangaone_unbounded_pagination_failure_keeps_partial_refresh_behav
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page,
         _target(),
         "full",
@@ -331,7 +331,7 @@ async def test_mangaone_bounded_incremental_uses_common_known_streak_semantics(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", MangaOneDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
 
     full_result = await service.discover(browser_page, _target(), "full")
     bounded_result = await service.discover(

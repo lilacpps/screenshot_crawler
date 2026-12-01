@@ -11,7 +11,6 @@ from screenshot_crawler.catalog import CatalogService, ItemInput, SourceInput, W
 from screenshot_crawler.catalog.service import JST
 from screenshot_crawler.discovery import (
     DiscoveryAdapterRegistry,
-    DiscoveryService,
 )
 from screenshot_crawler.site_adapters.bookwalker import discovery as bookwalker_discovery
 from screenshot_crawler.site_adapters.bookwalker.discovery import (
@@ -23,6 +22,7 @@ from screenshot_crawler.site_adapters.bookwalker.discovery import (
 from screenshot_crawler.site_policies import BookWalkerSitePolicy, SitePolicyRegistry
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -248,7 +248,7 @@ async def _run_service(page, tmp_path: Path, target: WatchlistTarget, mode: str)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
-    result = await DiscoveryService(catalog, registry).discover(page, target, mode)
+    result = await synthetic_discovery_service(catalog, registry).discover(page, target, mode)
     return result, catalog
 
 
@@ -767,7 +767,7 @@ async def test_bookwalker_full_refreshes_existing_unknown_bonuses_without_resett
     completed = catalog.mark_item_completed(before[owned].item_id)
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
-    result = await DiscoveryService(catalog, registry).discover(browser_page, target, "full")
+    result = await synthetic_discovery_service(catalog, registry).discover(browser_page, target, "full")
 
     assert result.complete is True
     after = {s.external_id: s for s in catalog.list_sources()}
@@ -793,7 +793,7 @@ async def test_bookwalker_preorder_refreshes_rights_only_after_new_discovery(
     original = catalog.get_source_by_external_id("bookwalker", product)
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     clicks = [0]
     for observed, expected in (("reservation", "paid"), ("paid", "paid"), (final_access, final_access)):
         await _install_route(
@@ -1026,7 +1026,7 @@ async def test_bookwalker_incremental_stable_boundary_via_service(
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "incremental"
     )
 
@@ -1062,7 +1062,7 @@ async def test_bookwalker_bounded_incremental_keeps_existing_stable_boundary_hoo
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "incremental"
     )
 
@@ -1098,7 +1098,7 @@ async def test_bookwalker_scope_conflict_is_incomplete_without_catalog_mutation(
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "full"
     )
 
@@ -1127,7 +1127,7 @@ async def test_bookwalker_full_clean_exhaustion_reconciles_missing_source(
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "full"
     )
 
@@ -1154,7 +1154,7 @@ async def test_bookwalker_full_incomplete_keeps_missing_source_available(
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "full"
     )
 

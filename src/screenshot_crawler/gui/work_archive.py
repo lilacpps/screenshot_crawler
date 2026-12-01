@@ -1,9 +1,10 @@
-"""Watchlist-only Work visibility save worker with deletion gate protection."""
+"""Persist the Work archive flag under shared job exclusion."""
 
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
+from screenshot_crawler.catalog.job_lock import CatalogJobLock
 from screenshot_crawler.maintenance.work_deletion_gate import (
     assert_work_deletion_gate_clear,
     work_deletion_admission_lock,
@@ -29,9 +30,10 @@ class WorkArchiveSaveWorker(QRunnable):
         try:
             with work_deletion_admission_lock(self.catalog_path):
                 assert_work_deletion_gate_clear(self.catalog_path)
-                result = WatchlistService(self.path).set_work_archived(
-                    self.work_key, self.archived, expected_revision=self.revision,
-                )
+                with CatalogJobLock(self.catalog_path):
+                    result = WatchlistService(self.path).set_work_archived(
+                        self.work_key, self.archived, expected_revision=self.revision,
+                    )
         except Exception as exc:  # noqa: BLE001 - user-facing bounded save failure
             self.signals.failed.emit(str(exc) or type(exc).__name__)
         else:

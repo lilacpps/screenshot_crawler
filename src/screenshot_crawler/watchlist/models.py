@@ -40,8 +40,15 @@ class WatchlistTarget:
 
 @dataclass(frozen=True, slots=True)
 class WatchlistSnapshot:
-    """Targets and Work visibility from one version of the Watchlist file."""
+    """Targets and Work archive state from one version of the Watchlist file."""
 
     targets: tuple[WatchlistTarget, ...]
     archived_work_keys: tuple[str, ...]
     revision: str
+    archive_receipts: tuple[tuple[str, str], ...] = ()
+
+    def is_archived(self, work_key: str) -> bool:
+        return work_key in self.archived_work_keys
+
+    def archive_receipt(self, work_key: str) -> str | None:
+        return dict(self.archive_receipts).get(work_key) if self.is_archived(work_key) else None

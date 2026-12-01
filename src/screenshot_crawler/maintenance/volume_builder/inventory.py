@@ -77,6 +77,7 @@ class InputInventory:
     layout_revision: str
     piccoma_urls: tuple[str, ...]
     source_reference_urls: tuple[tuple[str, str], ...] = ()
+    listing_checks: tuple[tuple[str, str | None, str | None], ...] = ()
 
 
 def digest(value: object) -> str:
@@ -201,8 +202,10 @@ def read_inventory(
 ) -> InputInventory:
     catalog = CatalogService(catalog_path)
     library_root = checked_path(library_root)
-    targets, _ = WatchlistService(watchlist_path).read_snapshot()
-    work_targets = tuple(target for target in targets if target.work_key == work_key)
+    document = WatchlistService(watchlist_path).read_document(require_file=True)
+    if document.is_archived(work_key):
+        raise FinalizationError(f"Archived Work: {work_key}")
+    work_targets = tuple(target for target in document.targets if target.work_key == work_key)
     works, items, sources, _ = catalog.read_works_items_sources_and_targets()
     work = next((value for value in works if value.work_key == work_key), None)
     if work is None or not work_targets:
@@ -344,8 +347,18 @@ def read_inventory(
         and row.source.site == target.site
         and (listing := acquisition_listing(target.site, target.url, row.source.external_id)) is not None
     ))
+    listing_checks = tuple(
+        (target.key,
+         max((source.last_seen_at for source in owned
+              if source.discovery_key == target.key and source.last_seen_at), default=None),
+         proofs[target.key].completed_at
+         if target.key in proofs and proofs[target.key].scope_fingerprint == target_scope_fingerprint(target)
+         else None)
+        for target in work_targets
+    )
     return InputInventory(
         work, tuple(rows), tuple(blockers), revision, layout_revision,
         tuple(target.url for target in work_targets if target.site == "piccoma"),
         source_reference_urls,
+        listing_checks,
     )

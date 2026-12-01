@@ -125,7 +125,6 @@ class InventoryTreeModel(QAbstractItemModel):
 
     def set_snapshot(self, snapshot: InventorySnapshot | None) -> None:
         old_checked = set(self.checked_keys)
-        old_archived = self.snapshot.archived_work_keys if self.snapshot else frozenset()
         old_focus_id = self.focused_node_id
         removed: set[str] = set()
         self.beginResetModel()
@@ -140,10 +139,9 @@ class InventoryTreeModel(QAbstractItemModel):
                 self._key_by_identity.setdefault(key.identity, key)
                 self._key_order.setdefault(key.identity, position)
             available = {key.identity for key in snapshot.keys if key.target is not None}
-            newly_archived = snapshot.archived_work_keys - old_archived
             self.checked_keys = {
                 identity for identity in available & old_checked
-                if self._key_by_identity[identity].work_key not in newly_archived
+                if self._key_by_identity[identity].work_key not in snapshot.archived_work_keys
                 and self._archive_matches_work(self._key_by_identity[identity].work_key)
             }
             removed = old_checked - available
@@ -481,7 +479,7 @@ class InventoryTreeModel(QAbstractItemModel):
             return Qt.ItemFlag.NoItemFlags
         node = index.internalPointer()
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if index.column() == DISCOVERY_COLUMN and self._managed(node):
+        if index.column() == DISCOVERY_COLUMN and self._managed(node) and not self._archived(node):
             if (self.snapshot is None or not self.snapshot.watchlist_revision
                     or self.discovery_guard()):
                 return Qt.ItemFlag.ItemIsSelectable
@@ -533,6 +531,9 @@ class InventoryTreeModel(QAbstractItemModel):
         key = self._key_by_id.get(node.node_id)
         return bool(key is not None and key.target is not None)
 
+    def _archived(self, node: TreeNode) -> bool:
+        return bool(self.snapshot and node.work_key in self.snapshot.archived_work_keys)
+
     def check_state(self, node: TreeNode | QModelIndex) -> Qt.CheckState:
         if isinstance(node, QModelIndex):
             resolved = self._node(node)
@@ -552,7 +553,8 @@ class InventoryTreeModel(QAbstractItemModel):
     def _selection_identities(self, node: TreeNode) -> set[str]:
         nodes = (node,) if node.kind == "key" else node.key_descendants()
         return {child.key_identity for child in nodes
-                if self._managed(child) and self._archive_matches_work(child.work_key)}
+                if self._managed(child) and not self._archived(child)
+                and self._archive_matches_work(child.work_key)}
 
     def summary_for(self, node: TreeNode) -> InventorySummary | None:
         if self.snapshot is None:
@@ -712,7 +714,8 @@ class InventoryTreeModel(QAbstractItemModel):
     def selectable_key_identities(self) -> set[str]:
         """Ignore text/status filters, but respect the explicit Work visibility view."""
         return {key.identity for key in self._key_by_identity.values()
-                if key.target is not None and self._archive_matches_work(key.work_key)}
+                if key.target is not None and key.work_key not in self.snapshot.archived_work_keys
+                and self._archive_matches_work(key.work_key)}
 
     def key_inventory(self, identity: str) -> KeyInventory | None:
         return self._key_by_identity.get(identity)

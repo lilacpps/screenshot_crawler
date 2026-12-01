@@ -10,12 +10,13 @@ import pytest
 
 from screenshot_crawler.catalog import CatalogService, ItemInput, SourceInput, WorkInput
 from screenshot_crawler.core.access_guard import AccessGuard
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.site_adapters.younganimal import YounganimalDiscoveryAdapter
 from screenshot_crawler.site_adapters.younganimal import discovery as younganimal_discovery
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -291,7 +292,7 @@ async def test_younganimal_full_incremental_and_bounded_discovery(
         record_pacing,
     )
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
 
     full = await service.discover(browser_page, _target(), "full")
     assert full.complete is True
@@ -330,7 +331,7 @@ async def test_younganimal_full_incremental_and_bounded_discovery(
     bounded_catalog = CatalogService(tmp_path / "bounded.sqlite")
     requested.clear()
     pacing_navigation_counts.clear()
-    bounded = await DiscoveryService(bounded_catalog, _registry()).discover(
+    bounded = await synthetic_discovery_service(bounded_catalog, _registry()).discover(
         browser_page,
         _target(
             scope=DiscoveryScope(
@@ -398,7 +399,7 @@ async def test_younganimal_native_ticket_access_requires_positive_authentication
         native_auth_user=None,
         labels_by_position={3: "待つと無料"},
     )
-    service = DiscoveryService(CatalogService(tmp_path / "unauthenticated.sqlite"), _registry())
+    service = synthetic_discovery_service(CatalogService(tmp_path / "unauthenticated.sqlite"), _registry())
 
     result = await service.discover(browser_page, _target(), "full")
 
@@ -420,7 +421,7 @@ async def test_younganimal_rental_history_joins_public_identity_and_clears_stale
 
     monkeypatch.setattr(younganimal_discovery, "RANGE_PACING_MS", 0)
     catalog = CatalogService(tmp_path / "rental.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
     await _install_pages(browser_page, rental_label="レンタル中 閲覧期限 14日+23時間")
     target = _target()
     result = await service.discover(browser_page, target, "full")
@@ -504,7 +505,7 @@ async def test_younganimal_navigation_retry_budget_is_shared_across_work(
         consume_two_retries_across_work,
     )
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page,
         _target(),
         "full",
@@ -543,7 +544,7 @@ async def test_younganimal_incomplete_range_yields_nothing_and_preserves_catalog
         original(**kwargs)
 
     catalog.mark_sources_unavailable_except = spy_mark_sources_unavailable_except  # type: ignore[method-assign]
-    result = await DiscoveryService(catalog, _registry()).discover(browser_page, _target(), "full")
+    result = await synthetic_discovery_service(catalog, _registry()).discover(browser_page, _target(), "full")
 
     assert result.complete is False
     assert result.observed_count == 0
@@ -643,7 +644,7 @@ async def test_younganimal_late_429_during_native_drain_yields_nothing_and_clean
 
     catalog.mark_sources_unavailable_except = spy_mark_sources_unavailable_except  # type: ignore[method-assign]
     try:
-        result = await DiscoveryService(catalog, _registry()).discover(
+        result = await synthetic_discovery_service(catalog, _registry()).discover(
             browser_page, target, "full"
         )
     finally:
@@ -665,7 +666,7 @@ async def test_younganimal_episode_seed_is_rejected_before_any_navigation(
 ) -> None:
     requested = await _install_pages(browser_page)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page,
         _target(url=f"{BASE}/episodes/{SEED_ID}"),
         "full",
@@ -702,7 +703,7 @@ async def test_younganimal_conflicting_history_duplicate_fails_closed_and_preser
         original(**kwargs)
 
     catalog.mark_sources_unavailable_except = spy_mark_sources_unavailable_except  # type: ignore[method-assign]
-    result = await DiscoveryService(catalog, _registry()).discover(browser_page, target, "full")
+    result = await synthetic_discovery_service(catalog, _registry()).discover(browser_page, target, "full")
 
     assert result.complete is False
     assert result.observed_count == 0

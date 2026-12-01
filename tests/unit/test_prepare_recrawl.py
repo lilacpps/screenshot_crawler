@@ -1,5 +1,5 @@
-import importlib.util
-import sys
+import hashlib
+import sqlite3
 import zipfile
 from pathlib import Path
 
@@ -13,13 +13,19 @@ from screenshot_crawler.catalog import (
     SourceTargetInput,
     WorkInput,
 )
-
-SCRIPT_PATH = Path(__file__).parents[2] / "scripts" / "prepare_recrawl.py"
-SPEC = importlib.util.spec_from_file_location("prepare_recrawl", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-prepare_recrawl = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = prepare_recrawl
-SPEC.loader.exec_module(prepare_recrawl)
+from screenshot_crawler.maintenance import recrawl as prepare_recrawl
+from screenshot_crawler.maintenance.recrawl_apply import (
+    RecrawlPaths,
+    apply_selected,
+    decisions,
+    preview_recrawl,
+    recover_recrawl,
+    recrawl_history,
+    save_decisions,
+    undo_recrawl,
+)
+from screenshot_crawler.maintenance.work_deletion_gate import check_work_deletion_gate
+from scripts import prepare_recrawl as recrawl_cli
 
 
 def _write_zip(path: Path, names: list[str]) -> None:
@@ -40,7 +46,12 @@ def _add_completed_archive(
     archive_name: str = "101.zip",
     archive_entries: list[str] | None = None,
     create_file: bool = True,
+    raw_bytes: bytes | None = None,
+    assigned: bool = True,
 ):
+    watchlist_path = catalog.path.parent / "watchlist.yaml"
+    if not watchlist_path.exists():
+        watchlist_path.write_text("targets: []\n", encoding="utf-8")
     work = catalog.create_work(WorkInput(work_key=work_key, title=work_title))
     item = catalog.create_item(
         ItemInput(item_title=item_title, order_label=item_title), work_id=work.id
@@ -53,9 +64,14 @@ def _add_completed_archive(
         SourceTargetInput(backend="web", locator=f"https://example.invalid/{item.id}"),
         source_id=source.id,
     )
+    if not assigned:
+        with sqlite3.connect(catalog.path) as connection:
+            connection.execute("UPDATE sources SET acquisition_enabled = 0 WHERE id = ?", (source.id,))
     archive_path = root / "library" / work_title / archive_name
     if create_file:
         _write_zip(archive_path, archive_entries or ["page-0001.jpg"])
+        if raw_bytes is not None:
+            archive_path.write_bytes(raw_bytes)
     run = catalog.create_crawl_run(
         item_id=item.id,
         source_id=source.id,
@@ -63,12 +79,12 @@ def _add_completed_archive(
         access_strategy="direct",
         started_at="2026-10-06T00:00:00+09:00",
     )
-    catalog.mark_crawl_run_succeeded(run.id, page_count=1)
+    catalog.mark_crawl_run_succeeded(run.id, page_count=len(archive_entries or ["page-0001.jpg"]))
     artifact = catalog.create_artifact(
         ArtifactInput(
             kind="archive",
             format="zip",
-            sha256="a" * 64,
+            sha256=hashlib.sha256(archive_path.read_bytes()).hexdigest() if create_file else "a" * 64,
             byte_size=archive_path.stat().st_size if create_file else 0,
             storage_backend="filesystem",
             locator=archive_path.as_posix(),
@@ -106,7 +122,7 @@ def _add_completed_archive(
         ("bookwalker", ["001.png", "002.jpg"], "FALLBACK_INCLUDED"),
         ("bookwalker", ["page-0001.jpg", "002.jpg", "page-0003.png"], "FALLBACK_INCLUDED"),
         ("bookwalker", ["page-0001.jpg", "page-0002.png", "page-0002.jpg"], "FALLBACK_INCLUDED"),
-        ("bookwalker", ["page-0001.jpg", "page-0002.png", "page-0002.PNG"], "FALLBACK_INCLUDED"),
+        ("bookwalker", ["page-0001.jpg", "page-0002.png", "page-0002.PNG"], "BROKEN"),
         ("bookwalker", ["page-0001.jpg", "page-0002.png", "page-00003.jpg"], "FALLBACK_INCLUDED"),
         ("bookwalker", ["page-0000.png", "page-0001.jpg"], "FALLBACK_INCLUDED"),
         ("bookwalker", ["page-0001.jpg", "page-9999.png", "page-10000.jpg", "page-10001.jpg", "page-10002.jpg", "page-10003.jpg", "page-10004.jpg"], "FALLBACK_INCLUDED"),
@@ -311,18 +327,119 @@ def test_default_output_shows_only_problems_and_show_all_adds_preferred(
         archive_entries=["page-0001.png"],
     )
 
-    assert prepare_recrawl.main(["--site", "comicdays", "--catalog", str(catalog.path)]) == 0
+    assert recrawl_cli.main(["--site", "comicdays", "--catalog", str(catalog.path)]) == 0
     output = capsys.readouterr().out
     assert "FALLBACK_INCLUDED" in output
     assert "preferred.zip" not in output
     assert "PREFERRED_ONLY: 1" in output
     assert "FALLBACK_INCLUDED: 1" in output
 
-    assert prepare_recrawl.main(
+    assert recrawl_cli.main(
         ["--site", "comicdays", "--catalog", str(catalog.path), "--show-all"]
     ) == 0
     output = capsys.readouterr().out
     assert "preferred.zip" in output
+
+
+def test_scan_evidence_and_unknown_policy_are_read_only(tmp_path):
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    work, item, source, _, run, artifact, archive = _add_completed_archive(
+        catalog, tmp_path, site="unknown-site", archive_entries=["page-0001.png", "page-0002.webp"],
+    )
+    _add_completed_archive(
+        catalog, tmp_path, work_key="outside", archive_name="outside.zip", assigned=False,
+    )
+    watchlist = tmp_path / "watchlist.yaml"
+    stored = [path.read_bytes() for path in (catalog.path, watchlist, archive)]
+    report = prepare_recrawl.scan_catalog(catalog, work_key=work.work_key)
+    result, = report.results
+    assert result.classification is prepare_recrawl.ArchiveClassification.UNKNOWN
+    assert (result.item.id, result.source.id, result.run.id, result.artifact.id) == (
+        item.id, source.id, run.id, artifact.id,
+    )
+    assert result.sha256 == hashlib.sha256(stored[-1]).hexdigest()
+    assert result.inspection.extension_counts == ((".png", 1), (".webp", 1))
+    assert result.inspection.page_count == 2
+    assert result.scope_revision and result.policy_revision
+    assert [path.read_bytes() for path in (catalog.path, watchlist, archive)] == stored
+    assert not prepare_recrawl.scan_catalog(catalog, work_key="outside").results
+    archive.write_bytes(b"unrelated content")
+    result, = prepare_recrawl.scan_catalog(catalog, work_key=work.work_key).results
+    assert result.classification is prepare_recrawl.AMBIGUOUS_ARTIFACT
+
+
+def test_scan_reports_unsafe_members_without_extracting_files(tmp_path):
+    path = tmp_path / "unsafe.zip"
+    _write_zip(path, ["../outside.jpg"])
+    assert prepare_recrawl.inspect_archive(
+        path, prepare_recrawl.archive_policy_for_site("comicdays"),
+    ).classification is prepare_recrawl.BROKEN
+    assert not (tmp_path.parent / "outside.jpg").exists()
+
+
+def _recrawl_paths(tmp_path, catalog):
+    return RecrawlPaths(
+        catalog.path, tmp_path / "watchlist.yaml", tmp_path / "library",
+        tmp_path / "backup", tmp_path / "crawl-status", tmp_path / "management",
+    )
+
+
+@pytest.mark.parametrize("interrupted_at", ["file_moved", "catalog_committed"])
+def test_prepare_restart_recovers_catalog_and_files(tmp_path, interrupted_at):
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    work, item, _, _, _, artifact, archive = _add_completed_archive(
+        catalog, tmp_path, archive_entries=["page-0001.png"],
+    )
+    paths = _recrawl_paths(tmp_path, catalog)
+    before_item = catalog.get_item(item.id)
+    before_artifact = catalog.get_artifact(artifact.id)
+    archived_bytes = archive.read_bytes()
+    row, = prepare_recrawl.scan_catalog(catalog, work_key=work.work_key).results
+    preview = preview_recrawl(paths, (row,))
+
+    def interrupt(stage):
+        if stage == interrupted_at:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_selected(paths, preview, checkpoint=interrupt)
+    assert paths.journal.is_file()
+    assert "recrawl_recovery_required" in check_work_deletion_gate(catalog.path)
+    assert not archive.exists()
+    if interrupted_at == "catalog_committed":
+        assert recover_recrawl(paths, work.work_key) == "committed"
+        assert catalog.get_item(item.id).status == "pending"
+        operation, = recrawl_history(paths, work.work_key)
+        assert undo_recrawl(paths, work.work_key, operation["operation"]) == "committed"
+    else:
+        assert recover_recrawl(paths, work.work_key) == "rolled_back"
+        assert not recrawl_history(paths, work.work_key)
+    assert archive.read_bytes() == archived_bytes
+    assert catalog.get_item(item.id) == before_item
+    assert catalog.get_artifact(artifact.id) == before_artifact
+    assert not check_work_deletion_gate(catalog.path)
+
+
+def test_quality_decision_survives_pure_rename_and_rejects_changed_bytes(tmp_path):
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    work, item, _, _, _, artifact, archive = _add_completed_archive(
+        catalog, tmp_path, archive_entries=["page-0001.png"],
+    )
+    paths = _recrawl_paths(tmp_path, catalog)
+    report = prepare_recrawl.scan_catalog(catalog, work_key=work.work_key)
+    save_decisions(paths, work.work_key, report.results, "accept")
+    assert decisions(paths, work.work_key, report) == {item.id: "accept"}
+    renamed = archive.rename(archive.with_name("renumbered.zip"))
+    catalog.update_artifact_locators({artifact.id: (artifact.locator, renamed.as_posix())})
+    report = prepare_recrawl.scan_catalog(catalog, work_key=work.work_key)
+    assert decisions(paths, work.work_key, report) == {item.id: "accept"}
+    preview = preview_recrawl(paths, report.results)
+    renamed.write_bytes(b"outside writer")
+    with pytest.raises(prepare_recrawl.PrepareRecrawlError, match="入力ZIPが変わりました"):
+        apply_selected(paths, preview)
+    fresh = prepare_recrawl.scan_catalog(catalog, work_key=work.work_key)
+    assert not decisions(paths, work.work_key, fresh)
+    assert catalog.get_item(item.id).status == "completed"
 
 
 def test_site_work_and_work_only_scopes_are_exact(tmp_path: Path) -> None:
@@ -354,7 +471,7 @@ def test_site_work_and_work_only_scopes_are_exact(tmp_path: Path) -> None:
 
 
 def test_no_scope_is_cli_error() -> None:
-    assert prepare_recrawl.main([]) == 1
+    assert recrawl_cli.main([]) == 1
 
 
 @pytest.mark.parametrize("force", [False, True])
@@ -390,7 +507,7 @@ def test_explicit_item_ids_limit_inspection_and_apply(
             "--item-id", str(chosen[0]), "--item-id", str(chosen[0])]
     if force:
         args.append("--force")
-    assert prepare_recrawl.main(args) == 0
+    assert recrawl_cli.main(args) == 0
     output = capsys.readouterr().out
     assert "Dry-run only." in output
     if preferred and force:
@@ -400,7 +517,7 @@ def test_explicit_item_ids_limit_inspection_and_apply(
     assert all(catalog.get_item(record[1].id).status == "completed" for record in records)
     args.extend(["--apply", "--library-dir", str(tmp_path / "library"),
                  "--backup-root", str(tmp_path / "backup")])
-    assert prepare_recrawl.main(args) == 0
+    assert recrawl_cli.main(args) == 0
     should_apply = force or not preferred
     for index, record in enumerate(records):
         item, source, run, artifact, path = record[1], record[2], record[4], record[5], record[6]
@@ -431,8 +548,8 @@ def test_invalid_explicit_item_scope_prevents_all_apply(
     else:
         args.extend(["--work", "other work"])
     before = path.read_bytes()
-    assert prepare_recrawl.main(args) == 1
-    assert "not completed supported items" in capsys.readouterr().err
+    assert recrawl_cli.main(args) == 1
+    assert "not completed items in the selected acquisition scope" in capsys.readouterr().err
     assert path.read_bytes() == before
     assert catalog.get_item(item.id).status == ("pending" if invalid == "pending" else "completed")
 
@@ -440,13 +557,13 @@ def test_invalid_explicit_item_scope_prevents_all_apply(
 @pytest.mark.parametrize("value", ["0", "-1", "invalid"])
 def test_invalid_item_id_is_cli_error(value: str) -> None:
     with pytest.raises(SystemExit) as exc:
-        prepare_recrawl.main(["--item-id", value])
+        recrawl_cli.main(["--item-id", value])
     assert exc.value.code == 2
 
 
 def test_force_without_item_scope_is_rejected_before_opening_catalog(tmp_path: Path) -> None:
     path = tmp_path / "must-not-create.sqlite"
-    assert prepare_recrawl.main(["--site", "bookwalker", "--force", "--catalog", str(path)]) == 1
+    assert recrawl_cli.main(["--site", "bookwalker", "--force", "--catalog", str(path)]) == 1
     assert not path.exists()
 
 
@@ -487,10 +604,9 @@ def test_fallback_apply_moves_archive_updates_locator_and_pending(tmp_path: Path
 
 def test_broken_apply_moves_zip_and_returns_item_to_pending(tmp_path: Path) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    _work, item, _source, _target, _run, artifact, archive_path = _add_completed_archive(
-        catalog, tmp_path, archive_name="broken.zip"
+    _work, item, _source, _target, _run, artifact, _archive_path = _add_completed_archive(
+        catalog, tmp_path, archive_name="broken.zip", raw_bytes=b"broken",
     )
-    archive_path.write_bytes(b"broken")
     report = prepare_recrawl.scan_catalog(catalog, site="comicdays")
     assert report.results[0].classification is prepare_recrawl.BROKEN
     applied = prepare_recrawl.apply_scan_results(
@@ -513,7 +629,10 @@ def test_missing_default_marks_artifact_missing_and_pending(tmp_path: Path) -> N
     )
     archive_path.unlink()
     report = prepare_recrawl.scan_catalog(catalog, site="comicdays")
-    applied = prepare_recrawl.apply_scan_results(catalog, report, timestamp="run")
+    applied = prepare_recrawl.apply_scan_results(
+        catalog, report, timestamp="run", library_dir=tmp_path / "library",
+        backup_root=tmp_path / "backup",
+    )
 
     assert report.results[0].classification is prepare_recrawl.MISSING
     assert applied.artifacts_marked_missing == 1
@@ -591,7 +710,7 @@ def test_ignore_missing_show_all_marks_item_ignored_and_summary_count(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     _add_completed_archive(catalog, tmp_path, archive_name="missing.zip")[6].unlink()
 
-    assert prepare_recrawl.main(
+    assert recrawl_cli.main(
         [
             "--site",
             "comicdays",
@@ -609,7 +728,7 @@ def test_ignore_missing_show_all_marks_item_ignored_and_summary_count(
 
 
 def test_unsupported_explicit_site_fails_closed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code = prepare_recrawl.main(
+    code = recrawl_cli.main(
         ["--site", "unknown-site", "--catalog", str(tmp_path / "missing.sqlite")]
     )
     assert code == 1

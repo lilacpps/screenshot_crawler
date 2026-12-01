@@ -289,7 +289,8 @@ def _publish(
     if not plan.draft.separate_sources:
         # Preserve the digest of plans saved before named supplements were tracked.
         mapping.pop("separate_sources")
-    plan_digest = digest((plan.inventory.revision, mapping, binding))
+    legacy_digest = digest((plan.inventory.revision, mapping, binding))
+    plan_digest = digest((plan.inventory.revision, mapping, binding, plan.inventory.layout_revision))
     old_hashes = {}
     if previous is not None and any(previous.get(key) != value for key, value in binding.items()):
         raise FinalizationError("このWorkの生成記録は別の完成品または出力先に属します")
@@ -298,7 +299,8 @@ def _publish(
             raise FinalizationError("既存フォルダの所有を証明できません。出力先を確認してください")
         recorded = {record["file"]: record["sha256"] for record in previous["volumes"]}
         old_hashes = _fingerprint_directory(destination, set(recorded), check)
-        if previous.get("plan_digest") == plan_digest and recorded == old_hashes:
+        previous_digest = plan_digest if "layout_revision" in previous else legacy_digest
+        if previous.get("plan_digest") == previous_digest and recorded == old_hashes:
             return ExportResult(destination, manifest, "already_generated")
         if not replace_existing:
             raise FinalizationError("既存品の再生成を承認してください")
@@ -352,6 +354,7 @@ def _publish(
         write_json(manifest, {
             "schema_version": 1, **binding, "operation": operation, "plan_digest": plan_digest,
             "input_revision": plan.inventory.revision, "verified_at": datetime.now(UTC).isoformat(),
+            "layout_revision": plan.inventory.layout_revision,
             "verified": True, "directory_id": journal["stage_id"],
             "previous_directory": str(backup) if old_id is not None else None,
             "mapping": mapping, "volumes": volumes,

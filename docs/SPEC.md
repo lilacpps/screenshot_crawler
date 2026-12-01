@@ -144,10 +144,11 @@ fingerprints remain unchanged and configuration drift stops them as before.
 
 Watchlist's optional top-level `archived_work_keys` is a duplicate-free list of
 non-empty, trimmed Work keys (omitted means empty). Archiving applies to every
-site/key and retained Catalog-only row with the same `work_key`. It is manual
-display management, independent of Item completion, Watchlist `enabled`, Source
-acquisition flags, Discovery/Batch selection rules, archive numbering and files.
-Discovery neither archives nor restores Works automatically.
+site/key and retained Catalog-only row with the same `work_key`. Normal
+Discovery, Batch (including Grant-only and resume), archive inspection,
+renumber and re-crawl preparation exclude archived Works. Archiving preserves
+the Catalog history, Item status, Watchlist `enabled`, Source acquisition flags,
+numbering and files. Restoring resumes normal eligibility and preserves history.
 
 The main GUI starts in Normal view; a separate Normal / Archived / All selector
 combines with existing search/status filters. A Work-row context menu archives
@@ -155,9 +156,10 @@ or restores the whole Work without confirmation. Saves use Watchlist lock/CAS
 and atomic replace; only committed saves change displayed state. Newly archived
 Works lose execution selection in every view; changing visibility removes
 selection outside that view. Parent execution checks include text/status-hidden
-descendants only within the selected visibility view. Archived Works can be
-explicitly selected in Archived/All. Existing Watchlist editors retain all Works
-for maintenance. Existing queued jobs retain whole-file configuration checks.
+descendants only within the selected visibility view. Archived and All views
+show Work history while execution selection stays disabled for archived Works.
+Queued jobs revalidate archive state before accessing the site. Work deletion
+and explicit read-only archive audit remain available.
 No Catalog schema migration is required.
 
 ## 作品の終了処理と完成品の生成
@@ -177,7 +179,12 @@ GUIで開始話、最終収録話、分類未確定の入力、意図的な除�
 
 既定の出力先は `output/Books-finalized/<genre>/<title>/`。検証済みの全巻を
 作品フォルダとして公開し、独立した管理JSONに出力証跡と復旧状態を保存する。
-作品のアーカイブ状態は既存のWorkアーカイブ操作で管理する。
+「終了確定」は、現在の取得範囲、未収録了承、品質判断、収録順、完成品と実測SHAを
+再検証して、別の終了記録を保存しWorkをアーカイブする。生成と終了確定は個別に実行できる。
+手動アーカイブは終了確定の記録を作らない。「通常に戻す」で有効な終了確定を解除し、記録は履歴に残す。
+終了確定後の元ZIPは既定で保持する。明示的な整理では、完成品と収録対応を再検証した
+元ZIP・所有を証明できたstatusを退避できる。復元や退避済みファイルの永久削除は別操作。
+整理中も完成品、取得済みItemと取得履歴を保持する。
 
 ## 3. Browser Session Model
 

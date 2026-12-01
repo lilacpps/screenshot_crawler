@@ -56,6 +56,18 @@ def test_selected_keys_are_applied_before_candidate_selection(tmp_path: Path) ->
     assert selected_plan.candidates[0].artifact_prefix == all_plan.candidates[0].artifact_prefix
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_archive_excludes_pending_work_and_preserves_the_other_work(tmp_path, explicit):
+    catalog, watchlist, policies, sources = _fixture(tmp_path)
+    watchlist.set_work_archived("work-a", True)
+    planner = BatchPlanner(catalog, policies, watchlist=watchlist)
+    selector = [source.discovery_key for source in sources] if explicit else None
+    plan = planner.plan(site="mangaone", selected_keys=selector, now=NOW)
+    assert [candidate.source_id for candidate in plan.candidates] == [sources[1].id]
+    assert "Archived Work skipped: work-a" in plan.warnings
+    assert catalog.get_item(sources[0].item_id).status == "pending"
+
+
 def test_selected_quota_uses_unselected_site_state_but_allocates_selected_pool(
     tmp_path: Path,
 ) -> None:

@@ -45,12 +45,14 @@ class ArchiveAuditReport:
     work_keys: tuple[str, ...]
     findings: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    skipped_archived: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
             "work_keys": list(self.work_keys),
             "findings": list(self.findings),
             "errors": list(self.errors),
+            "skipped_archived": list(self.skipped_archived),
             "summary": {
                 "works": len(self.work_keys),
                 "findings": len(self.findings),
@@ -165,6 +167,7 @@ def audit_existing_archives(
     site: str | None = None,
     all_sources: bool = False,
     watchlist: WatchlistService,
+    include_archived: bool = False,
 ) -> ArchiveAuditReport:
     """Audit an explicit scope, including all sites for selected Works."""
 
@@ -178,7 +181,8 @@ def audit_existing_archives(
         raise CatalogError(f"Watchlist file not found: {watchlist.path}")
     works, items, sources, _targets = catalog.read_works_items_sources_and_targets()
     targets_by_work = defaultdict(list)
-    for target in watchlist.list_targets():
+    document = watchlist.read_document(require_file=True)
+    for target in document.targets:
         targets_by_work[target.work_key].append(target)
     items_by_id = {item.id: item for item in items}
     items_by_work: dict[int, list[Item]] = defaultdict(list)
@@ -197,13 +201,17 @@ def audit_existing_archives(
         raise ArchiveAuditUsageError(f"unknown site: {site!r}")
 
     selected: list[Work] = []
+    skipped: list[str] = []
     for work in works:
         work_sources = sources_by_work.get(work.id, [])
         if all_sources or (
             (work_key is None or work.work_key == work_key)
             and (site is None or any(source.site == site for source in work_sources))
         ):
-            selected.append(work)
+            if not include_archived and document.is_archived(work.work_key):
+                skipped.append(work.work_key)
+            else:
+                selected.append(work)
     findings: list[str] = []
     errors: list[str] = []
     for work in selected:
@@ -264,7 +272,9 @@ def audit_existing_archives(
             )
         except (CatalogError, ScopeReconciliationError, OSError, ValueError) as exc:
             errors.append(f"work={work.work_key!r}: {exc}")
-    return ArchiveAuditReport(tuple(work.work_key for work in selected), tuple(findings), tuple(errors))
+    return ArchiveAuditReport(
+        tuple(work.work_key for work in selected), tuple(findings), tuple(errors), tuple(skipped),
+    )
 
 
 def _latest_archive(

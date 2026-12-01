@@ -68,42 +68,46 @@ def load_draft(
             or data.get("layout_revision") != inventory.layout_revision):
         return MappingDraft(), "取得範囲か順序が変わりました。境界を設定し直してください。", token
     try:
-        raw = data["draft"]
-        draft = MappingDraft(
-            tuple(Boundary(**record) for record in raw["boundaries"]),
-            tuple(Classification(**record) for record in raw["classifications"]),
-            tuple(raw["excluded"]),
-            raw["last_episode"],
-            raw.get("last_episode_is_auto", False),
-            tuple(raw.get("unresolved_volumes", ())),
-            raw.get("reference_evidence"),
-            tuple(raw.get("separate_sources", ())),
-        )
-        ids = [entry.source_id for entry in (*draft.boundaries, *draft.classifications)]
-        ids.extend(draft.excluded)
-        ids.extend(draft.separate_sources)
-        if draft.last_episode is not None:
-            ids.append(draft.last_episode)
-        if any(type(value) is not int or value <= 0 for value in ids):
-            raise ValueError("invalid Source ID")
-        if any(not valid_volume(entry.volume) or entry.basis != "manual" and entry.basis not in SITE_LABELS
-               for entry in draft.boundaries):
-            raise ValueError("invalid boundary")
-        if (type(draft.last_episode_is_auto) is not bool
-                or any(not valid_volume(number) for number in draft.unresolved_volumes)
-                or draft.reference_evidence is not None and not isinstance(draft.reference_evidence, str)):
-            raise ValueError("invalid matching evidence")
-        if any(
-            not (entry.kind == "episode" and entry.volume is None
-                 or entry.kind == "volume" and valid_volume(entry.volume))
-            for entry in draft.classifications
-        ):
-            raise ValueError("invalid classification")
+        draft = parse_draft(data["draft"])
     except (ValueError, KeyError, TypeError) as exc:
         raise FinalizationError(f"境界設定を読めません: {path}") from exc
     if data.get("revision") != inventory.revision:
         return draft, "入力ZIPが変わりました。境界とプレビューを再確認してください。", token
     return draft, "", token
+
+
+def parse_draft(raw: dict) -> MappingDraft:
+    draft = MappingDraft(
+        tuple(Boundary(**record) for record in raw["boundaries"]),
+        tuple(Classification(**record) for record in raw["classifications"]),
+        tuple(raw["excluded"]),
+        raw["last_episode"],
+        raw.get("last_episode_is_auto", False),
+        tuple(raw.get("unresolved_volumes", ())),
+        raw.get("reference_evidence"),
+        tuple(raw.get("separate_sources", ())),
+    )
+    ids = [entry.source_id for entry in (*draft.boundaries, *draft.classifications)]
+    ids.extend(draft.excluded)
+    ids.extend(draft.separate_sources)
+    if draft.last_episode is not None:
+        ids.append(draft.last_episode)
+    if any(type(value) is not int or value <= 0 for value in ids):
+        raise ValueError("invalid Source ID")
+    if any(not valid_volume(entry.volume) or entry.basis != "manual" and entry.basis not in SITE_LABELS
+           for entry in draft.boundaries):
+        raise ValueError("invalid boundary")
+    if (type(draft.last_episode_is_auto) is not bool
+            or any(not valid_volume(number) for number in draft.unresolved_volumes)
+            or draft.reference_evidence is not None and not isinstance(draft.reference_evidence, str)):
+        raise ValueError("invalid matching evidence")
+    if any(
+        not (entry.kind == "episode" and entry.volume is None
+             or entry.kind == "volume" and valid_volume(entry.volume))
+        for entry in draft.classifications
+    ):
+        raise ValueError("invalid classification")
+    return draft
 
 
 def save_draft(

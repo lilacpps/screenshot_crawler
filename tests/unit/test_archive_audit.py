@@ -55,6 +55,20 @@ def empty_watchlist(tmp_path):
     return WatchlistService(path)
 
 
+def test_archived_catalog_only_work_requires_explicit_audit(tmp_path):
+    catalog, work, _source, _archive, _artifact = graph(tmp_path)
+    watchlist = empty_watchlist(tmp_path)
+    watchlist.set_work_archived(work.work_key, True)
+    normal = audit_existing_archives(catalog, watchlist=watchlist, all_sources=True)
+    assert not normal.work_keys and not normal.findings and not normal.errors
+    assert normal.skipped_archived == (work.work_key,)
+    explicit = audit_existing_archives(
+        catalog, watchlist=watchlist, work_key=work.work_key, include_archived=True,
+    )
+    assert explicit.work_keys == (work.work_key,)
+    assert explicit.findings
+
+
 @pytest.mark.parametrize("issue", ["wrong_status", "malformed_status", "ambiguous", "clean"])
 def test_audit_reports_historical_findings_without_writes(tmp_path: Path, issue: str):
     catalog, work, source, archive, artifact = graph(tmp_path)

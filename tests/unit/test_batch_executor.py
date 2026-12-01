@@ -1491,7 +1491,8 @@ async def test_prepare_recrawl_moved_archive_with_sidecar_can_batch_recrawl(
     ).encode()
     status_path.write_bytes(old_status)
 
-    report = prepare_recrawl.scan_catalog(service, site="mangaone")
+    watchlist = synchronized_legacy_watchlist(service)
+    report = prepare_recrawl.scan_catalog(service, site="mangaone", watchlist=watchlist)
     assert len(report.results) == 1
     assert report.results[0].classification.value == "FALLBACK_INCLUDED"
     applied = prepare_recrawl.apply_scan_results(
@@ -1500,6 +1501,7 @@ async def test_prepare_recrawl_moved_archive_with_sidecar_can_batch_recrawl(
         library_dir=library_dir,
         backup_root=tmp_path / "recrawl-backup",
         timestamp="fixture",
+        watchlist=watchlist,
     )
     assert applied.failed == 0
     assert applied.archives_moved == 1

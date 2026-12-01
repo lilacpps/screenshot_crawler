@@ -10,11 +10,12 @@ from screenshot_crawler.batch.naming import archive_metadata_for_catalog, archiv
 from screenshot_crawler.catalog import ArtifactInput, CatalogService
 from screenshot_crawler.catalog.service import JST
 from screenshot_crawler.core.packaging import package_crawl_output
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.maintenance.work_deletion import WorkDeletionPreviewService
 from screenshot_crawler.site_policies import MangaOneSitePolicy, SitePolicyRegistry
 from screenshot_crawler.watchlist import WatchlistTarget
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 from tests.unit.test_batch_executor import EmptyManifestRunner, make_executor
 from tests.unit.test_discovery import FakeDiscoveryAdapter, FakePage, record
 
@@ -39,7 +40,7 @@ async def test_delete_reregister_full_and_batch_reuse_exact_archive_path(
     adapter = FakeDiscoveryAdapter([record("episode-1", title="Recycled", genre="manga", order_key="1")])
     registry = DiscoveryAdapterRegistry()
     registry.register("mangaone", lambda: adapter)
-    discovery = DiscoveryService(catalog, registry)
+    discovery = synthetic_discovery_service(catalog, registry)
     target = WatchlistTarget(
         key="recycle-scope", work_key="recycled", site="mangaone",
         url="https://example.test/recycle", label="Recycled",

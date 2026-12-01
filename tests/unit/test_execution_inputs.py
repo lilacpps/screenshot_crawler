@@ -221,8 +221,13 @@ def test_inputs_worker_skips_inventory_and_legacy_plan_preflight(
     monkeypatch.setattr("screenshot_crawler.execution_worker._discover_target", fake_discover)
     if action == "discover":
         monkeypatch.setattr("screenshot_crawler.cli._discovery_registry", lambda: object())
-    asyncio.run(_run(request))
-    assert calls == [(action, "mangaone" if action == "batch" else "key-a")]
+    if archived:
+        with pytest.raises(RuntimeError, match="Archived Work"):
+            asyncio.run(_run(request))
+        assert not calls
+    else:
+        asyncio.run(_run(request))
+        assert calls == [(action, "mangaone" if action == "batch" else "key-a")]
 
 
 def test_inputs_v2_worker_transports_piccoma_opt_in_as_signed_boolean(

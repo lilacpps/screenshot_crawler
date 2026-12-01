@@ -14,11 +14,13 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from screenshot_crawler.catalog import CatalogError, CatalogService
+from screenshot_crawler.catalog.job_lock import CatalogJobLockError
 from screenshot_crawler.maintenance.archive_renumber import (
     ArchiveRenumberUsageError,
     apply_archive_renumber_plan,
     build_archive_renumber_plan,
 )
+from screenshot_crawler.maintenance.work_deletion_gate import WorkDeletionGateError
 from screenshot_crawler.watchlist.service import WatchlistService
 
 
@@ -74,6 +76,8 @@ def _print_plan(plan) -> None:
     )
     for blocker in plan.strict_blockers:
         print(f"BLOCKED: {blocker}")
+    for key in plan.skipped_archived:
+        print(f"SKIP Archived Work: {key}")
 
 
 def _status_label(entry) -> str:
@@ -112,7 +116,11 @@ def main(argv: list[str] | None = None) -> int:
             print("mode: dry-run")
         return 1 if plan.strict_blockers else 0
 
-    result = apply_archive_renumber_plan(plan)
+    try:
+        result = apply_archive_renumber_plan(plan)
+    except (CatalogJobLockError, WorkDeletionGateError, OSError, ValueError) as exc:
+        _print_error(args.json, mode, str(exc))
+        return 1
     if result.error is not None:
         if args.json:
             result_payload["result"] = result.to_dict()

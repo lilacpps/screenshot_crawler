@@ -9,11 +9,11 @@ from playwright.async_api import Route
 
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.cli import _discovery_registry
-from screenshot_crawler.discovery import DiscoveryService
 from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.watchlist.models import DiscoveryScope
 from screenshot_crawler.watchlist.selection import SelectionPlanner
 from screenshot_crawler.watchlist.work_edit import WorkDraft
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 from tests.integration import test_kadocomi_discovery_browser as fixture
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -100,6 +100,6 @@ async def test_exclusion_is_rejected_before_any_store_or_page_request(browser_pa
     target = replace(fixture._native_target(), discovery_scope=DiscoveryScope(
         through_url=f"{fixture.BASE}/detail/{fixture.WORK_ID}/episodes/{fixture._episode_id(2)}",
         excluded_external_ids=(f"{fixture.WORK_ID}:{fixture._episode_id(3)}",)))
-    result = await DiscoveryService(catalog, _discovery_registry()).discover(browser_page, target, "full")
+    result = await synthetic_discovery_service(catalog, _discovery_registry()).discover(browser_page, target, "full")
     assert not result.complete and "replays" in result.error
     assert upstream["calls"] == [] and not catalog.path.exists()
