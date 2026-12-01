@@ -978,6 +978,61 @@ independent source observer was run. Completed live/ZIP evidence is in
 
 ## Current P2 capture implementation
 
+### 短編のPR遷移と連続する終端マーカー（2026-12-01）
+
+16:17開始の通常Batchでは73件が完了し、8件が初期inventoryで停止した。
+直前のBatchでおすすめ欄の寸法エラーが出た5件は、この実行ですべてENDに到達した。
+今回の失敗8件は「顔に出ない柏田さんと顔に出る太田君」の直接描画される先頭単ページを持つ公開話。
+保存ログと実サイトの構造を照合して、後続の並びを3種類に分けた。
+
+| Item | スライドの順序（本文枚数） |
+| --- | --- |
+| 61470 | 本文1枚、見開き2枚、空のPR n=1 / END n=2、main END n=1/2、おすすめ |
+| 61471・61472・61473・61517・61555・61607 | 本文1枚、空のPR n=1 / END n=2、main END n=1/2 |
+| 61599 | 本文1枚、見開き3組、PR n=2付きの本文1枚、空のPR n=1 / END n=2、main END n=1/2 |
+
+既存のdirect-first PR/END処理で、本文1枚の短編とmain END後の空のおすすめ1枚を扱う。
+最後の単ページにPR n=2がある構造では、そのページを保存してから空のPRスライドへ進む。
+各PRスライドの通過は本文の全native WebP保存後に許可し、スライドの順序、PRとENDの
+配置・寸法、表示とキーの入力先を確認する。完了はmain END n=1/2が表示された時点。
+おすすめ欄は撮影せず、そこへ進まない。既存のCLIとBatch出力を使用する。
+
+ローカルChromiumでは両方の対応済みビューアービルドで3構造を再現し、本文の順序と
+WebPのバイト一致、main ENDでの停止、ZIPとCatalogの完了を検証した。PRやENDの改変、
+スライドの飛び越し、空のPRから進まない場合は失敗のままとし、ZIPを生成しない。
+
+共有CDPと隔離Catalogで対象8件を通常Batch Executorに通し、8件すべての完了と
+計17ページのWebPを確認した。ZIPは連番、CRC、全ページのデコードと重複不在を確認した。
+61599は調査時に進んだ読書位置を公開ビューアー上で先頭へ戻して再実行した。
+完了後は全8件を開き直し、先頭スライドから開くことを確認した。
+検証結果は `.tmp/kadocomi-dec01-late-live-dec6f9b0/` の `report.json` と
+`reader-positions.json` に保存した。
+
+### Recommendation marker layout settlement (2026-12-01)
+
+Normal Batch rejected Item 61535 / Source 61842 (第71話 小田島さんと原宿)
+before saving any pages. The inventory showed a direct first canvas, final
+body with PR n=2, a paired main END and one correctly owned, unnumbered
+recommendation marker. The marker's geometry failed validation. Four other
+episodes in the same job reported the same error and terminal shape.
+
+During startup, the known direct-first final-PR layout gives the trailing
+recommendation geometry up to four additional polls at 150 ms intervals.
+The marker must belong to the expected empty slide after the paired END,
+outside the beginning root. Capture still requires contained positive
+geometry and two matching valid snapshots. A persistent geometry failure
+reports the re-poll count and measured boxes and leaves the Item pending.
+Completion requires all body pages and the paired main END.
+
+The 2026-11-18 synthetic viewer build reproduced the startup failure with a
+zero-height recommendation and completed after the marker settled. A
+persistent out-of-bounds marker exercised the retry limit and left no ZIP.
+The exact live episode reached END with 12 ordered 726x1032 WebP pages,
+with ZIP CRC and full decode verified in the isolated
+`.tmp/dec01-batch-live/kadocomi-direct/` output. The marker already had valid
+geometry on that run. The original failure log did not record the invalid
+rectangle. Other END topology errors in the Batch were outside this change.
+
 ### First body slide with a main END and two PR bridges (2026-11-26)
 
 Item 57665 / Source 57972, 第1話

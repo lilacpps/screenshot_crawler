@@ -39,7 +39,7 @@ INITIALIZE_TIMEOUT_MS = 90_000
 VIEWER_READY_TIMEOUT_SECONDS = 35.0
 METADATA_READY_TIMEOUT_SECONDS = 10.0
 VIEWER_POLL_MS = 150
-BEGINNING_END_LAYOUT_REPOLLS = 4
+SECONDARY_END_LAYOUT_REPOLLS = 4
 PAGE_CHANGE_TIMEOUT_SECONDS = 12.0
 MAX_CANVAS_SLOTS = 500
 _PAIRED_END_LAYOUT = "paired_end"
@@ -77,6 +77,7 @@ _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT = "direct_first_pr_pair_bridge"
 _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT = "paired_first_pr_pair_bridge"
 _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT = "content_first_pr_pair_end_bridge"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT = "direct_first_final_pr_bridge_secondary_end"
+_DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "direct_first_final_pr_bridge"
 _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "content_first_final_pr_bridge"
 _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT = "beginning_end_final_pr_bridge"
 _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT = "content_first_pr_pair_bridge"
@@ -88,7 +89,8 @@ _EMPTY_BEGINNING_LAYOUTS = {
 }
 _PR_SEQUENCE_FINAL_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
-    _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+    _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT,
 }
 _PR_SEQUENCE_PAIRED_LAYOUTS = {
@@ -114,7 +116,8 @@ _DIRECT_FIRST_LAYOUTS = {
     _DIRECT_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT, _DIRECT_FIRST_DOUBLE_END_LAYOUT,
     _DIRECT_FIRST_MIXED_FINAL_LAYOUT, _DIRECT_FIRST_PAIRED_END_LAYOUT, _DIRECT_FIRST_SECONDARY_END_LAYOUT,
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
-    _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT,
 }
 _PR_END_LAYOUTS = {
     _PAIRED_FIRST_PR_END_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT,
@@ -483,12 +486,16 @@ _PAIRED_FIRST_PR_ARROW_SAFE_SCRIPT = r"""args => {
   // Observed direct-first and paired-first final-PR profiles may end here.
   const noRecommendation = args.noRecommendation === true;
   const secondaryEnd = args.secondaryEnd === true;
+  const bridgeRecommendation = args.bridgeRecommendation === true;
   if (secondaryEnd && (!args.bridge || args.doubleEnd || noRecommendation))
     return {ok: false, reason: 'unsupported_secondary_end'};
   if (noRecommendation && (args.bridge || args.doubleEnd))
     return {ok: false, reason: 'unsupported_no_recommendation'};
+  if (bridgeRecommendation && (!args.bridge || !args.directFirst || secondaryEnd || args.doubleEnd))
+    return {ok: false, reason: 'unsupported_bridge_recommendation'};
   if (!root.classList.contains('splide--rtl') || !visible(root) || args.endIndex < 2 ||
-      slides.length !== args.endIndex + (args.bridge || noRecommendation ? 1 : 2) || active.length !== 1 ||
+      slides.length !== args.endIndex + ((args.bridge && !bridgeRecommendation) || noRecommendation ? 1 : 2) ||
+      active.length !== 1 ||
       active[0] !== slides[args.endIndex - 1] || !visible(active[0]))
     return {ok: false, reason: 'active_or_inventory'};
   const prs = [...root.querySelectorAll('div[data-type="pr"]')];
@@ -510,7 +517,7 @@ _PAIRED_FIRST_PR_ARROW_SAFE_SCRIPT = r"""args => {
        canvases.length !== 1 || !(prefix(canvases[0], '_root_bx4cr_') || prefix(canvases[0], '_root_1ncjq_'))))
     return {ok: false, reason: 'final_slot'};
   const ends = [...root.querySelectorAll('div[data-type="end-of-book"]')];
-  if (ends.length !== (args.doubleEnd ? 4 : (noRecommendation || secondaryEnd ? 2 : 3)))
+  if (ends.length !== (args.doubleEnd || bridgeRecommendation ? 4 : (noRecommendation || secondaryEnd ? 2 : 3)))
     return {ok: false, reason: 'end_inventory'};
   const roles = secondaryEnd ? [[args.endIndex - 1, '2']] :
     args.bridge ? [[args.endIndex - 1, '2'], [args.endIndex, '1'], [args.endIndex, '2']] :
@@ -525,8 +532,8 @@ _PAIRED_FIRST_PR_ARROW_SAFE_SCRIPT = r"""args => {
         marker.closest('.splide__slide') !== owner || !contained(marker, owner))
       return {ok: false, reason: 'double_end'};
   }
-  if (secondaryEnd || (!args.bridge && !args.doubleEnd && !noRecommendation)) {
-    const marker = ends[secondaryEnd ? 1 : 2], owner = slides[args.endIndex + (secondaryEnd ? 0 : 1)];
+  if (secondaryEnd || bridgeRecommendation || (!args.bridge && !args.doubleEnd && !noRecommendation)) {
+    const marker = ends[roles.length], owner = slides[args.endIndex + (secondaryEnd ? 0 : 1)];
     if (!prefix(marker, '_endOfBook_') || prefix(marker, '_endOfBookWrapper_') ||
         marker.getAttribute('data-n') !== null || marker.closest('.splide__slide') !== owner ||
         owner.classList.contains('is-active') || owner.querySelectorAll('div[data-type="contents"]').length ||
@@ -742,8 +749,8 @@ def _pr_marker_signature(snapshot: dict[str, Any]) -> tuple[object, ...]:
     )
 
 
-class _BeginningEndGeometryPending(UnknownPageStateError):
-    """The confirmed beginning marker still has zero height during layout."""
+class _SecondaryEndGeometryPending(UnknownPageStateError):
+    """An identified secondary END still has invalid geometry during layout."""
 
 
 class KadocomiAdapter(SiteAdapter):
@@ -1201,7 +1208,7 @@ class KadocomiAdapter(SiteAdapter):
                 )
 
     def _validate_inventory(
-        self, snapshot: dict[str, Any], *, allow_unsettled_beginning_end: bool = False
+        self, snapshot: dict[str, Any], *, allow_unsettled_secondary_end: bool = False
     ) -> tuple[tuple[str, ...], tuple[tuple[str, ...], ...], int, str]:
         if (
             snapshot.get("status") != "ok"
@@ -1250,6 +1257,19 @@ class KadocomiAdapter(SiteAdapter):
             end_index = marker_indexes[0] + 1
             expected_main_markers = [("2", end_index - 1)]
             expected_secondary_indexes = [end_index]
+            expected_prs = [("2", end_index - 2), ("1", end_index - 1)]
+        elif (
+            len(pr_markers) == 2 and snapshot.get("directFirstContent") is True
+            and marker_count == 3 and marker_numbers == ["2", "1", "2"]
+            and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2]
+            and marker_indexes[1] >= 4 and len(rows) == marker_indexes[1] + 1
+        ):
+            # Capture the final singleton beside PR n=2, then cross the empty
+            # PR n=1 / END n=2 slide to reach the paired main END.
+            layout = _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT
+            end_index = marker_indexes[1]
+            expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = []
             expected_prs = [("2", end_index - 2), ("1", end_index - 1)]
         elif (
             len(pr_markers) == 2 and snapshot.get("directFirstContent") is False
@@ -1462,7 +1482,7 @@ class KadocomiAdapter(SiteAdapter):
         elif (
             marker_count == 3
             and marker_numbers == ["2", "1", "2"]
-            and len(rows) >= 4
+            and (len(rows) >= 4 or snapshot.get("directFirstContent") is True)
             and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2]
             and marker_indexes[1] >= 2
             and len(rows) - marker_indexes[1] - 1 in (0, 1)
@@ -1492,9 +1512,11 @@ class KadocomiAdapter(SiteAdapter):
                 layout = _PAIRED_FIRST_PR_END_LAYOUT
             elif (
                 snapshot.get("directFirstContent") is True and len(first_slots) == 1
-                and end_index >= 3 and not rows[end_index - 1].get("contentSlots")
-                and len(rows) == end_index + 1
+                and not rows[end_index - 1].get("contentSlots")
+                and (len(rows) == end_index + 1 or end_index >= 3)
             ):
+                # The shortest observed form has one canvas before the bridge
+                # and ends on the paired main END without a recommendation.
                 layout = _DIRECT_FIRST_PR_END_LAYOUT
             # A direct-first mixed-final may have one verified recommendation after END.
             elif not pr_markers and (
@@ -1602,7 +1624,7 @@ class KadocomiAdapter(SiteAdapter):
             and snapshot["secondaryEndMarkers"][0].get("beginningOwnerIndex") != 0
         ):
             raise UnknownPageStateError("Kadocomi initial secondary END has unknown beginning ownership")
-        beginning_end_geometry_pending = False
+        secondary_end_pending_reason = None
         if (
             expected_secondary_indexes
             and layout in {
@@ -1615,16 +1637,24 @@ class KadocomiAdapter(SiteAdapter):
                 box = marker.get("box")
                 if marker.get("dataN") is None and self._marker_geometry_is_valid(box):
                     continue
-                # The starting marker can briefly have zero height while the reader lays it out.
+                # Give known secondary markers a short startup layout window.
                 if (
-                    allow_unsettled_beginning_end
-                    and layout in _BEGINNING_END_LAYOUTS
+                    allow_unsettled_secondary_end
                     and snapshot.get("activeIndex") == 0
-                    and marker["slideIndex"] == 0
                     and marker.get("dataN") is None
-                    and self._marker_geometry_is_valid(box, allow_zero_height=True)
+                    and (
+                        (layout in _BEGINNING_END_LAYOUTS and marker["slideIndex"] == 0
+                         and self._marker_geometry_is_valid(box, allow_zero_height=True))
+                        or (layout in {_DIRECT_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT}
+                            and marker["slideIndex"] == end_index + 1
+                            and marker.get("beginningOwnerIndex") == -1)
+                    )
                 ):
-                    beginning_end_geometry_pending = True
+                    secondary_end_pending_reason = (
+                        "Kadocomi beginning secondary END still has zero height"
+                        if marker["slideIndex"] == 0
+                        else "Kadocomi recommendation secondary END geometry did not settle"
+                    )
                     continue
                 raise UnknownPageStateError("Kadocomi secondary END marker number or geometry is invalid")
         slide_slots: list[tuple[str, ...]] = []
@@ -1764,8 +1794,8 @@ class KadocomiAdapter(SiteAdapter):
             not slide_slots[index] for index in range(first_content, content_end)
         ):
             raise UnknownPageStateError("Kadocomi content inventory has an unexplained empty slide")
-        if beginning_end_geometry_pending:
-            raise _BeginningEndGeometryPending("Kadocomi beginning secondary END still has zero height")
+        if secondary_end_pending_reason is not None:
+            raise _SecondaryEndGeometryPending(secondary_end_pending_reason)
         return tuple(flattened), tuple(slide_slots), end_index, layout
 
     async def _advance_empty_beginning(self, page: Page) -> None:
@@ -1822,7 +1852,7 @@ class KadocomiAdapter(SiteAdapter):
     async def _wait_for_initial_reader(self, page: Page) -> None:
         deadline = asyncio.get_running_loop().time() + VIEWER_READY_TIMEOUT_SECONDS
         previous: tuple[object, ...] | None = None
-        beginning_end_repolls = 0
+        secondary_end_repolls = 0
         self._validate_current_episode_url(page)
         while asyncio.get_running_loop().time() < deadline:
             snapshot = await self._snapshot(page)
@@ -1845,21 +1875,26 @@ class KadocomiAdapter(SiteAdapter):
                     continue
                 try:
                     slots, slide_slots, end_index, layout = self._validate_inventory(
-                        snapshot, allow_unsettled_beginning_end=True
+                        snapshot, allow_unsettled_secondary_end=True
                     )
                 except UnknownPageStateError as exc:
                     if (
-                        isinstance(exc, _BeginningEndGeometryPending)
-                        and beginning_end_repolls < BEGINNING_END_LAYOUT_REPOLLS
+                        isinstance(exc, _SecondaryEndGeometryPending)
+                        and secondary_end_repolls < SECONDARY_END_LAYOUT_REPOLLS
                     ):
-                        beginning_end_repolls += 1
+                        secondary_end_repolls += 1
                         previous = None
                         await page.wait_for_timeout(VIEWER_POLL_MS)
                         continue
                     summary = _inventory_summary(snapshot)
                     self._capture_diagnostics = {
                         "mode": "initial_inventory_failed", "reason": str(exc), "inventory": summary,
+                        "secondary_end_repolls": secondary_end_repolls,
                     }
+                    if isinstance(exc, _SecondaryEndGeometryPending):
+                        self._capture_diagnostics["secondary_end_boxes"] = [
+                            marker.get("box") for marker in snapshot["secondaryEndMarkers"]
+                        ]
                     raise UnknownPageStateError(f"{exc}; inventory={summary}") from exc
                 if snapshot.get("activeIndex") != 0:
                     raise UnknownPageStateError("Kadocomi episode did not open at its first reader slide")
@@ -2060,7 +2095,12 @@ class KadocomiAdapter(SiteAdapter):
         return (
             indexes == [end_index - 1, end_index, end_index]
             and numbers == ["2", "1", "2"]
-            and (bool(slide_slots[end_index - 1]) or self._reader_layout in {*_PR_END_LAYOUTS, *_PR_SEQUENCE_PAIRED_LAYOUTS})
+            and (
+                bool(slide_slots[end_index - 1])
+                or self._reader_layout in {
+                    *_PR_END_LAYOUTS, *_PR_SEQUENCE_PAIRED_LAYOUTS, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+                }
+            )
         )
 
     async def get_capture_target(self, page: Page) -> Locator:
@@ -2427,7 +2467,10 @@ class KadocomiAdapter(SiteAdapter):
                             _PAIRED_FIRST_PR_ARROW_SAFE_SCRIPT,
                             {"endIndex": end_index, "bridge": True,
                              "directFirst": layout in _DIRECT_FIRST_LAYOUTS,
-                             "secondaryEnd": layout in _PR_SECONDARY_END_LAYOUTS},
+                             "secondaryEnd": layout in _PR_SECONDARY_END_LAYOUTS,
+                             "bridgeRecommendation": (
+                                 layout == _DIRECT_FIRST_PR_END_LAYOUT and len(slide_slots) == end_index + 2
+                             )},
                         )
                         if (
                             not isinstance(target, dict) or target.get("ok") is not True
