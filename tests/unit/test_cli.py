@@ -3459,7 +3459,7 @@ async def test_cleanup_cancellation_does_not_replace_candidate_failure(
     "success", "failure", "failure-at-limit", "unavailable", "cancel",
     "cleanup-failure", "cleanup-open", "fatal", "retry-fatal",
     "retry-cleanup-failure", "retry-cleanup-open", "retry-unrecorded", "retry-unsafe",
-    "retry-cancel", "retry-episode-local", "episode-local-cancel", "last-resource",
+    "retry-cancel", "retry-episode-local", "episode-local", "episode-local-cancel", "last-resource",
 ])
 async def test_normal_batch_single_retry_lifecycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
@@ -3505,22 +3505,23 @@ async def test_normal_batch_single_retry_lifecycle(
                     ),
                 )
             if page == "page-1":
-                if outcome == "episode-local-cancel":
-                    asyncio.current_task().cancel()
-                    try:
-                        await real_sleep(0)
-                    except asyncio.CancelledError:
-                        pass  # Diagnostic cleanup can preserve the original failure.
+                if outcome in {"episode-local", "episode-local-cancel"}:
+                    if outcome == "episode-local-cancel":
+                        asyncio.current_task().cancel()
+                        try:
+                            await real_sleep(0)
+                        except asyncio.CancelledError:
+                            pass  # Diagnostic cleanup can preserve the original failure.
                     raise cli.CandidateExecutionError(
                         "episode-local viewer error", unknown_page_state=True, crawl_run_id=11,
-                    ) from UnknownPageStateError("episode-local viewer error")
+                    ) from UnknownPageStateError("Comic DAYS target work identity was missing or ambiguous")
                 raise cli.CandidateExecutionError(
                     "first timeout", retryable=True, crawl_run_id=11,
                     diagnostics_dir=tmp_path / "first-diagnostics",
                     resource_consumed=True if outcome == "last-resource" else None,
                     stop_resource_pass=outcome == "last-resource",
                 ) from PageChangeTimeoutError("first timeout")
-            if page != "page-2":
+            if page != "page-2" or outcome == "episode-local":
                 assert candidate.item_id == 2
                 return SimpleNamespace(archive_path=tmp_path / "success.zip")
             if outcome not in {"success", "unavailable"}:
@@ -3575,7 +3576,7 @@ async def test_normal_batch_single_retry_lifecycle(
         )
         if outcome == "episode-local-cancel":
             operation = asyncio.create_task(operation)
-        if outcome in {"success", "failure", "retry-episode-local"}:
+        if outcome in {"success", "failure", "retry-episode-local", "episode-local"}:
             assert await operation == (2, True)
         elif outcome in {"failure-at-limit", "last-resource"}:
             assert await operation == (1, outcome == "failure-at-limit")
@@ -3596,8 +3597,10 @@ async def test_normal_batch_single_retry_lifecycle(
         metrics.close()
     records = [json.loads(line) for line in metrics.path.read_text(encoding="utf-8").splitlines()]
     summary = records[-1]
-    continued = outcome in {"success", "failure", "retry-episode-local"}
-    retried = outcome not in {"cancel", "cleanup-failure", "cleanup-open", "fatal", "episode-local-cancel"}
+    continued = outcome in {"success", "failure", "retry-episode-local", "episode-local"}
+    retried = outcome not in {
+        "cancel", "cleanup-failure", "cleanup-open", "fatal", "episode-local", "episode-local-cancel",
+    }
     assert summary["candidates_started"] == 1 + continued
     assert summary["candidates_completed"] == (2 if outcome == "success" else int(continued))
     assert summary["candidates_failed"] == (outcome != "success")
@@ -3621,7 +3624,17 @@ async def test_normal_batch_single_retry_lifecycle(
     if outcome == "last-resource":
         result = next(x for x in records if x.get("event") == "result")
         assert result["resource_consumed"] is True
-    failed_and_continued = {"failure", "failure-at-limit", "retry-episode-local", "last-resource"}
+    if outcome == "episode-local":
+        result = next(x for x in records if x.get("event") == "result")
+        assert result["error_type"] == "UnknownPageStateError"
+        assert result["crawl_run_id"] == 11
+        assert operations == [
+            "new:page-1", "execute:page-1", "close:page-1", "sleep:0.017",
+            "new:page-2", "execute:page-2", "close:page-2",
+        ]
+    failed_and_continued = {
+        "failure", "failure-at-limit", "retry-episode-local", "episode-local", "last-resource",
+    }
     assert args.failed_item_ids == ({1} if outcome in failed_and_continued else set())
 
 

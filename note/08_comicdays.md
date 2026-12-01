@@ -122,9 +122,40 @@ is available; no new real-site retry verification was performed.
 
 For a non-consuming direct `UnknownPageStateError`, normal Batch may skip the
 episode for the current run after recording the failure and closing the Page.
-The current viewer URL must identify the selected episode and show a body canvas
-in the existing viewer, with no visible ticket or purchase control or access prompt.
-This check is covered by a local browser fixture.
+The current URL and the normal viewer's `data-json-url` must identify the
+selected episode, with a visible body canvas and no visible conflicting viewer,
+ticket or purchase control, or access prompt. Work identity errors can use
+this same check. The Item stays pending and the candidate result stays failed
+in metrics and CrawlRun history. The next candidate proceeds without retrying
+the failed episode. If the body or exact viewer identity cannot be confirmed,
+Batch stops. Local browser fixtures exercise both decisions.
+
+### Direct access during document parsing (2026-12-01)
+
+Item/source `19271` (宇宙兄弟 #175, episode `10834108156628531664`)
+failed with `Comic DAYS target work identity was missing or ambiguous`.
+The episode request returned HTTP 200. The saved HTML had its canonical URL
+and series feed links, and the body stopped at the first inline script.
+The target aggregate, ticket contract, and viewer were absent, with zero
+pages saved. A fresh shared Chrome Page showed the expected aggregate,
+contract and normal body viewer for the same episode.
+
+For direct access with a Ticket object, if the first target DOM snapshot
+matches the episode but contains no aggregate, contract, viewer or access
+controls while the HTML is still parsing, wait for the parser on the same
+Page and take one fresh snapshot within the existing 10-second access budget.
+The existing identity, ticket contract and viewer checks then apply.
+The existing `ticket_trace` records parser state and structural counts for
+these snapshots. Browser fixtures reproduce the early observation and
+cover a completed document, missing work metadata with a readable viewer,
+an empty or stalled document, and a conflicting viewer identity.
+The production read-only preflight for #175 passed over shared Chrome CDP
+with HTTP 200, one matching aggregate/contract/normal viewer and `free`
+access. The readable-viewer predicate also passed. The live Page was already
+parsed at the access snapshot. The early snapshot itself was reproduced
+with synthetic HTML. The affected Unit/Batch/CLI run passed 536 tests and
+browser Integration passed 296 tests, with zero skips. Live verification
+stopped at preflight.
 
 ## Premium / いつでもチケット (2026-11-21)
 

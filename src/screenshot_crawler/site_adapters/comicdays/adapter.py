@@ -95,7 +95,8 @@ class ComicDaysAdapter(SiteAdapter):
 
     page_change_timeout_ms = 10_000
     viewer_selector = "section.viewer.js-viewer"
-    canvas_selector = "section.viewer.js-viewer .image-container.js-viewer-content canvas.page-image.js-page-image"
+    body_canvas_selector = ".image-container.js-viewer-content canvas.page-image.js-page-image"
+    canvas_selector = f"{viewer_selector} {body_canvas_selector}"
     forward_selector = "section.viewer.js-viewer .page-navigation-forward.js-slide-forward"
     ticket_recovery_window_ms = 3_000
     max_ticket_trace_events = 160
@@ -373,6 +374,9 @@ class ComicDaysAdapter(SiteAdapter):
                 self._live_access = await observe_comicdays_live_access(
                     page, series_id=self._work_id, episode_id=episode_id,
                     timeout_ms=self.page_change_timeout_ms,
+                    trace_sink=lambda phase, fields: self._record_ticket_trace(
+                        page, phase, **fields
+                    ),
                 )
             except ComicDaysLiveAccessError as exc:
                 raise UnknownPageStateError(str(exc)) from exc
@@ -1050,9 +1054,11 @@ class ComicDaysAdapter(SiteAdapter):
         expected = parse_comicdays_episode_url(source_url)
         if expected is None or parse_comicdays_episode_url(viewer_url) != expected:
             return False
+        identity = f'[data-json-url="https://comic-days.com/episode/{expected}.json"]'
         return await has_visible_reader_body(
-            page, viewer_url, self.canvas_selector,
-            gate_selector=f"{self.viewer_selector} .read-button-container :is("
+            page, viewer_url, f"{self.viewer_selector}{identity} {self.body_canvas_selector}",
+            gate_selector=f"section.private-viewer.js-viewer, {self.viewer_selector}:not({identity}), "
+            f"{self.viewer_selector} .read-button-container :is("
             '[data-test-id="use-series-ticket-button"], [data-test-id="use-premium-ticket-button"], '
             '[data-test-id="purchase-button"])',
         )

@@ -44,7 +44,13 @@ def _comici_viewer(origin: str) -> str:
         ("jumpplus", "https://shonenjumpplus.com/episode/123456", None, _SPLIDE),
         ("zeblack", "https://zebrack-comic.shueisha.co.jp/title/1/chapter/2/viewer", None,
          f'<img alt="page_1" {_IMAGE}>'),
-        ("comicdays", "https://comic-days.com/episode/123456", None, _SPLIDE),
+        (
+            "comicdays", "https://comic-days.com/episode/123456", None,
+            _SPLIDE.replace(
+                'class="viewer js-viewer"',
+                'class="viewer js-viewer" data-json-url="https://comic-days.com/episode/123456.json"',
+            ),
+        ),
         ("ebookjapan", "https://ebookjapan.yahoo.co.jp/books/123/A000001234/",
          "https://ebookjapan.yahoo.co.jp/viewer/purchased/B123/",
          f'<div class="comic-viewer__page-slot">{_CANVAS}</div>'),

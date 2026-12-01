@@ -150,6 +150,7 @@ def _dom_trace_metadata(
     )
     return {
         "url": _safe_diagnostic_url(dom.get("url")),
+        "ready_state": dom.get("ready_state"),
         "private_viewer_count": len(private),
         "normal_viewer_count": len(normal),
         "normal_viewer_visible": bool(normal[0].get("visible"))
@@ -290,6 +291,7 @@ async def observe_comicdays_live_access(
     series_id: str,
     episode_id: str,
     timeout_ms: int = COMICDAYS_LIVE_ACCESS_TIMEOUT_MS,
+    trace_sink: TraceSink | None = None,
 ) -> ComicDaysLiveAccessState:
     """Observe the target without refreshing a complete work listing.
 
@@ -320,7 +322,8 @@ async def observe_comicdays_live_access(
             episode_id=str(episode_id),
             ticket_state=ticket,
             deadline=deadline,
-            trace_sink=None,
+            trace_sink=trace_sink,
+            wait_for_initial_document=True,
         )
     remaining = _remaining_ms(deadline)
     if remaining <= 0:
@@ -392,6 +395,7 @@ async def _observe_target_dom_snapshot(page: Page, *, timeout_ms: int) -> dict[s
         }));
       return {
         url: location.href,
+        ready_state: document.readyState,
         private: Array.from(document.querySelectorAll('section.private-viewer.js-viewer[data-json-url]')).map(viewer),
         normal: Array.from(document.querySelectorAll('section.viewer.js-viewer[data-json-url]')).map(viewer),
         aggregate, contract,
@@ -587,6 +591,7 @@ async def _observe_target_access_after_ticket(
     ticket_state: ComicDaysTicketState,
     deadline: float,
     trace_sink: TraceSink | None = None,
+    wait_for_initial_document: bool = False,
 ) -> ComicDaysLiveAccessState:
     if not ticket_state.ticket_present:
         raise ComicDaysLiveAccessError(
@@ -632,6 +637,29 @@ async def _observe_target_access_after_ticket(
             dom_trace = _dom_trace_metadata(dom, expected_episode_id=str(episode_id))
             dom_trace["stabilization_attempt"] = stabilization_attempt
             _emit_trace(trace_sink, "dom_snapshot", dom_trace)
+            if (
+                wait_for_initial_document
+                and dom.get("ready_state") == "loading"
+                and parse_comicdays_episode_url(str(dom.get("url", ""))) == str(episode_id)
+                and all(dom.get(key) == [] for key in (
+                    "aggregate", "contract", "normal", "private", "ticket", "premium", "purchase",
+                ))
+            ):
+                # Navigation commits before the body can be parsed. A head-only
+                # snapshot of this episode is not a complete access observation.
+                wait_for_initial_document = False
+                remaining = _remaining_ms(deadline)
+                if remaining <= 0:
+                    raise ComicDaysLiveAccessError("Comic DAYS target access observation timed out")
+                ready = await page.wait_for_function(
+                    "(url) => location.href !== url || document.readyState !== 'loading'",
+                    arg=dom["url"],
+                    polling=COMICDAYS_TARGET_ACCESS_POLL_MS,
+                    timeout=remaining,
+                )
+                await ready.dispose()
+                continue
+            wait_for_initial_document = False
             state = _classify_comicdays_target_dom(
                 dom,
                 dom_trace=dom_trace,

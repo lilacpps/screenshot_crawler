@@ -27,6 +27,7 @@ from screenshot_crawler.core.errors import (
     UnsupportedAccessStrategyError,
 )
 from screenshot_crawler.site_adapters.comicdays import adapter as adapter_module
+from screenshot_crawler.site_adapters.comicdays import live_access as live_access_module
 from screenshot_crawler.site_adapters.comicdays.adapter import ComicDaysAdapter
 from screenshot_crawler.site_adapters.comicdays.live_access import (
     ComicDaysLiveAccessError,
@@ -400,6 +401,83 @@ async def test_comicdays_direct_identity_gate_keeps_arbitrary_work_key_supported
     assert adapter.resolve_initial_navigation_url(
         "https://comic-days.com/episode/1"
     ) == "https://comic-days.com/episode/1"
+
+
+@pytest.mark.parametrize("outcome", ["complete", "missing_work", "empty", "wrong_viewer", "stalled"])
+async def test_comicdays_direct_preflight_observes_parsed_document(
+    browser_page, monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
+    url = "https://comic-days.com/episode/1"
+    viewer_id = "2" if outcome == "wrong_viewer" else "1"
+    viewer = (
+        f'<section class="viewer js-viewer" data-json-url="https://comic-days.com/episode/{viewer_id}.json">'
+        '<div class="image-container js-viewer-content">'
+        '<canvas class="page-image js-page-image" width="40" height="60"></canvas>'
+        '</div></section>'
+    )
+    contract = ('<div class="js-readable-products-pagination" data-type="episode" '
+                'data-aggregate-id="1" data-rental-term="259200"></div>')
+    body = "" if outcome == "empty" else viewer if outcome == "missing_work" else viewer + contract
+    release_script = asyncio.Event()
+    snapshots = []
+    observe_dom = live_access_module._observe_target_dom_snapshot
+
+    async def snapshot(page, **kwargs):
+        value = await observe_dom(page, **kwargs)
+        snapshots.append(value)
+        if outcome != "stalled":
+            release_script.set()
+        return value
+
+    async def hold_script(route):
+        await release_script.wait()
+        await route.fulfill(content_type="application/javascript", body="")
+
+    async def ticket(_page, series_id, **_kwargs):
+        return ComicDaysTicketState(series_id, is_charged=True, charged_at=None)
+
+    async def normalize(_self, _page, _deadline):
+        assert outcome == "complete"
+
+    monkeypatch.setattr(live_access_module, "_observe_target_dom_snapshot", snapshot)
+    monkeypatch.setattr(live_access_module, "observe_comicdays_ticket", ticket)
+    monkeypatch.setattr(ComicDaysAdapter, "_normalize_viewer", normalize)
+    await browser_page.route(
+        url,
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body=('<!doctype html><head><link rel="alternate" href="/atom/series/1">'
+                  '<script src="/hold.js"></script></head><body>' + body + '</body>'),
+        ),
+    )
+    await browser_page.route("https://comic-days.com/hold.js", hold_script)
+    await browser_page.goto(url, wait_until="commit")
+    adapter = ComicDaysAdapter()
+    adapter.page_change_timeout_ms = 1_000
+    await adapter.configure_run(browser_page, "direct")
+    assert adapter.resolve_initial_navigation_url(url) == url
+
+    try:
+        if outcome == "complete":
+            await adapter.initialize(browser_page)
+            assert adapter._live_access.access_mode == "free"
+        else:
+            message = {
+                "missing_work": "target work identity was missing",
+                "empty": "target work identity was missing",
+                "wrong_viewer": "viewer identity did not match",
+                "stalled": "target access observation timed out",
+            }[outcome]
+            with pytest.raises(UnknownPageStateError, match=message):
+                await adapter.initialize(browser_page)
+            assert await adapter.has_readable_current_episode(browser_page, source_url=url) is (
+                outcome == "missing_work"
+            )
+        assert snapshots[0]["aggregate"] == snapshots[0]["normal"] == []
+        assert len(snapshots) == (1 if outcome == "stalled" else 2)
+    finally:
+        release_script.set()
+        await browser_page.wait_for_load_state("domcontentloaded", timeout=2_000)
 
 
 @pytest.mark.parametrize("entry_only", [True, False])
