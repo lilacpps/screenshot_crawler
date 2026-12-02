@@ -16,6 +16,7 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     parse_page_counter,
     reader_title_matches_owned_title,
     resolve_owned_card_title,
+    resolve_owned_subtitled_title,
 )
 
 
@@ -518,6 +519,25 @@ def test_abbreviated_card_title_requires_a_complete_consistent_cover_title(
     caption: str, cover_alt: str | None, expected: str | None,
 ) -> None:
     assert resolve_owned_card_title(caption, cover_alt) == expected
+
+
+@pytest.mark.parametrize(
+    ("cover_alt", "expected"),
+    [
+        ("Neutral Fixture ２　Subtitle!", "Neutral Fixture ２　Subtitle!"),
+        ("Neutral Fixture 3 Subtitle!", None),
+        ("Different Fixture 2 Subtitle!", None),
+        ("Neutral Fixture Extra 2 Subtitle!", None),
+        ("Neutral Fixture 2", None),
+        ("Neutral Fixture 20 Subtitle!", None),
+        ("Neutral Fixture 02 Subtitle!", None),
+        (None, None),
+    ],
+)
+def test_subtitled_cover_requires_the_exact_card_base_and_volume(
+    cover_alt: str | None, expected: str | None,
+) -> None:
+    assert resolve_owned_subtitled_title("Neutral Fixture（2）", cover_alt) == expected
 
 
 def test_toolbar_shortcut_frame_guard_binds_viewport_nodes_and_paint() -> None:

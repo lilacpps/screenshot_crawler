@@ -327,9 +327,14 @@ async def _show_terminal_profile(page: Page, profile: str) -> dict[str, object]:
     return await _frame(page, current=3)
 
 
-def _runner_listing_html(*, account_mode: str = "present", abbreviated_title: bool = False) -> str:
-    title = "Neutral Fixture...（2）" if abbreviated_title else TITLE
-    cover = '<img class="lazy-img" alt="Neutral Fixture Volume（２）">' if abbreviated_title else ""
+def _runner_listing_html(*, account_mode: str = "present", mode: str = "normal") -> str:
+    title, cover = TITLE, ""
+    if mode in {"abbreviated-title", "abbreviated-wrong-title"}:
+        title = "Neutral Fixture...（2）"
+        cover = '<img class="lazy-img" alt="Neutral Fixture Volume（２）">'
+    elif mode in {"subtitled-title", "subtitled-wrong-title"}:
+        title = "Neutral Fixture (2)"
+        cover = '<img class="lazy-img" alt="Neutral Fixture 2 Exact subtitle">'
     account_markup = (
         '<div class="account__user"><a href="/mypage/">signed-in</a></div>'
         if account_mode == "present"
@@ -387,14 +392,19 @@ def _runner_reader_html(*, mode: str = "normal", terminal_profile: str = "angel"
     return body
 
 
-def _runner_seven_slot_reader_html(*, mode: str = "normal") -> str:
-    slots = "".join(
+def _runner_multi_slot_reader_html(*, mode: str, total: int) -> str:
+    slots = [
         f'<section class="comic-viewer__page-slot" data-page="{page}" '
         'style="position:fixed;top:0;left:0;width:50vw;height:100vh;display:none">'
         '<canvas class="page-canvas" width="816" height="1200" '
         'style="position:absolute;right:0;width:auto;height:100%"></canvas></section>'
-        for page in range(7, 0, -1)
-    )
+        for page in range(total, 0, -1)
+    ]
+    if total % 2 == 0:
+        slots[0] = (
+            '<div class="comic-viewer__pair comic-viewer__pair--solo-right" '
+            f'style="position:fixed;inset:0;display:none">{slots[0]}</div>'
+        )
     body = """<!doctype html><html><head><style>
       html,body{margin:0;width:100%;height:100%;overflow:hidden}
       .legacy-comic-header__title,.legacy-comic-footer__page-output,.seekbar__slider{position:fixed;z-index:5}
@@ -411,8 +421,8 @@ def _runner_seven_slot_reader_html(*, mode: str = "normal") -> str:
       body.toolbar-hidden .legacy-comic-footer__page-output,body.toolbar-hidden .seekbar__slider{display:none}
       </style></head><body>
       <header class="legacy-comic-header__title">__TITLE__</header>
-      <footer class="legacy-comic-footer__page-output">1 / 7</footer>
-      <input class="seekbar__slider" type="range" min="0" max="6" step="1" value="6">
+      <footer class="legacy-comic-footer__page-output">1 / __TOTAL__</footer>
+      <input class="seekbar__slider" type="range" min="0" max="__MAX__" step="1" value="__MAX__">
       <main class="comic-viewer__scroll-container comic-viewer__scroll-container--horizontal-rtl comic-viewer__scroll-container--spread">__SLOTS__
       <div class="comic-viewer__custom-cell comic-viewer__custom-cell--interactive">
         <div class="viewer-liber__viewer-last-cell"><div class="viewer-last-shell">
@@ -432,17 +442,24 @@ def _runner_seven_slot_reader_html(*, mode: str = "normal") -> str:
       </div>
       </main>
       <script>
-      let current=1;const sequence=[1,2,4,6,7];const mode=__MODE__;
+      let current=1;const total=__TOTAL__,terminal=total+1;const mode=__MODE__;
+      const sequence=[1,...Array.from({length:Math.floor(total/2)},(_,index)=>2+2*index),terminal];
       const root=document.querySelector('.comic-viewer__scroll-container');
       const counter=document.querySelector('.legacy-comic-footer__page-output');
       const dead=document.querySelector('.book-last-dead-end');
       const slots=[...root.querySelectorAll('.comic-viewer__page-slot')];
+      const finalPair=root.querySelector('.comic-viewer__pair--solo-right');
       document.addEventListener('keydown',event=>{
         if(event.key!=='i'||event.target!==document.body)return;
         document.body.classList.add('toolbar-hidden');
       });
       function render(){
-        const active=current===1?[1]:current<4?[2,3]:current<6?[4,5]:current===6?[6,7]:[];
+        const active=current===terminal?[]:current===1?[1]:[current,current+1];
+        if(finalPair){
+          finalPair.style.display=current===total?'block':'none';
+          if(mode==='final-pair-extra-child'&&current===total&&finalPair.children.length===1)
+            finalPair.append(document.createElement('span'));
+        }
         for(const slot of slots){
           const page=Number(slot.dataset.page),shown=active.includes(page);
           slot.style.display=shown?'block':'none';
@@ -454,10 +471,10 @@ def _runner_seven_slot_reader_html(*, mode: str = "normal") -> str:
             canvas.getContext('2d').drawImage(source,0,0);
           }
         }
-        counter.textContent=current+' / 7';dead.hidden=current!==7;
+        counter.textContent=Math.min(current,total)+' / '+total;dead.hidden=current!==terminal;
       }
       function advance(){
-        if(mode==='premature-end'&&current===1){current=7;render();return;}
+        if(mode==='premature-end'&&current===1){current=terminal;render();return;}
         const index=sequence.indexOf(current);if(index<0||index===sequence.length-1)return;
         current=sequence[index+1];render();
         if(mode==='wrong-route'&&current===2)history.replaceState({},'', '/viewer/purchased/B999999999999/');
@@ -471,7 +488,9 @@ def _runner_seven_slot_reader_html(*, mode: str = "normal") -> str:
       </script></body></html>"""
     return (
         body.replace("__TITLE__", TITLE)
-        .replace("__SLOTS__", slots)
+        .replace("__SLOTS__", "".join(slots))
+        .replace("__TOTAL__", str(total))
+        .replace("__MAX__", str(total - 1))
         .replace("__MODE__", json.dumps(mode))
     )
 
@@ -497,7 +516,7 @@ async def _run_neutral_core_flow(
                 content_type="text/html; charset=utf-8",
                 body=_runner_listing_html(
                     account_mode=account_mode,
-                    abbreviated_title=mode in {"abbreviated-title", "abbreviated-wrong-title"},
+                    mode=mode,
                 ),
             )
         elif path == READER_URL:
@@ -505,10 +524,12 @@ async def _run_neutral_core_flow(
                 "wrong-title": "Other Volume",
                 "abbreviated-title": "Neutral Fixture Volume(2)",
                 "abbreviated-wrong-title": "Neutral Fixture Other Volume(2)",
+                "subtitled-title": "Neutral Fixture 2 Exact subtitle",
+                "subtitled-wrong-title": "Neutral Fixture 2 Other subtitle",
             }.get(mode, TITLE)
             reader_body = (
-                _runner_seven_slot_reader_html(mode=mode)
-                if total_slots == 7
+                _runner_multi_slot_reader_html(mode=mode, total=total_slots)
+                if total_slots in {7, 8}
                 else _runner_reader_html(mode=mode, terminal_profile=terminal_profile)
             )
             await route.fulfill(
@@ -536,21 +557,26 @@ async def _run_neutral_core_flow(
     return adapter, result
 
 
-@pytest.mark.parametrize("mode", ["normal", "abbreviated-title"])
+@pytest.mark.parametrize(
+    ("mode", "total"),
+    [("normal", 7), ("abbreviated-title", 7), ("subtitled-title", 8)],
+)
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
-    browser_page: Page, tmp_path, mode: str,
+    browser_page: Page, tmp_path, mode: str, total: int,
 ) -> None:
     adapter, result = await _run_neutral_core_flow(
-        browser_page, tmp_path, mode=mode, total_slots=7, max_pages=10
+        browser_page, tmp_path, mode=mode, total_slots=total, max_pages=10
     )
 
     assert result.stop_state.value == "end"
-    assert len(result.pages) == 7
+    assert len(result.pages) == total
     if mode == "abbreviated-title":
         assert adapter._reader_title == "Neutral Fixture Volume(2)"
+    if mode == "subtitled-title":
+        assert adapter._reader_title == "Neutral Fixture 2 Exact subtitle"
     output = tmp_path / "catalog-isolated" / "run"
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-    assert [page["sequence"] for page in manifest["pages"]] == list(range(1, 8))
+    assert [page["sequence"] for page in manifest["pages"]] == list(range(1, total + 1))
     assert {page["identity"]["source_id"] for page in manifest["pages"]} == {"A000083590"}
     assert manifest["pages"][0]["metadata"]["ebookjapan_capture_parts"][0]["side"] == "single"
     for page in manifest["pages"]:
@@ -565,15 +591,25 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
             and part["ebookjapan_capture_policy_revision"] == "ebookjapan-owned-rendered-png-v1-20261108"
             for part in metadata["ebookjapan_capture_parts"]
         )
-    assert [page["metadata"].get("part") for page in manifest["pages"]] == [None, 1, 2, 1, 2, 1, 2]
+    expected_parts = [None, 1, 2, 1, 2, 1, 2]
+    if total == 8:
+        expected_parts.append(None)
+    assert [page["metadata"].get("part") for page in manifest["pages"]] == expected_parts
     part_groups = [
         page["metadata"]["ebookjapan_capture_parts"]
         for page in manifest["pages"]
     ]
-    assert [part_groups[index][0]["slot_id"] for index in (0, 1, 3, 5)] == [7, 6, 4, 2]
+    assert [part_groups[index][0]["slot_id"] for index in (0, 1, 3, 5)] == [
+        total, total - 1, total - 3, total - 5,
+    ]
     assert part_groups[1] == part_groups[2]
     assert part_groups[3] == part_groups[4]
     assert part_groups[5] == part_groups[6]
+    if total == 8:
+        assert len(part_groups[7]) == 1
+        assert part_groups[7][0]["slot_ordinal"] == 0
+        assert part_groups[7][0]["side"] == "single"
+        assert part_groups[7][0]["derived_frame_shape"] == "final_single"
     assert len({page["fingerprint"] for page in manifest["pages"]}) == 1
     assert all(
         page["metadata"]["ebookjapan_source_provenance"] == "UNKNOWN"
@@ -588,7 +624,17 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
     assert packaged.archive_path.is_file()
     assert json.loads(packaged.status_path.read_text(encoding="utf-8"))["status"] == "completed"
     with zipfile.ZipFile(packaged.archive_path) as archive:
-        assert sorted(archive.namelist()) == [f"page-{index:04d}.png" for index in range(1, 8)]
+        assert sorted(archive.namelist()) == [
+            f"page-{index:04d}.png" for index in range(1, total + 1)
+        ]
+
+
+async def test_core_runner_rejects_an_unverified_final_single_advance(browser_page: Page, tmp_path) -> None:
+    with pytest.raises(UnknownPageStateError, match="normal advance hit is not bound"):
+        await _run_neutral_core_flow(
+            browser_page, tmp_path, mode="final-pair-extra-child", total_slots=8, max_pages=10,
+        )
+    assert await browser_page.locator(".book-last-dead-end").is_hidden()
 
 
 @pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-new-arrival", "muda"])
@@ -791,6 +837,7 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("wrong-route", 5, UnknownPageStateError),
         ("wrong-title", 5, UnknownPageStateError),
         ("abbreviated-wrong-title", 5, UnknownPageStateError),
+        ("subtitled-wrong-title", 5, UnknownPageStateError),
         ("half-spread", 5, UnknownPageStateError),
     ],
 )
@@ -808,7 +855,7 @@ async def test_core_runner_incomplete_neutral_flow_never_writes_completed_or_pac
         monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 250)
         monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 10)
 
-    match = "purchased Reader title differs" if mode == "abbreviated-wrong-title" else None
+    match = "purchased Reader title differs" if mode.endswith("wrong-title") else None
     with pytest.raises(error_type, match=match):
         await _run_neutral_core_flow(
             browser_page, tmp_path, mode=mode, max_pages=max_pages
@@ -2084,6 +2131,49 @@ async def test_angel_observed_terminal_variant_partitions_only_scoped_controls(b
         "header": 3,
     }
     assert terminal["actionPartitionComplete"] is True
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "",
+        "author.querySelector('a.recommend-grid__heading').href='/books/123/'",
+        "author.querySelector('.recommend-grid__more').replaceWith(document.createElement('span'))",
+        "i2i.querySelector('a.recommend-grid__link').href='https://example.org/books/123/'",
+        "i2i.firstElementChild.append(document.createElement('button'))",
+        "i2i.querySelector('li').append(document.createElement('span'))",
+    ],
+    ids=[
+        "observed-wrapper", "wrong-author-route", "wrong-heading-child",
+        "foreign-recommendation", "extra-action", "extra-item-child",
+    ],
+)
+async def test_angel_terminal_wrapped_recommendations_require_the_observed_structure(
+    browser_page: Page, mutation: str,
+) -> None:
+    await _show_terminal_profile(browser_page, "angel-observed")
+    await browser_page.evaluate(
+        f"""()=>{{
+          const author=document.querySelector('.book-last-dead-end__author');
+          const i2i=document.querySelector('.book-last-dead-end__i2i');
+          for(const module of [author,i2i]){{
+            const wrapper=document.createElement('div');
+            const heading=module.querySelector('.recommend-grid__heading')||document.createElement('div');
+            if(module===author)heading.href='/lists/authors/123/';
+            else heading.className='recommend-grid__heading';
+            heading.innerHTML='<h2 class="recommend-grid__title">Recommendations</h2>';
+            if(module===author)
+              heading.insertAdjacentHTML('beforeend','<span class="recommend-grid__more"><svg class="recommend-grid__more-icon"></svg></span>');
+            for(const link of module.querySelectorAll('.recommend-grid__link'))link.href='/books/123/';
+            wrapper.append(heading,module.querySelector('.recommend-grid__list'));
+            module.replaceChildren(wrapper);
+          }}
+          {mutation}
+        }}"""
+    )
+    frame = await _frame(browser_page, current=3)
+    assert frame["status"] == ("unknown-terminal-marker" if mutation else "end")
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3) is (not mutation)
 
 
 @pytest.mark.parametrize(

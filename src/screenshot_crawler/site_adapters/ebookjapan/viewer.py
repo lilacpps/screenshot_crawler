@@ -39,6 +39,22 @@ def resolve_owned_card_title(caption: str, cover_alt: object) -> str | None:
     return cover_alt.strip()
 
 
+def resolve_owned_subtitled_title(caption: str, cover_alt: object) -> str | None:
+    """Bind a subtitle to the exact card's base and parenthesized volume."""
+    short_title = _READER_VOLUME_SUFFIX.fullmatch(normalize_title(caption))
+    if short_title is None or not isinstance(cover_alt, str):
+        return None
+    full_title = unicodedata.normalize("NFKC", cover_alt).strip()
+    match = re.fullmatch(r"(?P<base>.+?)\s+(?P<number>[1-9][0-9]{0,2})\s+\S.*", full_title)
+    if (
+        match is None
+        or normalize_title(match["base"]) != short_title["base"]
+        or match["number"] != short_title["number"]
+    ):
+        return None
+    return cover_alt.strip()
+
+
 def reader_title_matches_owned_title(owned_title: str, reader_title: str) -> bool:
     """Match the exact owned title or the one observed Reader title alias.
 
@@ -424,7 +440,7 @@ ANCHOR_READER_JS = r"""({expectedTitle,expectedPath,maxSlots})=>{
 }"""
 
 
-NAVIGATION_TARGET_JS = r"""({x,capturedParts})=>{
+NAVIGATION_TARGET_JS = r"""({x,capturedParts,finalSingle=false})=>{
   const a=window.__ejReaderAnchor;
   const observer=window.__ejCaptureObserver;
   const classes=e=>typeof e?.className==='string'?[...e.classList].filter(x=>/^[A-Za-z0-9_-]{1,80}$/.test(x)).slice(0,8):[];
@@ -478,6 +494,13 @@ NAVIGATION_TARGET_JS = r"""({x,capturedParts})=>{
   const canvasMatches=!canvas||!!expected&&expected.canvasId===canvasId&&slot?.contains(canvas);
   const exactPageHit=hit===slot||!!canvas&&hit===canvas;
   const inPinnedSlot=!!slot&&layout?.contains(slot)&&!!expected&&canvasMatches&&exactPageHit&&slot===a.slots[slotId-1];
+  // The last single page occupies the right half, leaving the advance hit on its wrapper.
+  const finalSlot=a?.slots?.[0];
+  const inPinnedFinalPair=finalSingle&&slotsPinned&&a.total%2===0
+    &&expectedParts.length===1&&expectedParts[0]?.slotOrdinal===0
+    &&hit?.matches('div.comic-viewer__pair.comic-viewer__pair--solo-right')
+    &&hit.parentElement===layout&&hit.children.length===1&&hit.firstElementChild===finalSlot
+    &&visible(finalSlot)&&x<finalSlot.getBoundingClientRect().left;
   let interactive=false,blocked=false,insideSlot=false;
   for(let node=hit;node;node=node.parentElement){
     if(node.matches?.('a,button,[role="button"],input,select,textarea,[contenteditable="true"]'))interactive=true;
@@ -486,8 +509,8 @@ NAVIGATION_TARGET_JS = r"""({x,capturedParts})=>{
   }
   const modalVisible=[...document.querySelectorAll('dialog,[role="dialog"],[aria-modal="true"],.intro-modal')].some(e=>visible(e)&&(()=>{const r=rect(e);return r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight;})());
   const r=hit?rect(hit):null;
-  return {safe:slotsPinned&&capturedPartsMatch&&inPinnedSlot&&insideSlot&&!interactive&&!blocked&&!modalVisible,
-    slotsPinned,capturedPartsMatch,inPinnedSlot,insideSlot,interactive,blocked,modalVisible,slotId:typeof slotId==='number'?slotId:null,
+  return {safe:slotsPinned&&capturedPartsMatch&&((inPinnedSlot&&insideSlot)||inPinnedFinalPair)&&!interactive&&!blocked&&!modalVisible,
+    slotsPinned,capturedPartsMatch,inPinnedSlot,insideSlot,inPinnedFinalPair,interactive,blocked,modalVisible,slotId:typeof slotId==='number'?slotId:null,
     canvasId:typeof canvasId==='number'?canvasId:null,targetTag:hit?.tagName||null,targetClasses:classes(hit),
     targetRect:r,viewport:{width:innerWidth,height:innerHeight},x,y};
 }"""
@@ -876,9 +899,37 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
     terminal.markerVisible=!!marker&&visible(marker)&&markerRect.viewport;
     terminal.markerTextExact=!!marker&&marker.tagName==='DIV'&&normalize(marker.innerText||marker.textContent)==='\u3053\u306e\u4f5c\u54c1\u306f\u3053\u3053\u307e\u3067\u3067\u3059';
     terminal.markerControls=marker?[...marker.querySelectorAll('a,button,[role="button"],input,select,textarea,[contenteditable="true"]')].filter(visible).length:null;
+    const exactRecommendationHref=(anchor,path)=>{
+      try{
+        const url=new URL(anchor.href);
+        return url.origin===location.origin&&!url.username&&!url.password&&!url.search&&!url.hash&&path.test(url.pathname);
+      }catch{return false;}
+    };
+    // Only the author and related modules use this wrapper around their heading and list.
+    const wrappedRecommendation=(module,author)=>{
+      const body=module?.firstElementChild;
+      if(module?.tagName!=='SECTION'||module.children.length!==1
+        ||body?.tagName!=='DIV'||body.classList.length!==0||body.children.length!==2)return null;
+      const [heading,list]=body.children;
+      if(!heading.matches(author?'a.recommend-grid__heading.recommend-grid__heading--more':'div.recommend-grid__heading')
+        ||heading.children.length!==(author?2:1)||!heading.firstElementChild.matches('h2.recommend-grid__title')
+        ||!list.matches('ul.recommend-grid__list')||list.children.length===0)return null;
+      if(author){
+        const more=heading.lastElementChild;
+        if(!more.matches('span.recommend-grid__more')||more.children.length!==1
+          ||!more.firstElementChild.matches('svg.recommend-grid__more-icon')
+          ||!exactRecommendationHref(heading,/^\/lists\/authors\/[1-9][0-9]*\/$/))return null;
+      }
+      if(![...list.children].every(item=>item.matches('li.recommend-grid__item')&&item.children.length===1
+        &&item.firstElementChild.matches('a.recommend-grid__link')
+        &&exactRecommendationHref(item.firstElementChild,/^\/books\/[1-9][0-9]*\/$/)))return null;
+      return {heading:author?heading:null,list};
+    };
     const safeModules=modules.review.length===1&&modules.coupon.length===1&&modules.author.length===1
       &&modules.i2i.length===1&&newArrivalShapeValid;
     if(!actionInventoryCapped&&inner&&root&&safeModules&&marker&&terminal.markerInsideInner&&terminal.markerVisible&&terminal.markerTextExact&&terminal.markerControls===0){
+      const wrappedAuthor=wrappedRecommendation(modules.author[0],true);
+      const wrappedI2i=wrappedRecommendation(modules.i2i[0],false);
       for(const action of actionable){
         let category=null;
         if(!inner.contains(action)){
@@ -904,10 +955,16 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
         const itemLink=action.matches('a.recommend-grid__link')&&action.parentElement?.matches('.recommend-grid__item')
           &&action.parentElement.parentElement?.matches('.recommend-grid__list')
           &&action.parentElement.parentElement.parentElement===recommendation;
-        if(!category&&(directHeading||itemLink)&&recommendation?.parentElement===inner){
-          if(modules.author.includes(recommendation))category='recommendAuthor';
-          else if(modules.i2i.includes(recommendation))category='recommendI2i';
-          else if(modules.newArrival.includes(recommendation))category='recommendNewArrival';
+        if(!category&&recommendation?.parentElement===inner){
+          const wrappedItem=action.matches('a.recommend-grid__link')&&action.parentElement?.matches('li.recommend-grid__item');
+          const itemList=wrappedItem?action.parentElement.parentElement:null;
+          if(modules.author.includes(recommendation)&&(
+            directHeading||itemLink||action===wrappedAuthor?.heading||(wrappedAuthor&&itemList===wrappedAuthor.list)
+          ))category='recommendAuthor';
+          else if(modules.i2i.includes(recommendation)&&(
+            directHeading||itemLink||(wrappedI2i&&itemList===wrappedI2i.list)
+          ))category='recommendI2i';
+          else if(modules.newArrival.includes(recommendation)&&(directHeading||itemLink))category='recommendNewArrival';
         }
         if(!category){terminal.unknownActionCount++;continue;}
         terminal.partition[category]=(terminal.partition[category]||0)+1;
@@ -1036,8 +1093,12 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
   if(parts.length===0&&dead.some(item=>item.visible&&item.rect.viewport))return {status:'unknown-terminal-marker',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible};
   const current=counter?.current??expectedCurrent;
   if(parts.length===0)return {status:visibleSlots.length===0?'loading':'partial',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible};
-  const expectedParts=current===1?1:2;
-  if(incomplete||parts.length!==expectedParts)return {status:'partial',routeStable:true,slotCount:slots.length,visibleSlots,parts,deadEnd:dead,toolbarVisible:headerVisible||counterVisible,current};
+  // A resumed Reader can show two parts at the terminal counter. Check the pinned slot too.
+  const finalSingle=current===a.total&&a.total%2===0&&parts.length===1
+    &&parts[0].slotOrdinal===0&&visibleSlots.length===1&&(!counterVisible||!!counter);
+  const expectedParts=current===1||finalSingle?1:2;
+  if(incomplete||parts.length!==expectedParts)
+    return {status:'partial',routeStable:true,slotCount:slots.length,visibleSlots,parts,deadEnd:dead,toolbarVisible:headerVisible||counterVisible,current};
   return {status:'content',routeStable:true,slotCount:slots.length,visibleSlots,parts,deadEnd:dead,toolbarVisible:headerVisible||counterVisible,
     counter,title,counterVisible:!!counter&&counterVisible,viewport:{width:innerWidth,height:innerHeight}};
 }"""

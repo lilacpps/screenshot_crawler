@@ -104,9 +104,15 @@ carry the same volume number. A missing or conflicting cover title prevents
 entry. The resolved title participates in owned-card stabilization and the
 pre-click recheck. Discovery continues to use the visible listing caption.
 
+For a caption of the form `作品名（2）`, the same product link's unique cover
+can also prove a subtitle. Its title must have the exact normalized work
+name and the same volume in the form `作品名 2 副題`. The full cover title
+must stabilize with the owned card, survive the pre-click recheck and match
+the complete normalized Reader title. The Reader title is then pinned.
+
 The entry slice accepts only the same-page HTTPS purchased Viewer route
 `/viewer/purchased/B<digits>/`, normalized equality with the resolved owned
-title or the observed `作品名 2巻` to `作品名(2)` title alias, the observed
+title or one of the observed title aliases, the observed
 harmless onboarding notice, a visible native counter whose total
 matches all actual slot nodes, and the observed horizontal RTL spread layout.
 It pins the Page document, exact route, slot node references/order and the same
@@ -132,7 +138,27 @@ the existing fit still derives its Page viewport from the live canvas.
 
 This observed mutation set is conservative, not a proof that every possible pixel mutation or clipping operation was observed. `capture_page()` first attempts the bounded source ROI comparison. It returns C only when every part passes current document/Image/response/transfer/target binding, complete integer ROI coverage, two exact same-frame D references, exact dimensions and alpha, the v2 RGB outlier rule, and exact lossless output roundtrip. For each D reference independently, a pixel is an outlier when any RGB channel delta exceeds 2; C is allowed only when `outlier_pixels * 10000 <= width * height`. There is no mean-delta or cluster-shape gate. An expected proof-unavailable result captures a fresh full D spread using the existing compositor guards: guarded toolbar hide, clipped/off-viewport/transform/opacity/filter/mask/blend rejection, bounded painted-DOM inventory, and two CSS-scale samples. Fatal rights, route, layout, access, reset, context-loss, or internal errors propagate without D fallback. Per-capture metadata includes run-local slot/part IDs, method/class/revision, safe source-response and ROI facts, source epoch/encoded dimensions, target canvas/token/reset/draw generation, output RGBA hash and separate D-reference hashes, and per-reference outlier counts/total/bounding boxes; it omits raw URLs, response body bytes, pixels, and Playwright objects. `source_epoch` and `source_width`/`source_height` describe source-side ROI input; `width`/`height`, target IDs/tokens and D draw generation describe the emitted target part. The selected Muda 2 history profile remains incomplete and is identified as limited; C proof rests on source lineage and per-part full-pixel comparison, not complete paint-history observation. `native_page_number=None`; generic Core locator fallback remains blocked.
 
-`go_next()` binds the observed non-interactive left-edge hit to the last committed canvas/frozen slot, paint/geometry state and current frame before clicking. Angel END requires the exact terminal marker and exhaustive scoped action partition, with the optional exact new-arrival module described above. Muda END is scoped to the pinned seven-module `.book-last` layout. The terminal classifier recognizes only the observed single `a.matilda-banner` under its exact banner module; it reports `loading` through bounded header/control hydration only while all visible actions remain classified and no outside/modal/risky action appears. Muda END requires the complete three-control header and exact required action partition after full ordered coverage. Missing modules, malformed/duplicate anchors, unknown/outside actions and persistent partial hydration remain fail-closed.
+`go_next()` binds the observed non-interactive left-edge hit to the last
+committed canvas, frozen slot and paint/geometry state. An even Reader total
+can end with a single page at ordinal 0 after the cover and spreads. It must
+be the next ordered slot and the only visible slot. A visible counter must
+read the exact total. The manifest labels this frame `final_single`. After
+full ordered coverage, the left-edge hit may be on the exact
+`.comic-viewer__pair--solo-right` wrapper, to the left of its sole pinned slot.
+
+Angel END requires the exact terminal marker and exhaustive scoped action
+partition. Author and related recommendations may use the observed sole
+classless `DIV` around their heading and item list. In that shape the author
+heading links to the site's author listing and the item links point to site
+series pages. The optional new-arrival module still requires its exact direct
+children. Muda END is scoped to the pinned seven-module `.book-last` layout.
+The terminal classifier recognizes only the observed single `a.matilda-banner`
+under its exact banner module and reports `loading` during bounded
+header/control hydration while all visible actions are classified and none
+are outside, modal or risky. Muda END requires the complete three-control
+header and exact required action partition after full ordered coverage.
+Missing modules, malformed/duplicate anchors, unknown/outside actions and
+persistent partial hydration remain fail-closed.
 
 ## Stage 03 source-native research update
 

@@ -68,6 +68,7 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     normalize_title,
     reader_title_matches_owned_title,
     resolve_owned_card_title,
+    resolve_owned_subtitled_title,
 )
 from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
@@ -217,6 +218,7 @@ class EbookJapanAdapter(SiteAdapter):
         self._source_response: Response | None = None
         self._source_request_ledger: SourceRequestLedger | None = None
         self._owned_title: str | None = None
+        self._owned_subtitled_title: str | None = None
         self._reader_title: str | None = None
         self._page: Page | None = None
         self._reader_path: str | None = None
@@ -266,7 +268,13 @@ class EbookJapanAdapter(SiteAdapter):
             return False
         if self._reader_title is not None:
             return normalize_title(value) == normalize_title(self._reader_title)
-        return reader_title_matches_owned_title(self._owned_title or "", value)
+        return (
+            reader_title_matches_owned_title(self._owned_title or "", value)
+            or (
+                self._owned_subtitled_title is not None
+                and normalize_title(value) == normalize_title(self._owned_subtitled_title)
+            )
+        )
 
     def resolve_initial_navigation_url(self, source_url: str) -> str:
         identity = parse_ebookjapan_product_url(source_url)
@@ -437,6 +445,7 @@ class EbookJapanAdapter(SiteAdapter):
             "payload": payload,
             "row": row,
             "title": resolve_owned_card_title(title, row.get("coverAlt")),
+            "subtitledTitle": resolve_owned_subtitled_title(title, row.get("coverAlt")),
             "ownership": _classify_card(row),
         }
 
@@ -461,6 +470,7 @@ class EbookJapanAdapter(SiteAdapter):
                     row.get("path"),
                     row.get("title"),
                     snapshot["title"],
+                    snapshot.get("subtitledTitle"),
                     _rights_signature({"rows": [row]}),
                 )
                 if signature == previous:
@@ -555,6 +565,8 @@ class EbookJapanAdapter(SiteAdapter):
         if action_shape != {"label": "読む", "readIcon": 1}:
             raise UnknownPageStateError("ebookjapan owned card action is not the observed Reader control")
         self._owned_title = str(stable["title"])
+        subtitled_title = stable.get("subtitledTitle")
+        self._owned_subtitled_title = subtitled_title if isinstance(subtitled_title, str) else None
         return target_path
 
     async def _recheck_target_before_click(
@@ -566,6 +578,7 @@ class EbookJapanAdapter(SiteAdapter):
             snapshot["ownership"] != "owned"
             or not isinstance(title, str)
             or normalize_title(title) != normalize_title(self._owned_title or "")
+            or snapshot.get("subtitledTitle") != self._owned_subtitled_title
         ):
             raise UnknownPageStateError(
                 "ebookjapan owned card changed immediately before Reader entry"
@@ -1447,7 +1460,7 @@ class EbookJapanAdapter(SiteAdapter):
         # route and fail as UNKNOWN until the observed native identity is visible.
         if title is None:
             raise UnknownPageStateError("ebookjapan Reader title is hidden or unavailable after entry")
-        if not reader_title_matches_owned_title(self._owned_title or "", str(title)):
+        if not self._reader_title_matches(title):
             raise UnknownPageStateError("ebookjapan purchased Reader title differs from its owned card")
         self._reader_title = str(title)
         counter = state.get("counter")
@@ -1774,7 +1787,9 @@ class EbookJapanAdapter(SiteAdapter):
                 "derived_sequence": len(self._captured_slot_order) + index + 1,
                 "native_page_number": None,
                 "native_counter": native_counter_for_capture,
-                "derived_frame_shape": "cover" if current == 1 else "spread",
+                "derived_frame_shape": "spread" if len(parts) == 2 else (
+                    "cover" if current == 1 else "final_single"
+                ),
                 "width": first[1],
                 "height": first[2],
                 "css_rect": dict(part["cssRect"]) if isinstance(part.get("cssRect"), Mapping) else None,
@@ -1809,10 +1824,7 @@ class EbookJapanAdapter(SiteAdapter):
         self._pending_page_id = None
         self._transition_pending = False
         self._terminal_end_verified = False
-        if self._next_dom_ordinal is None:
-            self._next_dom_ordinal = ordinals[-1] - 1
-        else:
-            self._next_dom_ordinal = ordinals[-1] - 1
+        self._next_dom_ordinal = ordinals[-1] - 1
         self._pending_identity_key = None
         return captures
 
@@ -2996,10 +3008,16 @@ class EbookJapanAdapter(SiteAdapter):
         controls = await self._reader_controls(page, expected_path=reader_path)
         if controls.get("visibleEnd") is True:
             raise UnknownPageStateError("ebookjapan is already showing an END control before normal advance")
+        final_single = (
+            total % 2 == 0
+            and self._last_capture_ordinals == (0,)
+            and self._capture_coverage_complete()
+        )
         target = await page.evaluate(
             NAVIGATION_TARGET_JS,
             {
                 "x": 12,
+                "finalSingle": final_single,
                 "capturedParts": [
                     {
                         "slotId": part.get("slot_id"),
@@ -3029,16 +3047,18 @@ class EbookJapanAdapter(SiteAdapter):
             or target.get("safe") is not True
             or target.get("slotsPinned") is not True
             or target.get("capturedPartsMatch") is not True
-            or target.get("inPinnedSlot") is not True
-            or target.get("insideSlot") is not True
+            or not (
+                (target.get("inPinnedSlot") is True and target.get("insideSlot") is True)
+                or (final_single and target.get("inPinnedFinalPair") is True)
+            )
             or target.get("interactive") is not False
             or target.get("blocked") is not False
             or target.get("modalVisible") is not False
             or type(target.get("x")) is not int
-                or target.get("x") != 12
+            or target.get("x") != 12
             or type(target.get("y")) is not int
-                or not isinstance(target.get("viewport"), Mapping)
-                or target.get("y") != target["viewport"].get("height", -1) // 2
+            or not isinstance(target.get("viewport"), Mapping)
+            or target.get("y") != target["viewport"].get("height", -1) // 2
         ):
             raise UnknownPageStateError(
                 "ebookjapan normal advance hit is not bound to the captured pinned page slot"
@@ -3046,9 +3066,8 @@ class EbookJapanAdapter(SiteAdapter):
         self._transition_before_key = self._last_capture_node_key
         self._transition_pending = True
         self._terminal_end_verified = False
-        # After the cover, the observed viewer displays a spread. Keep this as
-        # a shape expectation only; it is not a native page counter.
-        self._expected_current = 2
+        # After the cover, expect spreads until only the last ordered slot remains.
+        self._expected_current = total if self._next_dom_ordinal == 0 and total % 2 == 0 else 2
         self._last_native_counter = None
         await asyncio.wait_for(
             page.mouse.click(target["x"], target["y"]),
@@ -3164,7 +3183,10 @@ class EbookJapanAdapter(SiteAdapter):
             ),
             "ebookjapan_capture_parts": copy.deepcopy(list(self._last_capture_parts)),
             "ebookjapan_native_counter": self._last_native_counter,
-            "ebookjapan_derived_frame_shape": "cover" if self._expected_current == 1 else "spread",
+            "ebookjapan_derived_frame_shape": (
+                self._last_capture_parts[0].get("derived_frame_shape")
+                if self._last_capture_parts else None
+            ),
             "ebookjapan_native_page_number": None,
             "ebookjapan_source_provenance": "VERIFIED_SOURCE_ROI" if c_verified else "UNKNOWN",
             "ebookjapan_terminal_wait": copy.deepcopy(self._terminal_diagnostics),
@@ -3272,6 +3294,10 @@ class EbookJapanAdapter(SiteAdapter):
                 raise UnknownPageStateError("ebookjapan capture did not begin at the observed single-page cover")
         else:
             expected = self._next_dom_ordinal
+            if len(parts) == 1 and (
+                expected != 0 or current != self._reader_total or current % 2 != 0
+            ):
+                raise UnknownPageStateError("ebookjapan single-page frame is not the final ordered slot")
             for ordinal in ordinals:
                 if ordinal != expected:
                     raise UnknownPageStateError("ebookjapan page-slot sequence skipped or revisited a DOM slot")

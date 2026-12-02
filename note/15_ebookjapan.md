@@ -415,6 +415,16 @@ clicking `読む`. It compares the complete title with the Reader, then pins the
 Reader's own title to check for drift. Missing, ambiguous or conflicting
 evidence prevents entry. Discovery keeps using the visible caption.
 
+The short caption `作品名（2）` also supports the observed cover title form
+`作品名 2 副題`. The unique cover inside the exact product link must supply
+the same normalized work name and volume number. The full alternate title
+participates in owned-card stabilization and the pre-click recheck. The Reader
+must exactly match the normalized full title to use this alias. The adapter
+retains the listing caption as its content-context title in this case.
+Shared-CDP Chrome verified this on 『偽聖女クソオブザイヤー』5巻
+(`A005963249`). The previous entry stopped before capture on the short caption
+versus full Reader title. The corrected direct entry reached 1/143.
+
 On 2026-11-30, shared-CDP Chrome confirmed that owned product `A004020934`
 showed an abbreviated caption ending in `...（6）`, while its cover `alt`
 matched the complete Reader title. After the fix, production `direct`
@@ -424,6 +434,45 @@ regression covers capture through END and ZIP for the abbreviated-title case
 and rejects a Reader with the same caption prefix and volume but a different
 complete title. The affected Unit and Chromium selections passed 373 tests
 with zero skips.
+
+## Final single pages and scoped terminal recommendations
+
+The 2026-12-01 Batch saved 195 of 196 pages for 『無法島』6巻 (`A003328785`)
+and 199 of 200 for 『ブレイク ブレイド』20巻 (`A003369181`) on each attempt.
+Their waits stopped on the last single canvas because the old runtime expected
+two parts after the cover. For even totals, the adapter now accepts one ready
+canvas when the sole visible slot is the last pinned ordinal (0) and the next
+one in capture order. A visible counter must agree with the total. The final
+part records `side=single`, `derived_frame_shape=final_single` and no inferred
+native page number. A complete two-part spread can still be ready on resumed
+entry at the terminal counter, so the counter alone does not select the shape.
+The existing capture, pixel and ordered coverage checks apply to the final
+part. Once it commits complete coverage, the normal
+left-edge advance can hit the direct, non-interactive
+`.comic-viewer__pair--solo-right` wrapper to the left of its sole pinned slot.
+
+All three affected Readers showed the exact dead-end marker with one extra
+classless `DIV` inside each author and related-recommendation section. The
+classifier accepts the wrapped shape only with the observed heading, list and
+item structure. In this shape the author heading targets the same-origin
+`/lists/authors/<id>/` route and each item targets `/books/<id>/`. All visible
+actions still require a scoped classification, and the Runner requires complete
+ordered slot coverage before END. The optional new-arrival module retains its
+direct structure requirement. This behavior uses the existing direct Batch /
+CLI configuration.
+
+In a bounded shared-CDP check, normal owned entry reached 1/196, 1/200 and
+1/143 for the three products. The native seek control opened their last
+frames. The production capture path returned one C part from ordinal 0 for
+each even total and two C parts from ordinals 1 and 0 for the 143-page Reader.
+The x=12 target check bound each even total to its solo-right wrapper and the
+odd total to a pinned page slot. A single advance in each Reader reached a
+terminal frame that passed the scoped action partition. The probe sampled
+only the final frames, with no full slot coverage, Batch completion, ZIP or
+Catalog write. The probe Pages were closed.
+The ebookjapan regression selection passed 503 distinct tests with zero skips,
+including the generated Chromium flow through END and ZIP for an eight-page
+fixture and the existing two-part resume cases.
 
 ## Stage 02 bounded Viewer observations and accepted one-work D baseline
 
