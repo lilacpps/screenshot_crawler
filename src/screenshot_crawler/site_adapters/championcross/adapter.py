@@ -1,4 +1,4 @@
-"""Rendered Viewer adapter for publicly free Championcross episodes."""
+"""Viewer and capture adapter for publicly free Championcross episodes."""
 
 from __future__ import annotations
 
@@ -30,6 +30,10 @@ from screenshot_crawler.site_adapters.championcross.discovery import (
     ALLOWED_HOST,
     is_known_championcross_missions_telemetry,
 )
+from screenshot_crawler.site_adapters.championcross.native_capture import (
+    NATIVE_CAPTURE_SCRIPT,
+    encode_native_webp,
+)
 
 VIEWER_SELECTOR = ".-cv"
 PAGES_SELECTOR = ".-cv-pages"
@@ -44,6 +48,41 @@ MAX_CANVAS_BYTES = 32 * 1024 * 1024
 MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CAPTURE_DATA_URL_CHARS = 4 * ((MAX_CAPTURE_BYTES + 2) // 3) + 2 * len("data:image/png;base64,")
 EXTERNAL_ID_PATTERN = re.compile(r"^(?P<work>[0-9a-f]{13}):(?P<episode>[0-9a-f]{13})$")
+_VIEWER_LAYOUT_MODES = frozenset(
+    {
+        "mode-h",
+        "mode-dir-rtl",
+        "mode-nav-dir-rtl",
+        "mode-spread",
+        "mode-pc",
+        "mode-single",
+        "mode-sp",
+    }
+)
+_VIEWER_FEATURE_MODES = frozenset(
+    {
+        "mode-app-link-comimaga",
+        "mode-ci-page",
+        "mode-disable-toc",
+        "mode-glimpse-bottom",
+        "mode-has-comic-info",
+        "mode-has-first-ep",
+        "mode-has-good-page",
+        "mode-has-next-ep",
+        "mode-has-pr",
+        "mode-has-prev-ep",
+        "mode-lang-ja",
+        "mode-lastad-page",
+        "mode-nav-open",
+        "mode-no-toc",
+        "mode-prelast-ad",
+        "mode-pr-page",
+        "mode-skip-next-confirm",
+        "mode-top-pr-page",
+        "mode-use-glimpse-bottom",
+        "mode-vh-change",
+    }
+)
 
 _MODE_CLASSES = frozenset(
     {
@@ -170,12 +209,16 @@ _CAPTURE_CANVASES_SCRIPT = r"""(expected) => {
         entry.canvas.height === entry.height;
     });
   if (!same()) throw new Error('viewer_changed_before_capture');
-  const images = selected.map(entry => ({index: entry.index, width: entry.width,
+  let sourceImages;
+  try {
+    sourceImages = window.__championcrossNativeCapture?.collect?.(selected, expected.maxDataUrlChars);
+  } catch (_) { /* Normal rendered capture has independent proof. */ }
+  const images = sourceImages ?? selected.map(entry => ({index: entry.index, width: entry.width,
     height: entry.height, dataUrl: entry.canvas.toDataURL('image/png')}));
   if (images.reduce((totalBytes, image) => totalBytes + image.dataUrl.length, 0) > expected.maxDataUrlChars)
     throw new Error('capture_size_exceeded');
   if (!same()) throw new Error('viewer_changed_during_capture');
-  return {ok: true, images};
+  return {ok: true, images, sourceNative: sourceImages != null};
 }"""
 
 
@@ -251,7 +294,7 @@ def _parse_snapshot(raw: object) -> _ViewerSnapshot:
     if not isinstance(root_modes, list) or not all(isinstance(item, str) for item in root_modes):
         raise UnknownPageStateError("Championcross Viewer direction markers are missing")
     required_modes = {"mode-h", "mode-dir-rtl", "mode-nav-dir-rtl"}
-    root_mode_allowlist = required_modes | {
+    root_mode_allowlist = required_modes | _VIEWER_FEATURE_MODES | {
         "mode-spread", "mode-pc", "mode-single", "mode-sp"
     }
     if not required_modes.issubset(root_modes) or not set(root_modes).issubset(root_mode_allowlist):
@@ -444,7 +487,7 @@ def _parse_snapshot(raw: object) -> _ViewerSnapshot:
         raise UnknownPageStateError("Championcross END marker appeared outside the terminal spread")
     stable_root_modes = tuple(
         mode for mode in root_modes
-        if mode in {"mode-h", "mode-dir-rtl", "mode-nav-dir-rtl", "mode-spread", "mode-pc", "mode-single", "mode-sp"}
+        if mode in _VIEWER_LAYOUT_MODES
     )
     signature: tuple[object, ...] = (
         stable_root_modes,
@@ -493,6 +536,24 @@ class _ChampioncrossNavigationGuard:
         try:
             parsed = urlsplit(request.url)
             main = request.is_navigation_request() and request.frame == self.page.main_frame
+            expected_episode_path = (
+                urlsplit(self.expected_url).path if self.expected_url is not None else None
+            )
+            episode_read = (
+                self.expected_url is not None
+                and request.method == "POST"
+                and parsed.scheme == "https"
+                and parsed.netloc == ALLOWED_HOST
+                and expected_episode_path is not None
+                and parsed.path
+                in {
+                    f"/api{expected_episode_path}/read",
+                    f"/api{expected_episode_path}/readCompleted",
+                }
+                and request.resource_type == "fetch"
+                and not request.is_navigation_request()
+                and request.frame == self.page.main_frame
+            )
         except (PlaywrightError, ValueError):
             self.violation = True
             self.reason = "request_identity"
@@ -500,8 +561,11 @@ class _ChampioncrossNavigationGuard:
             return
         if parsed.hostname == ALLOWED_HOST and request.method.upper() != "GET":
             if not (
-                is_known_championcross_missions_telemetry(request.method, request.url)
-                and not request.is_navigation_request()
+                episode_read
+                or (
+                    is_known_championcross_missions_telemetry(request.method, request.url)
+                    and not request.is_navigation_request()
+                )
             ):
                 self.violation = True
                 self.reason = "unexpected_write"
@@ -569,6 +633,7 @@ class ChampioncrossAdapter(SiteAdapter):
         self._layout: _ViewerSnapshot | None = None
         self._captured_slots: list[int] = []
         self._last_capture_slots: tuple[int, ...] = ()
+        self._capture_mode = "rendered_canvas_png"
         self._pending: tuple[str, int, tuple[int, ...]] | None = None
         self._ended = False
 
@@ -605,6 +670,11 @@ class ChampioncrossAdapter(SiteAdapter):
         if self._target_url is not None:
             self._guard.allow_initial(self._target_url)
         await page.route("**/*", self._guard)
+        try:
+            await page.add_init_script(NATIVE_CAPTURE_SCRIPT)
+        except PlaywrightError:
+            # Native capture is optional. The rendered path uses its own proof.
+            pass
 
     async def configure_run(self, page: Page, access_strategy: str) -> None:
         del page
@@ -633,6 +703,8 @@ class ChampioncrossAdapter(SiteAdapter):
         ):
             raise UnknownPageStateError("Championcross episode differs from the configured Catalog work")
         first = await self._wait_stable_snapshot(page)
+        first_body_slots = tuple(index for index in first.body_slots if index < first.seek_step)
+        await self._arm_native_capture(page, first_body_slots)
         await self._set_seek_value(page, first.seek_max)
         rewound = await self._wait_for_snapshot(
             page,
@@ -784,9 +856,19 @@ class ChampioncrossAdapter(SiteAdapter):
             captures.append(capture)
         if not captures or sum(len(capture.data) for capture in captures) > MAX_CAPTURE_BYTES:
             raise UnknownPageStateError("Championcross rendered spread exceeds its capture bound")
+        captured = tuple(captures)
+        self._capture_mode = "rendered_canvas_png"
+        if result.get("sourceNative") is True:
+            self._capture_mode = "source_canvas_png"
+            native_webp = await asyncio.to_thread(
+                encode_native_webp, captured, max_bytes=MAX_CAPTURE_BYTES
+            )
+            if native_webp:
+                captured = native_webp
+                self._capture_mode = "source_canvas_lossless_vp8l"
         self._captured_slots.extend(expected)
         self._last_capture_slots = expected
-        return tuple(captures)
+        return captured
 
     async def get_content_identity(self, page: Page) -> ContentIdentity:
         self._require_target(page)
@@ -875,7 +957,6 @@ class ChampioncrossAdapter(SiteAdapter):
             if target_value < observation.seek_min:
                 raise UnknownPageStateError("Championcross next spread would leave the observed seek range")
             transition = "body"
-        await self._set_seek_value(page, target_value)
         expected_slots: tuple[int, ...] = ()
         if transition == "body":
             next_first = observation.seek_max - target_value
@@ -884,9 +965,8 @@ class ChampioncrossAdapter(SiteAdapter):
                 index for index in range(next_first, min(next_first + next_width, len(observation.slots)))
                 if observation.slots[index].role == "body"
             )
-            if not expected_slots:
-                # Known CI/ad positions may form a complete non-body spread.
-                expected_slots = ()
+        await self._arm_native_capture(page, expected_slots)
+        await self._set_seek_value(page, target_value)
         self._pending = (transition, observation.seek_value, expected_slots)
 
     async def wait_for_change(
@@ -937,7 +1017,7 @@ class ChampioncrossAdapter(SiteAdapter):
     async def collect_debug_metadata(self, page: Page) -> dict[str, Any]:
         del page
         return {
-            "capture_mode": "rendered_canvas_png",
+            "capture_mode": self._capture_mode,
             "episode_id": self._episode_id,
             "work_id": self._proof.work_id if self._proof else None,
             "body_slot_count": len(self._layout.body_slots) if self._layout else None,
@@ -1020,6 +1100,22 @@ class ChampioncrossAdapter(SiteAdapter):
     def _require_layout(self, observation: _ViewerSnapshot) -> None:
         if self._layout is None or observation.layout_signature != self._layout.layout_signature:
             raise UnknownPageStateError("Championcross Viewer slot mapping changed during capture")
+
+    async def _arm_native_capture(self, page: Page, slots: tuple[int, ...]) -> None:
+        assert self._target_url is not None and self._proof is not None
+        if slots:
+            await require_current_public_free_episode(
+                page, episode_url=self._target_url, proof=self._proof
+            )
+        try:
+            await page.evaluate(
+                "([route, slots, byteLimit]) => "
+                "window.__championcrossNativeCapture?.arm(route, slots, byteLimit)",
+                [self._target_url, slots, MAX_CANVAS_BYTES],
+            )
+        except PlaywrightError:
+            # Missing observer/window proof means rendered capture for this group.
+            pass
 
     async def _set_seek_value(self, page: Page, value: int) -> None:
         self._raise_if_guard_failed()

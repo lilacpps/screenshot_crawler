@@ -70,3 +70,118 @@ Authority: [README.md](README.md), subordinate to `AGENTS.md` and repository des
 - The first archive audit identified the generic genre fallback in the library path. The adapter now supplies `漫画` as its default genre with explicit metadata retaining priority. The isolated CLI E2E passed again after that correction. The ZIP was filed under `library/漫画/`, with the same three verified rendered pages, successful Catalog completion and zero candidates after incremental replan. Final-run evidence is under `$env:TEMP/ccp06-final-39126020/evidence`.
 - Cumulative independent review found BLOCKING 0. Scope covers the new adapter and policy, existing CLI registry and GUI preview extension points, site configuration, corresponding tests and notes. Full pytest was not needed for the site-local implementation and additive registration changes under `docs/TEST_STRATEGY.md`. Ordinary live Viewer DOM entry and terminal movement were observed. Full live production Discovery stopped on HTTP 429. Live capture and save remain unverified.
 - The delivery branch is `feat/championcross-free`, based on `c974d5d3`.
+
+## Capture quality follow-up (2026-12-02)
+
+- The preceding implementation saved `rendered_canvas_png`. A read-only
+  draw-geometry probe on episode `9be2fa7797f29` observed two body slots whose
+  844×1200 HTML Canvas sources were drawn over 891×1267 Viewer canvases.
+  The draw used the full source rectangle and an identity transform.
+  Image response bytes and Canvas pixels were outside the probe scope.
+  The source Canvas observation does not establish a one-to-one original
+  JPEG/PNG/WebP response.
+- The site-local implementation snapshots only armed body slots after public
+  free proof. Full-source draw and rendered pixel replay must agree for
+  every slot in the active group. Verified source pixels save as lossless
+  VP8L after exact RGBA round-trip, with source PNG on encoding failure.
+  Incomplete proof uses the rendered PNG for the entire group. The runtime
+  derives dimensions from each draw.
+- Normal Viewer entry also emitted a current-episode same-origin read
+  telemetry POST. Its observed request class is aborted before dispatch
+  without marking the Viewer failed. Other episode writes stay fatal.
+- All Championcross Unit and browser Integration files, Core feature tests,
+  and packaging tests ran with `pytest -q -rs` and an isolated short temp
+  root. **145 passed, 0 skipped**. Synthetic tests covered exact source
+  pixels, mutable source reuse, whole-spread PNG fallback, VP8L Manifest
+  and ZIP output, and the read telemetry guard. Changed-path Ruff passed
+  and the global run reported the same two baseline ComicFUZ diagnostics.
+  Live native save and original response-byte provenance remain unverified.
+
+## Original JPEG feasibility (2026-12-02)
+
+- Two normal shared Chrome/CDP loads of public free episode `9be2fa7797f29`
+  returned HTTP 200 with exact free proof. The metadata probe matched image
+  elements used upstream of the body Canvas to successful `image/jpeg`
+  responses. It read response headers and draw geometry only. Request URLs,
+  image bodies, Canvas pixels, and screenshots were not retained.
+- In the geometry pass, the first three observed body slots used equal-size
+  211×300 source and destination rectangles from 844×1200 JPEG images.
+  Most draws moved the rectangle to a different position. None of the
+  sampled rectangles was fully 8px-aligned. The observer accumulated draw
+  history per Canvas, so its draw and URL counts do not prove individual page
+  cardinality. The JPEG sampling factors were not inspected.
+- The observed layout does not qualify for direct JPEG passthrough or the
+  repository's whole-MCU coefficient permutation. Keep saving the verified
+  844×1200 source Canvas as lossless WebP for this profile, using the existing
+  native PNG and rendered PNG fallbacks. No production changes were needed
+  for this investigation. Original-image or live capture/save verification
+  on other episodes remains open. Test suites were not rerun for the
+  documentation-only follow-up.
+
+## Discovery pacing and Batch verification follow-up (2026-12-02)
+
+- The previous 429 occurred within one Work, on range `/4`. Before this
+  follow-up Championcross used a 5s inter-Work delay in `crawler.yaml` and a
+  separate 2.5s adapter delay before each range GET. Hanayume uses 10s / 2.5s,
+  Younganimal 5s / 3s. The follow-up matches Hanayume's 10s inter-Work
+  setting and Younganimal's 3s per-range wait. Page turns remain 1.5s and
+  Batch candidate intervals remain 5s, matching both adapters.
+- Verification uses the canonical Work for episode `9be2fa7797f29` and a
+  dedicated Watchlist and Catalog. Live scope covers full Discovery, Batch
+  planning, and supported free Viewer navigation without image readback or
+  saves, limited to two episodes. The CLI Batch archive and Catalog completion
+  path uses three synthetic episodes. The AccessGuard stops the live run on
+  a new access restriction.
+- Live CLI Full Discovery with the proposed 3s delay set in the verification
+  process exhausted the listing and committed 190 sources. The Work root and
+  ranges `/1`–`/7` each returned HTTP 200, including the former `/4` stop.
+  Actual request-start intervals were 4.85–7.10s, including the page load
+  and validation. Access counts were 10 free, 1 paid, 179 unknown and no
+  confirmed quota in this Work. The isolated Batch Plan selected 10 direct
+  free sources. Its read-only Viewer sample is `9be2fa7797f29` and
+  `39dbff981cfce`. A single-Work run does not exercise the inter-Work setting.
+- First read-only Viewer verification reproduced an RTL layout rejection on
+  the supplied episode before body readback. Both episodes exposed the
+  required horizontal RTL spread markers and additional ordinary UI flags.
+  The second also exposed the previous-episode flag. After passing those
+  exact flags in a diagnostic run, both Viewers stopped on an unexpected
+  write. The supplied episode emitted a same-origin main-frame fetch POST
+  to the exact current episode's `/readCompleted` path after its body slots.
+  This request was aborted before dispatch. Production changes are scoped to
+  the observed mode flags and that exact read-completion request class.
+- The next read-only run reached the last-body/CI spread, where the public
+  seek and slot order were correct, but the root acquired `mode-ci-page` and
+  `mode-pr-page`. A bounded tail check of both free episodes additionally
+  observed `mode-lastad-page` on the prelast-ad spread and a true END marker
+  at the minimum seek. The compatibility change accepts these exact root
+  flags and retains independent wrapper, geometry, body sequence, and END
+  proofs.
+- The final Viewer recheck used the patched production parser and navigation
+  for both planned free sources. Episode `9be2fa7797f29` visited all 12 body
+  slots and `39dbff981cfce` visited all 8, both reaching the verified END in
+  desktop spread mode. The probe accounted for each slot using body identity
+  and fresh free proof and disabled native pixel snapshots. It did not call
+  the capture method or package real images. Batch archive verification on
+  the real site remains unverified under the runbook's authorization rule.
+  The isolated live Catalog and Viewer summary are under
+  `output/championcross_experiment/pacing-mx5ub7dn/live`.
+- Independent pacing review passed with BLOCKING 0. The reviewer ran 28
+  runtime, pacing, CLI/GUI, and browser integration checks with zero skips.
+  `note/00_core.md` and the Championcross site notes describe the separate
+  inter-Work and range waits.
+- The Lead's affected suites passed 79 Discovery, registration, settings and
+  policy tests, and 92 Viewer, Core and packaging tests before the last
+  supplemental mode change. Both runs had zero skips. The full suite was
+  outside the selected scope for Championcross-local logic and scalar config.
+- Independent Viewer reviews reported BLOCKING 0. Four focused cases verified
+  witnessed and unexpected root modes and the exact telemetry abort paths.
+  The final three late flags and the body/CI transition were rechecked in
+  two focused cases. Both review runs had zero skips. Scoped Ruff passed.
+- The isolated synthetic CLI run discovered 32 sources and planned 29 direct
+  free candidates, with one quota, one paid, and one unknown source skipped.
+  `batch run --limit 3` reached END on the three latest eligible fixture
+  episodes. Catalog had three completed Items and three present Artifacts.
+  All three ZIPs passed CRC checks and contained three VP8L WebP pages each.
+  The fixture initially served the oldest candidate URLs, and was corrected
+  to match the actual latest-first plan. The successful output and metrics
+  are under `output/championcross_experiment/pacing-mx5ub7dn/synthetic-final`.

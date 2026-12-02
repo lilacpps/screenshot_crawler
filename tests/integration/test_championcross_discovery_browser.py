@@ -356,6 +356,46 @@ async def test_discovery_waits_for_settled_authenticated_mirror(browser_page, mo
     assert len(records) == TOTAL
 
 
+async def test_discovery_paces_each_in_work_range_navigation(browser_page, monkeypatch) -> None:
+    await _install_routes(browser_page)
+    await _use_fixture_transport(monkeypatch)
+
+    events: list[tuple[str, str | int]] = []
+    original_navigate = championcross_discovery._navigate_document
+
+    async def record_wait(milliseconds: int) -> None:
+        events.append(("wait", milliseconds))
+
+    async def record_navigation(page, request_guard, url: str) -> None:
+        events.append(("navigate", url))
+        await original_navigate(page, request_guard, url)
+
+    monkeypatch.setattr(browser_page, "wait_for_timeout", record_wait)
+    monkeypatch.setattr(championcross_discovery, "_navigate_document", record_navigation)
+
+    records = [
+        record
+        async for record in ChampioncrossDiscoveryAdapter().iter_records(
+            browser_page, _target(), "full"
+        )
+    ]
+
+    paced_navigation_events = [
+        event
+        for event in events
+        if event[0] == "navigate"
+        or event == ("wait", championcross_discovery.RANGE_PACING_MS)
+    ]
+    assert len(records) == TOTAL
+    assert paced_navigation_events == [
+        ("navigate", f"{BASE}/series/{WORK_ID}"),
+        ("wait", 3_000),
+        ("navigate", f"{BASE}/series/{WORK_ID}/1"),
+        ("wait", 3_000),
+        ("navigate", f"{BASE}/series/{WORK_ID}/2"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("status_path", "status_code", "challenge_marker"),
     [

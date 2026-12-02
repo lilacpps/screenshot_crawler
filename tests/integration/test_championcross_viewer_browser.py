@@ -5,6 +5,7 @@ import zipfile
 from datetime import datetime
 
 import pytest
+from PIL import Image
 from playwright.async_api import Error as PlaywrightError
 
 from screenshot_crawler.batch import (
@@ -46,6 +47,7 @@ NOW = datetime(2026, 11, 22, 12, 0, tzinfo=JST)
 def _fixture_html(
     *, presentation: str = "spread", initial_value: int | None = None,
     page_roles: list[str] | None = None, terminal: bool = True,
+    native_source: bool = False, overlay_slot: int | None = None,
 ) -> str:
     page_roles = page_roles or ["top-pr", "body", "body", "body", "ci", "pr", "good", "last"]
     max_value = 2 * ((len(page_roles) - 1) // 2) + 1 if presentation == "spread" else len(page_roles)
@@ -116,9 +118,28 @@ def _fixture_html(
       const canvas = document.createElement('canvas');
       canvas.width = 32; canvas.height = 48;
       const context = canvas.getContext('2d');
-      context.fillStyle = ['#e14a51','#4389ce','#32a271'][Math.max(0,index-1)%3];
-      context.fillRect(0,0,32,48);
       page.appendChild(canvas);
+      const color = ['#e14a51','#4389ce','#32a271'][Math.max(0,index-1)%3];
+      if ({str(native_source).lower()}) {{
+        const source = document.createElement('canvas');
+        source.width = 16; source.height = 24;
+        const pixels = source.getContext('2d');
+        pixels.fillStyle = color;
+        pixels.fillRect(0,0,16,24);
+        pixels.fillStyle = '#151e2b';
+        pixels.fillRect(0,0,2,2);
+        context.drawImage(source,0,0,16,24,0,0,32,48.5);
+        // The renderer can change its work Canvas immediately after drawing.
+        pixels.fillStyle = 'white';
+        pixels.fillRect(0,0,16,24);
+        if (index === {json.dumps(overlay_slot)}) {{
+          context.fillStyle = 'black';
+          context.fillRect(0,0,4,4);
+        }}
+      }} else {{
+        context.fillStyle = color;
+        context.fillRect(0,0,32,48);
+      }}
       page.classList.add('mode-loaded','mode-rendered');
     }};
     const update = () => {{
@@ -141,11 +162,11 @@ def _fixture_html(
 
 async def _install_document_route(
     browser_context, monkeypatch, *, presentation="spread", initial_value=None, page_roles=None,
-    terminal=True,
+    terminal=True, native_source=False, overlay_slot=None,
 ):
     body = _fixture_html(
         presentation=presentation, initial_value=initial_value, page_roles=page_roles,
-        terminal=terminal,
+        terminal=terminal, native_source=native_source, overlay_slot=overlay_slot,
     )
 
     async def serve(route):
@@ -307,11 +328,104 @@ async def test_spread_rewinds_captures_body_png_in_order_and_requires_end(
     assert debug["end_verified"] is True
 
 
-async def test_core_runner_writes_verified_rendered_png_pages_only(
-    browser_context, browser_page, monkeypatch, tmp_path
+async def test_observed_viewer_feature_modes_do_not_change_rtl_layout_proof(
+    browser_context, browser_page, monkeypatch
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
-    await _install_document_route(browser_context, monkeypatch)
+    adapter = await _prepare_fixture(browser_context, browser_page, monkeypatch)
+    witnessed_modes = [
+        "mode-app-link-comimaga",
+        "mode-disable-toc",
+        "mode-glimpse-bottom",
+        "mode-has-first-ep",
+        "mode-has-good-page",
+        "mode-has-next-ep",
+        "mode-has-pr",
+        "mode-has-prev-ep",
+        "mode-lang-ja",
+        "mode-lastad-page",
+        "mode-nav-open",
+        "mode-no-toc",
+        "mode-prelast-ad",
+        "mode-skip-next-confirm",
+        "mode-top-pr-page",
+        "mode-use-glimpse-bottom",
+        "mode-vh-change",
+    ]
+    await browser_page.locator(".-cv").evaluate(
+        "(root, modes) => root.classList.add(...modes)", witnessed_modes
+    )
+
+    await adapter.initialize(browser_page)
+    await browser_page.locator(".-cv").evaluate(
+        "root => root.classList.add('mode-has-comic-info')"
+    )
+
+    assert await adapter.detect_state(browser_page) is PageState.CONTENT
+
+
+async def test_body_and_comic_info_spread_accepts_observed_late_modes(
+    browser_context, browser_page, monkeypatch
+):
+    await browser_page.set_viewport_size({"width": 800, "height": 600})
+    adapter = await _prepare_fixture(
+        browser_context,
+        browser_page,
+        monkeypatch,
+        page_roles=["top-pr", "body", "body", "body", "body", "ci", "pr", "good", "last"],
+    )
+    await adapter.initialize(browser_page)
+    first = await adapter.get_content_identity(browser_page)
+    await adapter.capture_page(browser_page)
+    await adapter.go_next(browser_page)
+    await adapter.wait_for_change(browser_page, first)
+    second = await adapter.get_content_identity(browser_page)
+    await adapter.capture_page(browser_page)
+    await browser_page.locator(".-cv").evaluate(
+        "root => root.classList.add('mode-ci-page', 'mode-pr-page')"
+    )
+
+    await adapter.go_next(browser_page)
+    await adapter.wait_for_change(browser_page, second)
+
+    assert await adapter.detect_state(browser_page) is PageState.CONTENT
+    assert (await adapter.get_content_identity(browser_page)).page_id == "4"
+
+
+@pytest.mark.parametrize("unwitnessed_mode", ["mode-dir-ltr", "mode-unknown-layout"])
+async def test_unwitnessed_or_opposite_viewer_mode_stops(
+    browser_context, browser_page, monkeypatch, unwitnessed_mode
+):
+    await browser_page.set_viewport_size({"width": 800, "height": 600})
+    adapter = await _prepare_fixture(browser_context, browser_page, monkeypatch)
+    await browser_page.locator(".-cv").evaluate(
+        "(root, mode) => root.classList.add(mode)", unwitnessed_mode
+    )
+
+    with pytest.raises(UnknownPageStateError, match="witnessed RTL layout"):
+        await adapter.initialize(browser_page)
+
+
+@pytest.mark.parametrize(
+    ("native_source", "overlay_slot", "encoder_unavailable", "expected_modes"),
+    [
+        (False, None, False, ("rendered_canvas_png",) * 3),
+        (True, None, False, ("source_canvas_lossless_vp8l",) * 3),
+        (True, 3, False, ("source_canvas_lossless_vp8l",) + ("rendered_canvas_png",) * 2),
+        (True, None, True, ("source_canvas_png",) * 3),
+    ],
+    ids=("no-draw-proof", "native-webp", "whole-spread-fallback", "native-png"),
+)
+async def test_core_runner_records_capture_provenance_and_exact_pixels(
+    browser_context, browser_page, monkeypatch, tmp_path,
+    native_source, overlay_slot, encoder_unavailable, expected_modes,
+):
+    await browser_page.set_viewport_size({"width": 800, "height": 600})
+    await _install_document_route(
+        browser_context, monkeypatch, native_source=native_source, overlay_slot=overlay_slot
+    )
+    if encoder_unavailable:
+        monkeypatch.setattr(championcross_adapter, "encode_native_webp", lambda *a, **k: None)
     adapter = ChampioncrossAdapter()
     output_dir = tmp_path / "championcross-run"
     result = await CrawlerRunner(
@@ -334,20 +448,34 @@ async def test_core_runner_writes_verified_rendered_png_pages_only(
     assert manifest["source_url"] == EPISODE_URL
     assert [page["sequence"] for page in manifest["pages"]] == [1, 2, 3]
     assert [page["identity"]["page_id"] for page in manifest["pages"]] == ["1", "2,3", "2,3"]
-    assert {(page["mime_type"], page["file_extension"]) for page in manifest["pages"]} == {
-        ("image/png", ".png")
-    }
-    assert all(
-        (output_dir / page["file"]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
-        for page in manifest["pages"]
-    )
+    colors = [(225, 74, 81), (67, 137, 206), (50, 162, 113)]
+    for page, capture_mode, color in zip(manifest["pages"], expected_modes, colors, strict=True):
+        assert page["metadata"]["capture_mode"] == capture_mode
+        path = output_dir / page["file"]
+        if capture_mode == "source_canvas_lossless_vp8l":
+            assert (page["mime_type"], path.suffix) == ("image/webp", ".webp")
+            assert path.read_bytes()[8:16] == b"WEBPVP8L"
+        else:
+            assert (page["mime_type"], path.suffix) == ("image/png", ".png")
+        rendered = capture_mode == "rendered_canvas_png"
+        dimensions = (32, 48) if rendered else (16, 24)
+        assert (page["width"], page["height"]) == dimensions
+        with Image.open(path) as image:
+            assert image.size == dimensions
+            rgb = image.convert("RGB")
+            if rendered:
+                assert rgb.getpixel((8, 12)) == color
+            else:
+                expected_pixels = Image.new("RGB", dimensions, color)
+                expected_pixels.paste((21, 30, 43), (0, 0, 2, 2))
+                assert rgb.tobytes() == expected_pixels.tobytes()
 
 
 async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
     browser_context, browser_page, monkeypatch, tmp_path
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
-    await _install_document_route(browser_context, monkeypatch)
+    await _install_document_route(browser_context, monkeypatch, native_source=True)
     catalog, executor, plan, sources = _make_batch(tmp_path)
 
     assert len(plan.candidates) == 1
@@ -385,7 +513,9 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
     with zipfile.ZipFile(result.archive_path) as archive:
         names = archive.namelist()
         assert len(names) == 3
-        assert all(name.endswith(".png") for name in names)
+        assert archive.testzip() is None
+        assert all(name.endswith(".webp") for name in names)
+        assert all(archive.read(name)[8:16] == b"WEBPVP8L" for name in names)
 
 
 async def test_batch_without_verified_end_keeps_item_pending_and_unpackaged(
@@ -548,22 +678,29 @@ async def test_nonselected_episode_navigation_is_blocked(browser_context, browse
         await adapter.detect_state(browser_page)
 
 
-async def test_missions_telemetry_is_aborted_but_other_writes_are_fatal(
+async def test_reader_telemetry_is_aborted_but_other_episode_writes_are_fatal(
     browser_context, browser_page, monkeypatch
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
     adapter = await _prepare_fixture(browser_context, browser_page, monkeypatch)
     await adapter.initialize(browser_page)
-    await browser_page.evaluate(
-        """async () => {
-          try { await fetch('/api/missions', {method:'POST', body:'fixture'}); }
-          catch (_) { /* request guard intentionally aborted before dispatch */ }
-        }"""
-    )
+    await browser_context.route(f"{BASE}/api/**", lambda route: route.fulfill(status=200))
+    for path in (
+        "/api/missions",
+        f"/api/episodes/{EPISODE_ID}/read?reader=fixture",
+        f"/api/episodes/{EPISODE_ID}/readCompleted",
+    ):
+        assert await browser_page.evaluate(
+            """async (path) => {
+              try { await fetch(path, {method:'POST'}); return 'sent'; }
+              catch (_) { return 'aborted'; }
+            }""",
+            path,
+        ) == "aborted"
     assert await adapter.detect_state(browser_page) is PageState.CONTENT
     await browser_page.evaluate(
         """async () => {
-          try { await fetch('/api/episode/action', {method:'POST', body:'fixture'}); }
+          try { await fetch('/api/episodes/4c540e7f913c1/readCompleted', {method:'POST'}); }
           catch (_) { /* all other first-party writes fail closed */ }
         }"""
     )

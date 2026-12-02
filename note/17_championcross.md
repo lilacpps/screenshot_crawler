@@ -2,7 +2,7 @@
 
 **Current implementation snapshot — Discovery (Phase 02), Viewer (Phase 03), free-only Batch (Phase 04), and registration/preview wiring (Phase 05).**
 Discovery code is in `discovery.py`; same-document free proof is in `access.py`;
-rendered Viewer capture is in `adapter.py`, and URL registration is in
+Viewer capture is in `adapter.py` and `native_capture.py`, and URL registration is in
 `discovery.py`, all under
 `src/screenshot_crawler/site_adapters/championcross/`. Batch policy is in
 `site_policies/championcross.py`; CLI registries, `crawler.yaml` defaults,
@@ -76,13 +76,15 @@ All listed rows have `available=True`, which records listing presence and does
 not grant permission for Batch. No `free_until`, grant expiry, or entitlement
 is inferred from listing metadata.
 
-## Viewer and rendered capture
+## Viewer and capture
 
 - `ChampioncrossAdapter.resolve_initial_navigation_url` accepts an exact
   canonical episode URL. It blocks redirects, all unplanned main-frame
-  navigations, and Championcross non-GET requests. The one observed
-  `POST /api/missions` is always aborted before dispatch and is exempt from the
-  fatal request flag only when it is a non-navigation request.
+  navigations, and Championcross non-GET requests. The observed non-navigation
+  `POST /api/missions` and the current episode's same-origin main-frame fetch
+  `POST /api/episodes/<id>/read` and `/api/episodes/<id>/readCompleted` are
+  aborted before dispatch without raising a fatal flag. Other writes fail
+  closed.
 - Reader initialization waits for a bounded stable same-document proof:
   canonical episode URL, `header#xHeader[data-series-hash]`, unique
   `a.ep-h-main-h-series` work URL, Viewer `data-series-id`, and the current
@@ -99,7 +101,12 @@ is inferred from listing metadata.
 - The observed horizontal RTL desktop spread has root modes
   `mode-h mode-dir-rtl mode-nav-dir-rtl mode-spread mode-pc`; the narrow
   observed layout is `mode-single mode-sp mode-h mode-dir-rtl
-  mode-nav-dir-rtl`. The adapter accepts only these two families. It derives
+  mode-nav-dir-rtl`. The adapter accepts only these two horizontal RTL
+  presentation families. Exact public UI flags observed on the same Viewer,
+  including `mode-has-pr`, `mode-has-comic-info`, `mode-has-prev-ep`,
+  `mode-ci-page`, `mode-pr-page`, and `mode-lastad-page`, do not change the
+  layout signature; unknown or opposite-direction modes remain
+  rejected. It derives
   page count from direct `.-cv-pages > .-cv-page` children and validates the
   public seek control: `min=1`, spread `step=2` and
   `max=2*((N-1)//2)+1`, single `step=1` and `max=N`. The current counter must be
@@ -117,13 +124,23 @@ is inferred from listing metadata.
   slot(s), advances by the observed step, then seeks to the minimum only after
   all body slots are captured. END requires the same Work/Episode, fresh free
   proof, `mode-last-page`, minimum seek, and exact last active slot group.
-- Capture uses synchronous `canvas.toDataURL('image/png')` on active rendered
-  canvases and checks the same DOM nodes, seek, counter, and dimensions before
-  and after readback. Tainted/unreadable canvases, duplicate canvases, changed
-  state, gaps, or out-of-order slots stop with `UnknownPageStateError`. There
-  is no Locator screenshot fallback, original-image fetch, or source-native
-  claim. Output provenance is `rendered_canvas_png`, PNG bytes and intrinsic
-  dimensions; no resize or format conversion is performed.
+- The native observer arms at most two expected body slots after the
+  same-document free proof. It snapshots a bounded full-page 2D Canvas
+  source during a matching draw and releases the group at capture or rearm.
+  Every slot must have an opaque sRGB source snapshot. Replaying each draw
+  with the recorded destination dimensions and smoothing must reproduce the
+  current rendered Canvas pixels exactly. Prepainted pages without a
+  qualifying draw, different composition and ambiguous groups use the
+  rendered fallback.
+- Verified source pixels keep their source dimensions. Python encodes the
+  group as VP8L and compares decoded RGBA byte for byte. Output provenance
+  is `source_canvas_lossless_vp8l`, or `source_canvas_png` when verified
+  source PNGs are kept. Original response-byte provenance remains unverified.
+- Rendered fallback reads the active origin-clean Canvas as PNG. Capture
+  checks the same DOM nodes, seek, counter, and dimensions before and after
+  readback. Tainted/unreadable rendered canvases, duplicate canvases, changed
+  state, gaps, or out-of-order slots stop with `UnknownPageStateError`.
+  Rendered fallback is marked `rendered_canvas_png` in the manifest.
 - Any unexpected episode/work drift raises an error from context/state checks;
   the adapter does not return `NEXT_CONTENT` to let Runner package an earlier
   episode as successful. It never visits another episode to validate the
@@ -142,10 +159,13 @@ quota selection, or grant-only flow. Unavailable sources are excluded before
 mode evaluation.
 
 The CLI manual Viewer, Batch Viewer, Discovery, and Batch policy registries
-include Championcross. Runtime defaults are 5,000 ms between Discovery
+include Championcross. Runtime defaults are 10,000 ms between Discovery
 targets, 1,500 ms between Viewer turns, and 5,000 ms between Batch candidates;
-HTTP 403/429, challenge, and CAPTCHA stops are enabled. No shared Batch or
-Core behavior was changed. The adapter supplies `genre="漫画"` as an output
+HTTP 403/429, challenge, and CAPTCHA stops are enabled. Within each Work,
+Discovery waits 3,000 ms before every numeric range navigation, including the
+first range after the canonical Work page. This site-local interval matches
+Younganimal's in-listing gap; the target delay matches Hanayume's setting. No
+shared Batch or Core behavior was changed. The adapter supplies `genre="漫画"` as an output
 metadata fallback for the manga library folder; existing explicit
 Catalog/request metadata precedence remains in the packager.
 
@@ -217,6 +237,34 @@ history, or protected source was read or saved.
   The first row could be a placeholder before hydration, so production waits for
   a bounded stable snapshot. No Viewer canvas pixels, screenshots, or source
   image data were read during these probes.
+- Two free episode Viewers exposed stable horizontal RTL presentation and a
+  bounded set of root UI flags. On `9be2fa7797f29`, the Viewer emitted a
+  same-origin main-frame `POST /api/episodes/<current-id>/readCompleted` fetch
+  after body slots rendered. The request was aborted before dispatch; no
+  access or charge action was taken. Other write shapes remain fatal.
+- A guarded production-navigation check initialized the real adapter and
+  reached verified END on episode `9be2fa7797f29` with 12 body slots and
+  episode `39dbff981cfce` with 8 body slots. The harness substituted slot and
+  identity proof for capture and suppressed pixel snapshots; it read and saved
+  no real pixels.
+- A follow-up draw-metadata probe of `9be2fa7797f29` observed an 844×1200
+  source Canvas drawn to an 891×1267 Viewer Canvas. Both the first body and
+  a prefetched body slot showed a full-source draw with identity transform.
+  Source and destination sizes are checked at runtime. The probe recorded
+  draw types and geometry without reading image bodies or Canvas pixels.
+- A subsequent metadata-only probe on the same free episode matched upstream
+  image elements to ordinary `image/jpeg` responses. The first three observed
+  body slots drew 211×300 rectangles from 844×1200 images without scaling.
+  The draw history included position changes, and no sampled rectangle was
+  fully aligned to an 8px grid. The JPEG responses are inputs to the page
+  composition. The observed geometry rules out direct passthrough and the
+  existing whole-MCU coefficient permutation for this sample. Source-native
+  capture starts at the assembled 844×1200 Canvas. JPEG sampling factors,
+  live saved pixels, and other episode profiles remain unverified.
+- Synthetic Viewer and Batch fixtures exercise native VP8L output, exact
+  pixels despite reuse of the source Canvas, the whole-group rendered
+  fallback on a composition mismatch, native PNG when the encoder is
+  unavailable, and Manifest and ZIP format metadata.
 - For one desktop Viewer, `.-cv-pages` had 20 wrappers, seek range 1–19 with
   step 2, and an even two-slot terminal spread (`mode-good`, `mode-last`). A
   second desktop Viewer had 59 wrappers, max 59, step 2, and a lone `mode-last`

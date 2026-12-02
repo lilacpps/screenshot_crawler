@@ -3,7 +3,8 @@
 This package implements **Phase 02 Discovery, Phase 03 Viewer, and Phase 04
 free-only Batch**. Discovery reads and verifies all public episode ranges
 before yielding records. The Viewer accepts only an episode with fresh
-same-document public free proof and captures ordinary rendered canvas PNGs.
+same-document public free proof. It prefers verified source Canvas pixels and
+uses rendered Canvas PNG when source evidence is unavailable.
 Batch selects only available `free` sources and uses the existing direct
 runner, packager, and Catalog completion path. CLI registries, runtime
 defaults, URL registration, and complete-list preview are connected through the
@@ -77,8 +78,12 @@ operation.
   an access dialog. The exact public free proof and those gate checks are
   repeated immediately before each capture and before accepting END.
 - Only the observed horizontal RTL desktop spread (`mode-spread.mode-pc`) and
-  narrow single-page (`mode-single.mode-sp`) layouts are accepted. The adapter
-  derives the number of page wrappers, seek `max`, and active physical indices
+  narrow single-page (`mode-single.mode-sp`) layouts are accepted. Known
+  observed root UI flags such as `mode-has-pr`, `mode-ci-page`,
+  `mode-pr-page`, and `mode-lastad-page` are allowed but do not affect the
+  layout proof;
+  unknown flags or opposite-direction markers fail closed. The adapter derives
+  the number of page wrappers, seek `max`, and active physical indices
   from the current document. Spread step is 2, single-page step is 1; the page
   counter and visible wrapper group must agree with the seek position. A spread
   is ordered from its right wrapper to its left wrapper. The top `mode-top-pr`
@@ -91,17 +96,26 @@ operation.
   observed seek step. After all body slots are captured, it seeks to the
   observed minimum and accepts END only when `mode-last-page`, the exact active
   terminal wrapper group, and complete body coverage agree.
-- Capture reads the current origin-clean rendered canvas with
-  `canvas.toDataURL('image/png')`, validates the PNG signature and dimensions,
-  and fails on a tainted, unreadable, duplicate, or changed canvas. It has no
-  screenshot fallback and makes no source-image or DRM inspection. Manifest
-  provenance is `rendered_canvas_png`; original/source resolution is not
-  claimed. Unexpected work/episode drift or main-frame navigation raises an
-  error instead of returning `NEXT_CONTENT`.
-- The observed `POST /api/missions` telemetry request is aborted before
-  dispatch only when it is a non-navigation request. All other
-  Championcross non-GET requests and unplanned top-level navigations are
-  blocked.
+- For the first or next expected body group, a bounded observer snapshots a
+  matching Canvas source at draw time after fresh public free proof. Source
+  evidence requires a full-source origin-clean sRGB draw and exact pixel
+  equality when the snapshot is replayed onto a Canvas with the display
+  dimensions and draw settings. The entire group must pass. Source pixels
+  are encoded at the source dimensions as lossless VP8L with a decoded RGBA
+  round-trip check. Manifest provenance is `source_canvas_lossless_vp8l`.
+  Verified source PNGs use `source_canvas_png` if WebP encoding fails.
+- In the observed episode `9be2fa7797f29`, the 844×1200 source Canvas is
+  composed from repositioned 211×300 rectangles cut from JPEG inputs.
+  This geometry does not qualify for whole-MCU lossless JPEG permutation.
+- Unavailable or ambiguous source evidence uses the independently verified
+  origin-clean rendered group with `rendered_canvas_png` provenance. A
+  tainted, unreadable, duplicate, or changed rendered Canvas stops capture.
+  The observer uses ordinary Canvas readback and the Viewer guards keep the
+  Work, episode and page bound to the captured group.
+- The observed non-navigation `POST /api/missions` and current episode's
+  same-origin main-frame fetch `POST /api/episodes/<id>/read` and
+  `/api/episodes/<id>/readCompleted` are aborted before dispatch. Unexpected
+  writes, redirects and top-level navigations stop the Viewer.
 
 ## Free-only Batch policy
 
@@ -113,9 +127,13 @@ eligible. Quota is retained only as a display-only pending classification;
 the policy exposes no resource passes, grant-only flow, or quota path.
 
 The CLI manual and Batch adapter registries, Discovery registry, and Batch
-policy registry include Championcross. `crawler.yaml` uses a 5 s delay between
+policy registry include Championcross. `crawler.yaml` uses a 10 s delay between
 Discovery targets, 1.5 s between Viewer turns, and 5 s between Batch
-candidates, with 403, 429, challenge, and CAPTCHA stops enabled.
+candidates, with 403, 429, challenge, and CAPTCHA stops enabled. Within each
+Work, Discovery waits 3 s before every numeric range navigation, including the
+first range after the canonical Work page. This separate site-local gap follows
+the neighboring Younganimal Discovery interval; the target delay matches
+Hanayume's runtime setting.
 The adapter supplies `genre="漫画"` as output metadata fallback so archives
 use the manga library folder; existing explicit Catalog/request metadata
 continues to take precedence through the packager.
@@ -169,6 +187,11 @@ exclusion, Full and Incremental Discovery through the CLI path, one direct
 eligible free source with quota skipped, and three verified PNG captures. The
 run reached END, produced a ZIP and Catalog Artifact, then replanned to zero
 candidates. The Lead's affected suite passed 938 tests with no skips.
+
+A guarded production-navigation check reached verified END on episodes
+`9be2fa7797f29` (12 body slots) and `39dbff981cfce` (8 body slots). Its
+harness substituted slot/identity proof for capture and suppressed pixel
+snapshots; live pixel capture and saving remain unverified.
 
 Live public metadata and Viewer structure observations are recorded in
 [`note/17_championcross.md`](../../../../note/17_championcross.md). Synthetic

@@ -3743,8 +3743,8 @@ siteを切り替えても状態を引き継ぎ、同一Work内の別key・full/i
 状態はjob/commandを跨いで保持しない。GUIは200ms以下に分割して既存checkpointを確認し、
 待機中の停止要求では次targetへ接続しない。CLIは`discover --crawler-config PATH`
 （既定`crawler.yaml`）、GUIは既存`runtime_path`を使用する。0は明示無効、不正値は接続前に失敗。
-同梱YAMLのDiscovery待機はHanayumeが10000ms、HERO'S WEBとYounganimalが5000ms、他は3000ms。
-Magapokeの同梱設定はページ送りが1500ms、Batchの候補間が6000ms。Adapter内の一覧ページ間待機は独立している。
+同梱YAMLのDiscovery待機はHanayumeとChampioncrossが10000ms、HERO'S WEBとYounganimalが5000ms、他は3000ms。
+Magapokeの同梱設定はページ送りが1500ms、Batchの候補間が6000ms。Adapter内の一覧ページ間待機は独立しており、Championcrossは数値range遷移ごとに3000ms待つ。
 fake sleepによるCLI/GUI workerの順序・回数・失敗継続・停止を検証し、実サイト時間計測は未実施。
 2026-11-13の関連Unitは218件と全site YAML設定確認1件が通過し、GUI入力・Jump+/Manga ONE
 Discoveryのlocal Integrationは29件通過（skipなし）。既存のroot YAML固定値testは変更前から
@@ -4393,9 +4393,10 @@ behavior, final audit paths and verification limits are in
 Championcross is wired into the existing manual Viewer, Batch Viewer,
 Discovery, and Batch policy CLI registries. Its policy admits only available
 free rows through direct access and exposes no quota/resource or grant-only
-passes. `crawler.yaml` sets 5 s between Discovery targets, 1.5 s between Viewer
+passes. `crawler.yaml` sets 10 s between Discovery targets, 1.5 s between Viewer
 turns, and 5 s between Batch candidates, with all configured access stop flags
-enabled. The existing URL registration flow accepts canonical Work URLs and
+enabled. Championcross Discovery also waits 3 s before each in-Work numeric
+range navigation. The existing URL registration flow accepts canonical Work URLs and
 requires explicit guarded one-document evidence to convert an episode URL to
 its Work URL; scripts remain disabled and the exact header Work identity/link
 must agree. `registration/draft.PREVIEW_SITES` includes Championcross, allowing
