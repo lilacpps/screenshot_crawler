@@ -23,12 +23,13 @@ def _episode_id(position: int) -> str:
 def _row(
     position: int, *, label: str | None = None, access_drift: str | None = None
 ) -> str:
-    default = {1: "無料", 2: "今なら無料", 3: "quota", 4: "paid"}.get(position, "無料")
+    default = {1: "無料", 2: "今なら無料", 3: "quota", 4: "paid", 5: "member"}.get(position, "無料")
     observed = default if label is None else label
     if observed == "無料":
         access = '<span class="series-eplist-item-access-text mode-free" data-e2e="eliFreeBadge">無料</span>'
-    elif observed == "今なら無料":
-        access = '<span class="series-eplist-item-access-text mode-free">今なら無料</span>'
+    elif observed in {"今なら無料", "member"}:
+        marker = "eliMemFreeBadge" if observed == "member" else "eliFreeBadge"
+        access = f'<span class="series-eplist-item-access-text mode-free" data-e2e="{marker}">今なら無料</span>'
     elif observed == "quota":
         access = '<svg class="series-eplist-item-access-icon" data-e2e="eliWfIcon"></svg><svg class="series-eplist-item-access-icon" data-e2e="eliIfIcon"></svg>'
     elif observed == "paid":
@@ -53,6 +54,8 @@ def _row(
 
 
 def _mirror_row(position: int, *, identity_position: int | None = None) -> str:
+    if position == 5 and identity_position is None:
+        return _row(position)
     episode_position = position if identity_position is None else identity_position
     return f'''<div class="series-eplist-item" data-e2e="eli">
       <a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/{_episode_id(episode_position)}">
@@ -241,11 +244,12 @@ async def test_discovery_buffers_ranges_and_preserves_global_positions(browser_p
     modes_by_position = {
         record.source.global_display_position: record.source.access_mode for record in records
     }
-    assert [modes_by_position[position] for position in range(1, 5)] == [
+    assert [modes_by_position[position] for position in range(1, 6)] == [
         "free",
-        "unknown",
+        "free",
         "quota",
         "paid",
+        "free",
     ]
     assert records[-1].source.external_id == f"{WORK_ID}:{_episode_id(1)}"
     assert adapter.complete_listing_inventory is not None
@@ -288,6 +292,9 @@ async def test_anonymous_visible_public_listing_ignores_empty_user_mirror(browse
     records = [record async for record in adapter.iter_records(browser_page, _target(), "full")]
 
     assert len(records) == TOTAL
+    modes = {record.source.global_display_position: record.source.access_mode for record in records}
+    assert modes[2] == "free"
+    assert modes[5] == "unknown"
 
 
 async def test_exact_missions_telemetry_post_is_aborted_without_stopping_listing(browser_page, monkeypatch) -> None:

@@ -61,6 +61,12 @@ MAX_LISTING_ROWS = MAX_RANGE_PAGES * RANGE_PAGE_SIZE
 LATEST_LABEL = "最新話から"
 STABILITY_INTERVAL_MS = 250
 MISSIONS_TELEMETRY_PATH = "/api/missions"
+CAMPAIGN_FREE_LABEL = "今なら無料"
+MEMBER_FREE_MARKER = "eliMemFreeBadge"
+FREE_BADGE_LABELS = {
+    "eliFreeBadge": ("無料", CAMPAIGN_FREE_LABEL),
+    MEMBER_FREE_MARKER: (CAMPAIGN_FREE_LABEL,),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,7 @@ class ChampioncrossRange:
 class ChampioncrossAccessObservation:
     access_mode: str
     raw_labels: tuple[str, ...] = ()
+    free_badge_marker: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,7 +322,9 @@ def validate_page_range_map(
         raise DiscoveryIncompleteError("Championcross range map changed during traversal")
 
 
-def classify_championcross_access(raw: dict[str, object]) -> ChampioncrossAccessObservation:
+def classify_championcross_access(
+    raw: dict[str, object], *, member_row: dict[str, object] | None = None
+) -> ChampioncrossAccessObservation:
     """Classify exact public row markers; unresolved labels remain unknown."""
 
     labels = raw.get("labels")
@@ -351,21 +360,34 @@ def classify_championcross_access(raw: dict[str, object]) -> ChampioncrossAccess
         and raw.get("access_icon_count") == 0
     )
 
+    badge = free_badges[0] if len(free_badges) == 1 else None
+    marker = badge.get("marker") if isinstance(badge, dict) else None
     if (
-        len(free_badges) == 1
-        and free_badges[0] == {
-            "text": "無料",
-            "marker": "eliFreeBadge",
+        isinstance(marker, str)
+        and access_text in FREE_BADGE_LABELS.get(marker, ())
+        and badge == {
+            "text": access_text,
+            "marker": marker,
             "mode_free": True,
             "tag": "SPAN",
         }
         and raw.get("free_badges_shape_valid") is True
-        and label_tuple == ("無料",)
-        and access_text == "無料"
+        and label_tuple == (access_text,)
         and no_paid
         and no_quota
     ):
-        return ChampioncrossAccessObservation("free", label_tuple)
+        if marker == MEMBER_FREE_MARKER and (
+            member_row is None or any(
+                member_row.get(field) != raw.get(field)
+                for field in (
+                    "labels", "free_badges", "access_text", "access_wrapper_shape_valid",
+                    "outside_access_marker_count", "unknown_access_marker_count",
+                    "free_badges_shape_valid", "quota_icons", "access_icon_count", "paid",
+                )
+            )
+        ):
+            return ChampioncrossAccessObservation("unknown", label_tuple)
+        return ChampioncrossAccessObservation("free", label_tuple, marker)
 
     if (
         len(free_badges) == 0
@@ -660,11 +682,12 @@ async def _read_range_rows(
         const accessTexts = accessWrapper
           ? [...accessWrapper.querySelectorAll('.series-eplist-item-access-text')] : [];
         const freeBadgeNodes = accessWrapper
-          ? [...accessWrapper.querySelectorAll('[data-e2e="eliFreeBadge"]')] : [];
+          ? [...accessWrapper.querySelectorAll('[data-e2e="eliFreeBadge"], [data-e2e="eliMemFreeBadge"]')] : [];
         const freeBadges = freeBadgeNodes.map(node => ({
           text: (node.textContent || '').replace(/\s+/g, ' ').trim(),
           marker: node.dataset.e2e,
-          mode_free: node.classList.contains('mode-free'),
+          mode_free: node.classList.length === 2 && node.classList.contains('mode-free') &&
+            node.classList.contains('series-eplist-item-access-text'),
           tag: node.tagName
         }));
         const iconNodes = accessWrapper
@@ -685,14 +708,14 @@ async def _read_range_rows(
           ':scope > img[data-e2e="eliCoinIcon"][alt="コイン"]')]);
         const prices = paidItems.map(node => (node.textContent || '').replace(/\s+/g, ' ').trim());
         const knownAccessMarkers = new Set([
-          'eliFreeBadge', 'eliWfIcon', 'eliIfIcon', 'eliPrice', 'eliCoinIcon'
+          'eliFreeBadge', 'eliMemFreeBadge', 'eliWfIcon', 'eliIfIcon', 'eliPrice', 'eliCoinIcon'
         ]);
         const unknownAccessMarkers = accessWrapper
           ? [...accessWrapper.querySelectorAll('[data-e2e]')].filter(node =>
             !knownAccessMarkers.has(node.dataset.e2e)) : [];
         const accessSignalSelector = [
           '.series-eplist-item-access-text', '.series-eplist-item-access-icon',
-          '.series-eplist-item-access-paid', '[data-e2e="eliFreeBadge"]',
+          '.series-eplist-item-access-paid', '[data-e2e="eliFreeBadge"]', '[data-e2e="eliMemFreeBadge"]',
           '[data-e2e="eliWfIcon"]', '[data-e2e="eliIfIcon"]',
           '[data-e2e="eliPrice"]', '[data-e2e="eliCoinIcon"]'
         ].join(',');
@@ -812,7 +835,10 @@ async def _read_range_rows(
           directRows.every(node => node.dataset.e2e === 'eli'),
         ownerState: !userRoot ? 'public-visible' : isUserIndex
           ? 'authenticated-public-mirror' : 'empty-user-mirror',
-        rows: publicRows
+        rows: publicRows,
+        memberRows: mirrorMatches ? publicRows.map((row, index) =>
+          row.free_badges.some(badge => badge.marker === 'eliMemFreeBadge')
+            ? readRow(userStructuralRows[index]) : null) : null
       };
     }"""
     try:
@@ -824,8 +850,15 @@ async def _read_range_rows(
     if not isinstance(snapshot, dict) or snapshot.get("structureReady") is not True:
         raise DiscoveryIncompleteError("Championcross public listing scope is ambiguous")
     raw_rows = snapshot.get("rows")
+    member_rows = snapshot.get("memberRows")
     if not isinstance(raw_rows, list) or not raw_rows:
         raise DiscoveryIncompleteError("Championcross declared range has no public rows")
+    if member_rows is not None and (
+        not isinstance(member_rows, list)
+        or len(member_rows) != len(raw_rows)
+        or any(row is not None and not isinstance(row, dict) for row in member_rows)
+    ):
+        raise DiscoveryIncompleteError("Championcross member access rows are malformed")
     rows: list[ChampioncrossListingRow] = []
     seen: set[str] = set()
     for index, raw in enumerate(raw_rows):
@@ -859,11 +892,17 @@ async def _read_range_rows(
             ChampioncrossListingRow(
                 episode_id=episode_id,
                 title=raw["title"].strip(),
-                access=classify_championcross_access(raw),
+                access=classify_championcross_access(
+                    raw, member_row=member_rows[index] if member_rows is not None else None
+                ),
                 global_position=first_position + index,
             )
         )
-    return rows, {"owner_state": snapshot.get("ownerState"), "public_rows": raw_rows}
+    return rows, {
+        "owner_state": snapshot.get("ownerState"),
+        "public_rows": raw_rows,
+        "member_rows": member_rows,
+    }
 
 
 def _records_from_rows(
@@ -1109,6 +1148,23 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
             raise DiscoveryIncompleteError(
                 "Championcross Discovery requires the canonical Work listing URL"
             )
+        assert work_id is not None
+        work_title, rows = await self._read_listing(page, work_id)
+        return _records_from_rows(
+            rows_oldest_first=rows, work_id=work_id, work_title=work_title
+        )
+
+    async def find_episode(
+        self, page: Page, *, work_id: str, episode_id: str
+    ) -> ChampioncrossListingRow:
+        """Recheck one exact episode in the canonical listing, stopping at its validated range."""
+        _, rows = await self._read_listing(page, work_id, episode_id=episode_id)
+        return rows[0]
+
+    async def _read_listing(
+        self, page: Page, work_id: str, *, episode_id: str | None = None
+    ) -> tuple[str, list[ChampioncrossListingRow]]:
+        work_url = WORK_URL.format(work_id=work_id)
         guard = AccessGuard.from_profile(
             site="championcross",
             profile=_access_profile(),
@@ -1187,21 +1243,26 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
                 rows_oldest_first.extend(page_rows)
                 await _guard_checkpoint(guard, page)
                 request_guard.raise_if_failed()
+                if episode_id is not None:
+                    for row in page_rows:
+                        if row.episode_id == episode_id:
+                            return work_title, [row]
+            if episode_id is not None:
+                raise DiscoveryIncompleteError("Championcross episode is absent from the Work listing")
             if len(rows_oldest_first) != ranges[-1].end_position:
                 raise DiscoveryIncompleteError(
                     "Championcross ranges do not cover their declared total"
                 )
             await _guard_checkpoint(guard, page)
             request_guard.raise_if_failed()
-            return _records_from_rows(
-                rows_oldest_first=rows_oldest_first,
-                work_id=work_id,
-                work_title=work_title,
-            )
+            return work_title, rows_oldest_first
         except AccessStopError as exc:
             raise DiscoveryIncompleteError(
                 f"Championcross Discovery stopped by the access guard: {exc.reason}"
             ) from exc
+        except DiscoveryIncompleteError:
+            await _guard_checkpoint(guard, page)
+            raise
         except (PlaywrightError, PlaywrightTimeoutError, TimeoutError) as exc:
             await _guard_checkpoint(guard, page)
             raise DiscoveryIncompleteError("Championcross full listing did not complete") from exc

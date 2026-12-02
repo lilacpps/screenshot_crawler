@@ -1,7 +1,7 @@
 # Championcross
 
 **Current implementation snapshot — Discovery (Phase 02), Viewer (Phase 03), free-only Batch (Phase 04), and registration/preview wiring (Phase 05).**
-Discovery code is in `discovery.py`; same-document free proof is in `access.py`;
+Discovery code is in `discovery.py` and direct free access proof is in `access.py`.
 Viewer capture is in `adapter.py` and `native_capture.py`, and URL registration is in
 `discovery.py`, all under
 `src/screenshot_crawler/site_adapters/championcross/`. Batch policy is in
@@ -42,8 +42,8 @@ PROGRESS gates and the runbook are tracked at
   `.series-eplist-item[data-e2e="eli"]` rows. In anonymous mode it must be
   visible and positive-size. In the observed authenticated mode it is hidden;
   its ordered canonical links and titles must match the visible
-  `.mode-user.mode-has-eps` mirror. That branch is inspected only for
-  row identity/title consistency, never for access, date, or grant state.
+  `.mode-user.mode-has-eps` mirror. The matching mirror row also provides
+  corroboration for member-only campaign badges.
   An empty `.mode-no-user` mirror is accepted only at zero height. Transient
   `mode-loading` waits for a settled recognized state; populated loading
   mirrors fail closed. Each public row must have one exact `eliLnk` link, one exact
@@ -57,9 +57,11 @@ PROGRESS gates and the runbook are tracked at
 
 The public row classification is intentionally narrow:
 
-- `free`: one `SPAN[data-e2e="eliFreeBadge"].mode-free` with exact text `無料`,
-  and the entire unique access wrapper text must equal `無料`, with no quota,
-  paid, out-of-wrapper, or competing label marker.
+- `free`: one `SPAN[data-e2e="eliFreeBadge"].mode-free` with exact text `無料`
+  or `今なら無料`. The member-only `eliMemFreeBadge` with `今なら無料`
+  also qualifies when the settled authenticated listing has the exact matching
+  access row. The entire unique access wrapper text must equal the badge label,
+  with no quota, paid, out-of-wrapper, or competing label marker.
 - `quota`: exactly one each of the `eliWfIcon` and `eliIfIcon` SVG markers,
   both carrying the exact `series-eplist-item-access-icon` class, and empty
   access wrapper text, with no free, paid, or unfamiliar marker. A single icon
@@ -69,12 +71,13 @@ The public row classification is intentionally narrow:
   `SPAN[data-e2e="eliPrice"]` and one nested
   `IMG[data-e2e="eliCoinIcon"][alt="コイン"]`, where normalized wrapper text
   equals the price. Ambiguous duplicate/overlay paid roots are `unknown`.
-- Everything else is `unknown`, including `今なら無料`, blank access wrappers,
-  mismatched labels, and unfamiliar markers.
+- Everything else is `unknown`, including an unconfirmed member-only campaign,
+  blank access wrappers, mismatched labels, and unfamiliar markers.
 
 All listed rows have `available=True`, which records listing presence and does
 not grant permission for Batch. No `free_until`, grant expiry, or entitlement
-is inferred from listing metadata.
+is inferred from listing metadata. Full or Incremental Discovery refreshes the
+access mode of existing in-scope Catalog sources.
 
 ## Viewer and capture
 
@@ -88,16 +91,32 @@ is inferred from listing metadata.
 - Reader initialization waits for a bounded stable same-document proof:
   canonical episode URL, `header#xHeader[data-series-hash]`, unique
   `a.ep-h-main-h-series` work URL, Viewer `data-series-id`, and the current
-  public `mode-current` row all identify the same Work/Episode. That exact row
-  must contain one `eliFreeBadge` with exact `無料` text and no competing or
-  out-of-wrapper access marker. In an authenticated page the visible
-  `.mode-user.mode-has-eps` mirror is checked only for matching row identity
-  and title; public access markers remain authoritative.
+  public `mode-current` row all identify the same Work/Episode. The row may be
+  in either observed preview branch and must show one of the exact free badge
+  pairs. A member-only campaign also requires the same badge on the matching
+  current row in the settled authenticated mirror.
+- Batch sends the exact Catalog episode URL to the Runner for its only
+  main-document navigation in each attempt. In the observed two-branch preview
+  that omits the exact episode, the canonical episode, marked header title,
+  Work header and Viewer Work ID, and current ungated Viewer mode prove its
+  direct entry. Batch does not navigate to the Work or enumerate ranges.
+  Explicit URL, Work, or current-row identity mismatches fail before capture.
+  An exact charge screen with a visible scoped action raises
+  `championcross_direct_entry_requires_login_or_resource` and leaves the
+  candidate pending. An unproven identity or ambiguous gate is an unknown
+  state. The Batch follow-up check needs the current identity, the gate check,
+  and a visible body canvas before treating an unknown state as local.
+- Manual crawl still opens a separate tab for an omitted-preview campaign
+  episode and validates canonical Work ranges until the first exact episode
+  match. It retains 3-second range pacing, a 100-range maximum, and a 6-minute
+  lookup timeout. That tab closes before capture. The verified `今なら無料`
+  row must match the original Viewer header episode title. Member-only access
+  also requires the settled authenticated Viewer branch.
 - The same-document entry must have exactly one `.ep-main-content.mode-viewer`
   and no visible `.ep-charge-act-btn` or visible sign-in/register control in a
-  dialog. Current public free proof and these gate checks are repeated directly
-  before each canvas capture and when accepting END. A stale free badge cannot
-  authorize later captures after an access gate appears.
+  dialog. The adapter rechecks the bound episode and these gates directly
+  before each canvas capture and when accepting END. A newly visible access
+  gate stops the attempt.
 - The observed horizontal RTL desktop spread has root modes
   `mode-h mode-dir-rtl mode-nav-dir-rtl mode-spread mode-pc`; the narrow
   observed layout is `mode-single mode-sp mode-h mode-dir-rtl
@@ -125,7 +144,7 @@ is inferred from listing metadata.
   all body slots are captured. END requires the same Work/Episode, fresh free
   proof, `mode-last-page`, minimum seek, and exact last active slot group.
 - The native observer arms at most two expected body slots after the
-  same-document free proof. It snapshots a bounded full-page 2D Canvas
+  verified free access. It snapshots a bounded full-page 2D Canvas
   source during a matching draw and releases the group at capture or rearm.
   Every slot must have an opaque sRGB source snapshot. Replaying each draw
   with the recorded destination dimensions and smoothing must reproduce the
@@ -133,8 +152,8 @@ is inferred from listing metadata.
   qualifying draw, different composition and ambiguous groups use the
   rendered fallback.
 - Verified source pixels keep their source dimensions. Python encodes the
-  group as VP8L and compares decoded RGBA byte for byte. Output provenance
-  is `source_canvas_lossless_vp8l`, or `source_canvas_png` when verified
+  group as lossless VP8L with WebP `method=4` and compares decoded RGBA byte for
+  byte. Output provenance is `source_canvas_lossless_vp8l`, or `source_canvas_png` when verified
   source PNGs are kept. Original response-byte provenance remains unverified.
 - Rendered fallback reads the active origin-clean Canvas as PNG. Capture
   checks the same DOM nodes, seek, counter, and dimensions before and after
@@ -207,10 +226,27 @@ history, or protected source was read or saved.
 - A single `...` range control had no `href` attribute and no route; numeric
   links for every page remained present in the DOM. Only that exact no-href
   placeholder is ignored.
-- Exact free evidence was `SPAN.series-eplist-item-access-text.mode-free`
-  marked `eliFreeBadge` with text `無料`. A public row with `今なら無料` was
-  also observed, but its direct non-consuming meaning is unconfirmed, so it is
-  not classified as free.
+- Exact public free evidence includes `eliFreeBadge` with `無料` and
+  `今なら無料`. On 2026-12-02, episode `56ac2733cfc53` had the latter
+  badge and its Work range naturally reported `accessType=trial` and
+  `hasAccess=true`. Its Viewer opened in both the shared signed-in profile and
+  a temporary anonymous context. Both previews omitted the episode. The
+  listing lookup and Viewer recheck succeeded using read-only Chrome transport
+  in the probe. The sandbox blocked Playwright's separate HTTP client, so
+  the production no-redirect transport was exercised with synthetic fixtures.
+- Episode `abeb8c7ce6e85` showed the member-only `eliMemFreeBadge` with
+  `今なら無料` and natural `accessType=memberOnlyFree` with
+  `hasAccess=true` in the signed-in profile. The current row was in the
+  other observed preview branch. Listing classification was `free` when
+  signed in and `unknown` when anonymous. Viewer proof succeeded signed in.
+  The anonymous page showed charge controls and no Viewer access proof.
+  These checks used no tickets and captured no panels.
+- The follow-up read-only Batch entry probe opened `56ac2733cfc53` directly
+  in the shared profile. The omitted-preview proof and recheck succeeded
+  with one main-document request and no additional tab. The anonymous entry
+  for `abeb8c7ce6e85` reached the scoped charge gate and returned the
+  unavailable-candidate result after one episode request. These probes used
+  ordinary Chrome navigation and saved no Viewer content.
 - On a different public Work, a quota candidate had exactly the `eliWfIcon`
   and `eliIfIcon` SVG markers. An anonymous direct route showed a registration
   gate; a separate authenticated-profile observation displayed the ordinary
@@ -219,9 +255,8 @@ history, or protected source was read or saved.
   `quota` and single/unfamiliar icons remain `unknown`.
 - In the authenticated default profile, a visible `.mode-user.mode-has-eps`
   branch and hidden public branch were observed. Their ordered public episode
-  links and titles matched on the checked ranges. The adapter uses the match
-  only as a structural identity check; all access classification uses the
-  public branch and never reads the authenticated branch's access markers.
+  links and titles matched on the checked ranges. The adapter also checks the
+  authenticated row's access marker for member-only campaign classification.
 - A settled paid row showed one
   `.series-eplist-item-access-paid > span.eliPrice` with positive numeric text
   and a nested `eliCoinIcon` image with `alt="コイン"`. A transient multiple
@@ -278,6 +313,16 @@ history, or protected source was read or saved.
   Viewer fixture covers lazy body canvas activation, single and spread modes,
   odd/even terminal layouts, fresh access and work drift, duplicate canvas,
   alternate navigation, Runner manifest output, and the wrapper-count limit.
+- The campaign regression selection passed 89 Championcross Unit and browser
+  Integration tests, with zero skips. Synthetic Batch covers ordinary free,
+  public campaign, authenticated member campaign, and a campaign episode
+  omitted from both Reader previews.
+- The direct-entry regression selection passed 93 Championcross Unit and
+  browser Integration tests, with zero skips. It verifies exactly one episode
+  request for each successful Batch attempt, including the omitted preview.
+  It covers foreign canonical, Work, and current-row identity and the
+  exact charge gate. Each failed entry leaves the Item pending and creates no
+  artifact. The manual omitted-preview test still visits the Work and range.
 - `tests/unit/test_championcross_policy.py` checks free-only decisions,
   available status, active/expired grants, and the absence of quota or
   grant-only resources. Synthetic Batch browser cases verify only the free
@@ -308,5 +353,5 @@ history, or protected source was read or saved.
 - Service terms permit in-service use but do not establish automated saving
   authorization. Real-site capture and save remain **NOT VERIFIED**; no live
   content was captured.
-- `今なら無料`, ownership/rental overlays, and all unobserved access layouts
-  remain unknown until non-consuming evidence proves a precise classification.
+- Ownership/rental overlays and unobserved access layouts remain unknown until
+  non-consuming evidence proves a precise classification.

@@ -21,13 +21,15 @@ from screenshot_crawler.catalog import (
     WorkInput,
 )
 from screenshot_crawler.catalog.service import JST
-from screenshot_crawler.core.errors import UnknownPageStateError
+from screenshot_crawler.core.errors import AccessResourceUnavailableError, UnknownPageStateError
 from screenshot_crawler.core.models import RunConfig
 from screenshot_crawler.core.packaging import package_crawl_output
 from screenshot_crawler.core.runner import CrawlerRunner
 from screenshot_crawler.core.state import PageState
 from screenshot_crawler.runtime_settings import SiteRuntimeSettings
 from screenshot_crawler.site_adapters.championcross import adapter as championcross_adapter
+from screenshot_crawler.site_adapters.championcross import discovery as championcross_discovery
+from screenshot_crawler.site_adapters.championcross.access import wait_for_public_free_episode
 from screenshot_crawler.site_adapters.championcross.adapter import ChampioncrossAdapter
 from screenshot_crawler.site_adapters.registry import AdapterRegistry
 from screenshot_crawler.site_policies import SitePolicyRegistry
@@ -42,12 +44,27 @@ WORK_ID = "e1aa05ff39ede"
 EPISODE_ID = "9be2fa7797f29"
 EPISODE_URL = f"{BASE}/episodes/{EPISODE_ID}"
 NOW = datetime(2026, 11, 22, 12, 0, tzinfo=JST)
+WORK_URL = f"{BASE}/series/{WORK_ID}"
+EPISODE_TITLE = "Synthetic episode"
+
+
+def _episode_row(marker: str, label: str, *, current: bool = False) -> str:
+    classes = "series-eplist-item mode-current" if current else "series-eplist-item"
+    return f"""<div class="{classes}" data-e2e="eli">
+      <a class="series-eplist-item-link" data-e2e="eliLnk" href="{EPISODE_URL}">
+        <span class="series-eplist-item-h-text" data-e2e="eliTitle">{EPISODE_TITLE}</span>
+        <div class="series-eplist-item-access"><div>
+          <span class="series-eplist-item-access-text mode-free" data-e2e="{marker}">{label}</span>
+        </div></div>
+      </a>
+    </div>"""
 
 
 def _fixture_html(
     *, presentation: str = "spread", initial_value: int | None = None,
     page_roles: list[str] | None = None, terminal: bool = True,
     native_source: bool = False, overlay_slot: int | None = None,
+    access_variant: str = "ordinary",
 ) -> str:
     page_roles = page_roles or ["top-pr", "body", "body", "body", "ci", "pr", "good", "last"]
     max_value = 2 * ((len(page_roles) - 1) // 2) + 1 if presentation == "spread" else len(page_roles)
@@ -68,25 +85,40 @@ def _fixture_html(
             "last": "mode-last",
         }.get(role, "")
         slots.append(f'<div class="-cv-page {extra}" data-slot="{index}"></div>')
+    badge_marker = "eliMemFreeBadge" if access_variant == "member" else "eliFreeBadge"
+    badge_label = "無料" if access_variant == "ordinary" else "今なら無料"
+    row = _episode_row(badge_marker, badge_label, current=True)
+    current_preview = f'<div class="series-eplist-default mode-last">{row}</div>'
+    other = '<a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/0000000000001">Other</a>'
+    empty_tail = '<div class="series-eplist-loader"></div>'
+    public_preview = current_preview
+    user_preview = '<div class="series-eplist mode-user mode-no-user" style="height:0"></div>'
+    public_style = ""
+    if access_variant == "member":
+        public_style = ' style="display:none"'
+        public_preview = (
+            f'<div class="series-eplist-default">{row}</div>{empty_tail}'
+            f'<div class="series-eplist-default mode-last">{other}</div>'
+        )
+        user_preview = f'<div class="series-eplist mode-user mode-has-eps">{public_preview}</div>'
+    if access_variant == "omitted":
+        public_preview = (
+            f'<div class="series-eplist-default">{other}</div>{empty_tail}'
+            f'<div class="series-eplist-default mode-last">{other.replace("0000000000001", "0000000000002")}</div>'
+        )
     return f'''<!doctype html>
 <html><head><link rel="canonical" href="{EPISODE_URL}"></head><body>
   <header id="xHeader" data-series-hash="{WORK_ID}">
-    <a class="ep-h-main-h-series" href="{BASE}/series/{WORK_ID}">Synthetic work</a>
+    <h1 class="ep-h-main-h" data-e2e="ehTitle">
+      <a class="ep-h-main-h-series" data-e2e="ehSeriesLnk" href="{WORK_URL}">Synthetic work</a>
+      <span data-e2e="ehEpisodeTtl">{EPISODE_TITLE}</span>
+    </h1>
   </header>
   <div class="ep-main-content mode-viewer"></div>
   <main class="ep-main">
     <div class="series mode-ep"><div class="series-eplist-wrap"><div class="series-eplist-main">
-      <div class="series-eplist"><div class="series-eplist-default mode-last">
-        <div class="series-eplist-item mode-current" data-e2e="eli">
-          <a class="series-eplist-item-link" data-e2e="eliLnk" href="{EPISODE_URL}">
-            <span class="series-eplist-item-h-text" data-e2e="eliTitle">無料サンプル</span>
-            <div class="series-eplist-item-access"><div>
-              <span class="series-eplist-item-access-text mode-free" data-e2e="eliFreeBadge">無料</span>
-            </div></div>
-          </a>
-        </div>
-      </div></div>
-      <div class="series-eplist mode-user mode-no-user" style="height:0"></div>
+      <div class="series-eplist"{public_style}>{public_preview}</div>
+      {user_preview}
     </div></div></div>
   </main>
   <div class="-cv {mode}" data-series-id="{WORK_ID}">
@@ -162,17 +194,35 @@ def _fixture_html(
 
 async def _install_document_route(
     browser_context, monkeypatch, *, presentation="spread", initial_value=None, page_roles=None,
-    terminal=True, native_source=False, overlay_slot=None,
+    terminal=True, native_source=False, overlay_slot=None, access_variant="ordinary",
+    listing_label="今なら無料", entry_html=None,
 ):
     body = _fixture_html(
         presentation=presentation, initial_value=initial_value, page_roles=page_roles,
         terminal=terminal, native_source=native_source, overlay_slot=overlay_slot,
+        access_variant=access_variant,
     )
+    if entry_html is not None:
+        body = entry_html(body)
+    document_urls: list[str] = []
 
     async def serve(route):
         request = route.request
+        if request.is_navigation_request():
+            document_urls.append(request.url)
         if request.url == EPISODE_URL and request.method == "GET":
             await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
+        elif access_variant == "omitted" and request.url in {WORK_URL, f"{WORK_URL}/1"}:
+            selected = " mode-current" if request.url.endswith("/1") else ""
+            row = _episode_row("eliFreeBadge", listing_label)
+            await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=f"""
+                <link rel="canonical" href="{request.url}">
+                <h1 class="series-h-title">Synthetic work</h1>
+                <div class="series-eplist-wrap"><div class="series-eplist-main">
+                  <div class="series-eplist"><div class="series-eplist-default mode-last">{row}</div></div>
+                  <a class="series-sort-link{selected}" href="{WORK_URL}/1">1-1</a>
+                  <a class="series-sort-link" href="{WORK_URL}/new">最新話から</a>
+                </div></div>""")
         else:
             await route.abort()
 
@@ -186,6 +236,12 @@ async def _install_document_route(
         "_fetch_main_document_response_without_redirect",
         continue_to_fixture,
     )
+    if access_variant == "omitted":
+        monkeypatch.setattr(
+            championcross_discovery, "_fetch_main_document_response_without_redirect", continue_to_fixture
+        )
+        monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    return document_urls
 
 
 async def _prepare_fixture(
@@ -471,11 +527,14 @@ async def test_core_runner_records_capture_provenance_and_exact_pixels(
                 assert rgb.tobytes() == expected_pixels.tobytes()
 
 
+@pytest.mark.parametrize("access_variant", ["ordinary", "campaign", "member", "omitted"])
 async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
-    browser_context, browser_page, monkeypatch, tmp_path
+    browser_context, browser_page, monkeypatch, tmp_path, access_variant
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
-    await _install_document_route(browser_context, monkeypatch, native_source=True)
+    document_urls = await _install_document_route(
+        browser_context, monkeypatch, native_source=True, access_variant=access_variant
+    )
     catalog, executor, plan, sources = _make_batch(tmp_path)
 
     assert len(plan.candidates) == 1
@@ -500,6 +559,7 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
     )
 
     assert result.page_count == 3
+    assert document_urls == [EPISODE_URL]
     assert result.stop_reason == "end"
     assert result.archive_path.is_file()
     assert result.archive_path.parent.parent.name == "漫画"
@@ -516,6 +576,87 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
         assert archive.testzip() is None
         assert all(name.endswith(".webp") for name in names)
         assert all(archive.read(name)[8:16] == b"WEBPVP8L" for name in names)
+
+
+async def test_viewer_without_current_row_requires_matching_campaign_listing(
+    browser_context, browser_page, monkeypatch,
+):
+    document_urls = await _install_document_route(
+        browser_context, monkeypatch, access_variant="omitted", listing_label="待つと無料",
+    )
+    adapter = ChampioncrossAdapter()
+    await adapter.prepare_page(browser_page)
+    await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL))
+
+    with pytest.raises(UnknownPageStateError, match="does not prove this episode is campaign free"):
+        await adapter.initialize(browser_page)
+    assert document_urls == [EPISODE_URL, WORK_URL, f"{WORK_URL}/1"]
+    assert len(browser_context.pages) == 1
+
+
+@pytest.mark.parametrize("entry_case", ["different_canonical", "different_work", "different_row", "charge_gate"])
+async def test_batch_stops_before_capture_for_wrong_episode_or_gate(
+    browser_context, browser_page, monkeypatch, tmp_path, entry_case,
+):
+    other_episode = f"{BASE}/episodes/4c540e7f913c1"
+    substitutions = {
+        "different_canonical": (
+            f'rel="canonical" href="{EPISODE_URL}"',
+            f'rel="canonical" href="{other_episode}"',
+        ),
+        "different_work": (f'data-series-hash="{WORK_ID}"', 'data-series-hash="0000000000000"'),
+        "different_row": (
+            f'data-e2e="eliLnk" href="{EPISODE_URL}"',
+            f'data-e2e="eliLnk" href="{other_episode}"',
+        ),
+        "charge_gate": (
+            '<div class="ep-main-content mode-viewer"></div>',
+            '<div class="ep-main-content mode-charge"><button class="ep-charge-act-btn">会員登録</button></div>',
+        ),
+    }
+    before, after = substitutions[entry_case]
+    document_urls = await _install_document_route(
+        browser_context, monkeypatch,
+        access_variant="ordinary" if entry_case == "different_row" else "omitted",
+        entry_html=lambda html: html.replace(before, after, 1),
+    )
+    catalog, executor, plan, _sources = _make_batch(tmp_path)
+    candidate = plan.candidates[0]
+    expected_error = AccessResourceUnavailableError if entry_case == "charge_gate" else CandidateExecutionError
+
+    with pytest.raises(expected_error) as failure:
+        await executor.execute_candidate(
+            browser_page, candidate, output_root=tmp_path / "batch-output",
+            library_dir=tmp_path / "Books", max_pages=3, now=NOW,
+        )
+
+    if isinstance(failure.value, CandidateExecutionError):
+        assert failure.value.retryable is False
+        assert failure.value.unknown_page_state is False
+        assert "differs from the configured" in str(failure.value)
+    else:
+        assert str(failure.value) == "championcross_direct_entry_requires_login_or_resource"
+    assert document_urls == [EPISODE_URL]
+    assert catalog.get_item(candidate.item_id).status == "pending"
+    assert catalog.list_artifacts(item_id=candidate.item_id, state="present") == []
+    assert not list((tmp_path / "Books").rglob("*.zip"))
+
+
+async def test_member_campaign_requires_matching_signed_in_viewer_row(
+    browser_context, browser_page, monkeypatch,
+):
+    await _install_document_route(browser_context, monkeypatch, access_variant="member")
+    adapter = ChampioncrossAdapter()
+    await adapter.prepare_page(browser_page)
+    await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL))
+    await browser_page.locator(".mode-user [data-e2e='eliMemFreeBadge']").evaluate(
+        "node => { node.textContent = '待つと無料'; }"
+    )
+
+    with pytest.raises(UnknownPageStateError, match="no settled same-document public free proof"):
+        await wait_for_public_free_episode(
+            browser_page, episode_url=EPISODE_URL, episode_id=EPISODE_ID, timeout_ms=500,
+        )
 
 
 async def test_batch_without_verified_end_keeps_item_pending_and_unpackaged(

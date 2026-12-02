@@ -124,7 +124,7 @@ def test_range_map_uses_declared_intervals_without_a_hardcoded_work_total() -> N
                 "access_icon_count": 0,
                 "paid": {"root_count": 0, "item_count": 0, "all_price_marker_count": 0, "all_coin_marker_count": 0},
             },
-            "unknown",
+            "free",
         ),
         (
             {

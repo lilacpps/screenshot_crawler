@@ -2,8 +2,8 @@
 
 This package implements **Phase 02 Discovery, Phase 03 Viewer, and Phase 04
 free-only Batch**. Discovery reads and verifies all public episode ranges
-before yielding records. The Viewer accepts only an episode with fresh
-same-document public free proof. It prefers verified source Canvas pixels and
+before yielding records. The Viewer requires fresh proof of direct free
+access. It prefers verified source Canvas pixels and
 uses rendered Canvas PNG when source evidence is unavailable.
 Batch selects only available `free` sources and uses the existing direct
 runner, packager, and Catalog completion path. CLI registries, runtime
@@ -32,8 +32,8 @@ existing GUI registration flow.
   listing. Anonymous mode requires the public owner to be visible and
   positive-size. In the observed authenticated mode, the public owner is
   hidden; its ordered canonical links and titles must match the visible
-  `.mode-user.mode-has-eps` listing. That branch is read only for IDs/titles,
-  never for access state or grants. An empty `.mode-no-user` mirror is accepted
+  `.mode-user.mode-has-eps` listing. Member-only campaign rows also require
+  the exact matching access marker there. An empty `.mode-no-user` mirror is accepted
   only at zero height. Transient `mode-loading` waits for a settled state;
   populated loading mirrors fail closed. All public row
   siblings must use the observed exact row, link, and title markers.
@@ -41,8 +41,8 @@ existing GUI registration flow.
   twice and must match. All ranges, row counts, IDs, positions, and guard state
   are validated before the adapter yields any record.
 - Access classification reads only the unique row access wrapper and its
-  observed direct child tree. Free requires the whole wrapper text to be
-  exactly `無料`; quota requires it empty; paid requires it to equal the
+  observed direct child tree. Free requires the whole wrapper text to equal
+  the exact badge label. Quota requires it empty. Paid requires it to equal the
   positive numeric `eliPrice`. Extra text, markers, children, or out-of-wrapper
   access signals remain `unknown`.
 - Full-list preview and same-Page exclusion replay use the existing Discovery
@@ -53,13 +53,12 @@ existing GUI registration flow.
 
 | Catalog access mode | Exact public row evidence |
 | --- | --- |
-| `free` | One `SPAN[data-e2e="eliFreeBadge"].mode-free` with exact text `無料`; no other access marker |
+| `free` | One `SPAN[data-e2e="eliFreeBadge"].mode-free` with exact text `無料` or `今なら無料`, or the exact `eliMemFreeBadge` / `今なら無料` pair confirmed by the matching authenticated row |
 | `quota` | Exactly one each of the SVG markers `eliWfIcon` and `eliIfIcon`, both with the observed access-icon class; no free or paid marker |
 | `paid` | One observed paid wrapper and one `SPAN[data-e2e="eliPrice"]` with a positive numeric amount and one nested `IMG[data-e2e="eliCoinIcon"][alt="コイン"]` |
 | `unknown` | Any missing, conflicting, duplicated, unfamiliar, or unproven access structure |
 
-`今なら無料` remains `unknown`; only the exact unconditional `無料` badge is
-classified as free. A single quota icon is unknown. Rows are `available=True`
+A single quota icon is unknown. Campaign expiry is unset. Rows are `available=True`
 because they are in the public Work listing; that field does not approve a
 Batch action. This adapter performs no ticket, coin, login, purchase, or grant
 operation.
@@ -70,13 +69,27 @@ operation.
   initialization it requires the exact same-document episode canonical URL,
   unique `header#xHeader` work link with its header `data-series-hash`, the
   Viewer `data-series-id`, and the settled current public episode row to agree.
-  The public current row must have the exact unconditional `eliFreeBadge`
-  evidence. An authenticated visible mirror is checked only for matching
-  current-row identity and title; its access markers are not used.
+  The exact badge pairs above apply to either observed preview branch.
+  Member-only campaign access requires the matching authenticated current row.
+- Batch opens the exact Catalog episode URL once per attempt. If both
+  branches of the observed preview omit that episode, the adapter checks the
+  unique episode header, canonical URL and Work identity, and the live Viewer
+  mode on the same document. It performs no Work listing navigation. A route,
+  canonical URL, Work, or current-row mismatch stops the acquisition. A known
+  charge gate on the exact target leaves the candidate pending and eligible
+  for a later run after access changes.
+- Manual crawl uses a separate tab for the omitted-preview campaign lookup.
+  It stops at the first validated Work range containing the exact episode,
+  with the existing 3-second range pacing, 100-range bound, and a 6-minute
+  lookup deadline. The exact campaign-free row and header episode title must
+  agree. The tab closes before capture. Member-only campaign access also
+  requires a settled authenticated Viewer listing.
 - The current document must also have one `.ep-main-content.mode-viewer`, no
   visible `.ep-charge-act-btn`, and no visible sign-in/register control inside
-  an access dialog. The exact public free proof and those gate checks are
-  repeated immediately before each capture and before accepting END.
+  an access dialog. The adapter rechecks the bound episode and those gates
+  immediately before each capture and before accepting END.
+- Batch's read-only check after an unknown state requires the bound episode,
+  no access gate, and visible body canvas.
 - Only the observed horizontal RTL desktop spread (`mode-spread.mode-pc`) and
   narrow single-page (`mode-single.mode-sp`) layouts are accepted. Known
   observed root UI flags such as `mode-has-pr`, `mode-ci-page`,

@@ -1,5 +1,29 @@
 # Discovery / Catalog / Batch Design
 
+## Championcross campaign free episodes (2026-12-02)
+
+Championcross maps the exact row-local `eliFreeBadge` with `無料` or
+`今なら無料` to `free`. The member-only `eliMemFreeBadge` with `今なら無料`
+requires the same badge on the exact matching episode in the settled
+authenticated listing. Conflicting or incomplete access evidence is
+`unknown`. Campaign expiry is left unset. The observed waiting/instant-ticket
+icon pair continues to classify as `quota`.
+
+Free Batch candidates open their exact Catalog episode URL once per attempt.
+The adapter checks the canonical URL, Work header, Viewer Work ID, and live
+entry gate on that document. A current preview row, when present, must match
+the episode and show the supported free access evidence. When the observed
+preview omits the episode, a matching episode header and the site's direct
+Viewer mode provide the entry proof for the identity-bound Catalog candidate.
+Batch performs no Work listing navigation. A mismatched route or identity
+fails the acquisition without following the unexpected page. An exact charge
+gate on the requested episode is an unavailable candidate. The adapter
+rechecks the episode and access gate before capture and END.
+
+Manual crawl keeps the bounded canonical Work listing lookup for a campaign
+episode missing from the preview. A fresh Full or Incremental Discovery
+updates existing Catalog access modes.
+
 ## HERO'S WEB manually acquired rentals (2026-11-24)
 
 Discovery recognizes the authenticated exact-row `eliRentStat` structure with

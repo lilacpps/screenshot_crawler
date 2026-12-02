@@ -136,6 +136,7 @@ def encode_native_webp(
             with Image.open(BytesIO(source.data)) as image:
                 rgba = image.convert("RGBA")
             encoded = BytesIO()
+            # Match the lossless WebP encoding effort used by Hanayume and Younganimal.
             rgba.save(encoded, format="WEBP", lossless=True, method=4)
             webp = encoded.getvalue()
             if webp[:4] != b"RIFF" or webp[8:16] != b"WEBPVP8L":
