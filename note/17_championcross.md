@@ -1,0 +1,264 @@
+# Championcross
+
+**Current implementation snapshot — Discovery (Phase 02), Viewer (Phase 03), free-only Batch (Phase 04), and registration/preview wiring (Phase 05).**
+Discovery code is in `discovery.py`; same-document free proof is in `access.py`;
+rendered Viewer capture is in `adapter.py`, and URL registration is in
+`discovery.py`, all under
+`src/screenshot_crawler/site_adapters/championcross/`. Batch policy is in
+`site_policies/championcross.py`; CLI registries, `crawler.yaml` defaults,
+existing GUI URL registration, and complete-list preview are connected.
+PROGRESS gates and the runbook are tracked at
+`runbooks/championcross-free/PROGRESS.md`.
+
+## Current Discovery behavior
+
+- Accepts only the canonical Work target
+  `https://championcross.jp/series/<13 lowercase hex>`. Registration
+  normalization supports an optional trailing slash and returns the canonical
+  Work URL. Episode URLs are `/episodes/<13 lowercase hex>` and source identity
+  is `<work-id>:<episode-id>`.
+- Opens the Work route and then every declared numeric range as a separate
+  exact main-document `GET`. The route must return HTTP 200 and have one exact
+  matching canonical link. A redirect, unexpected main-frame navigation, or
+  non-GET request to `championcross.jp` stops Discovery, except the exact
+  observed `POST https://championcross.jp/api/missions` telemetry request,
+  which is always aborted without failing the listing. Other POSTs are aborted
+  and fatal. Shared `AccessGuard` stops on 403, 429, Cloudflare challenge
+  markers, and visible CAPTCHA UI.
+- Requires one `最新話から` link to the exact `/series/<work-id>/new` route,
+  validates one optional no-href `...` overflow marker, and requires a complete
+  contiguous numeric map starting at position 1. The live sample
+  used 30 positions per nonfinal range, so the current contract requires 30
+  and allows a shorter final range. Total count and number of ranges are
+  derived from the listing, not fixed to the sampled Work.
+- On each range document, the exact canonical URL, Work title, range map, and
+  public row snapshot are read twice with a bounded settle interval. The two
+  snapshots must match. Each range must contain its declared row count and
+  unique canonical episode URLs. Rows receive explicit global display
+  positions in oldest-first order, and records are yielded newest-first only
+  after the complete listing and final guard checkpoint pass.
+- The public owner is the unique `.series-eplist` without `.mode-user`, with
+  one direct `.series-eplist-default.mode-last` child containing direct
+  `.series-eplist-item[data-e2e="eli"]` rows. In anonymous mode it must be
+  visible and positive-size. In the observed authenticated mode it is hidden;
+  its ordered canonical links and titles must match the visible
+  `.mode-user.mode-has-eps` mirror. That branch is inspected only for
+  row identity/title consistency, never for access, date, or grant state.
+  An empty `.mode-no-user` mirror is accepted only at zero height. Transient
+  `mode-loading` waits for a settled recognized state; populated loading
+  mirrors fail closed. Each public row must have one exact `eliLnk` link, one exact
+  `eliTitle` title, and one access wrapper.
+- Complete-list preview and exclusion-only discovery use
+  `record_listing_preview`, `PreparedListingReplay`, and
+  `take_exclusion_replay`. Preview remains read-only. Catalog writes are left
+  to `DiscoveryService`.
+
+## Access modes
+
+The public row classification is intentionally narrow:
+
+- `free`: one `SPAN[data-e2e="eliFreeBadge"].mode-free` with exact text `無料`,
+  and the entire unique access wrapper text must equal `無料`, with no quota,
+  paid, out-of-wrapper, or competing label marker.
+- `quota`: exactly one each of the `eliWfIcon` and `eliIfIcon` SVG markers,
+  both carrying the exact `series-eplist-item-access-icon` class, and empty
+  access wrapper text, with no free, paid, or unfamiliar marker. A single icon
+  is `unknown`. This is classification only; the
+  adapter does not inspect ticket stock or interact with any ticket.
+- `paid`: one settled paid wrapper with one exact positive numeric
+  `SPAN[data-e2e="eliPrice"]` and one nested
+  `IMG[data-e2e="eliCoinIcon"][alt="コイン"]`, where normalized wrapper text
+  equals the price. Ambiguous duplicate/overlay paid roots are `unknown`.
+- Everything else is `unknown`, including `今なら無料`, blank access wrappers,
+  mismatched labels, and unfamiliar markers.
+
+All listed rows have `available=True`, which records listing presence and does
+not grant permission for Batch. No `free_until`, grant expiry, or entitlement
+is inferred from listing metadata.
+
+## Viewer and rendered capture
+
+- `ChampioncrossAdapter.resolve_initial_navigation_url` accepts an exact
+  canonical episode URL. It blocks redirects, all unplanned main-frame
+  navigations, and Championcross non-GET requests. The one observed
+  `POST /api/missions` is always aborted before dispatch and is exempt from the
+  fatal request flag only when it is a non-navigation request.
+- Reader initialization waits for a bounded stable same-document proof:
+  canonical episode URL, `header#xHeader[data-series-hash]`, unique
+  `a.ep-h-main-h-series` work URL, Viewer `data-series-id`, and the current
+  public `mode-current` row all identify the same Work/Episode. That exact row
+  must contain one `eliFreeBadge` with exact `無料` text and no competing or
+  out-of-wrapper access marker. In an authenticated page the visible
+  `.mode-user.mode-has-eps` mirror is checked only for matching row identity
+  and title; public access markers remain authoritative.
+- The same-document entry must have exactly one `.ep-main-content.mode-viewer`
+  and no visible `.ep-charge-act-btn` or visible sign-in/register control in a
+  dialog. Current public free proof and these gate checks are repeated directly
+  before each canvas capture and when accepting END. A stale free badge cannot
+  authorize later captures after an access gate appears.
+- The observed horizontal RTL desktop spread has root modes
+  `mode-h mode-dir-rtl mode-nav-dir-rtl mode-spread mode-pc`; the narrow
+  observed layout is `mode-single mode-sp mode-h mode-dir-rtl
+  mode-nav-dir-rtl`. The adapter accepts only these two families. It derives
+  page count from direct `.-cv-pages > .-cv-page` children and validates the
+  public seek control: `min=1`, spread `step=2` and
+  `max=2*((N-1)//2)+1`, single `step=1` and `max=N`. The current counter must be
+  `max - seek_value + 1`. Active physical indices are derived from the same
+  formula. In a spread the first active slot is on the right; capture order is
+  ascending slot index (right page, then left page). The visible wrapper group
+  must match the computed group and meet the witnessed horizontal overlap.
+- A body role is inferred only from its position among known markers: after an
+  optional top PR slot and before the comic-info/advertisement/tail sequence.
+  Inactive body wrappers may have no mode classes or canvas yet; this static
+  role map is frozen while dynamic loading classes and canvas presence are
+  allowed to change. A current body slot is capturable only with
+  `mode-loaded mode-rendered` and exactly one positive-size canvas. The adapter
+  rewinds using the public seek value, captures only the next contiguous body
+  slot(s), advances by the observed step, then seeks to the minimum only after
+  all body slots are captured. END requires the same Work/Episode, fresh free
+  proof, `mode-last-page`, minimum seek, and exact last active slot group.
+- Capture uses synchronous `canvas.toDataURL('image/png')` on active rendered
+  canvases and checks the same DOM nodes, seek, counter, and dimensions before
+  and after readback. Tainted/unreadable canvases, duplicate canvases, changed
+  state, gaps, or out-of-order slots stop with `UnknownPageStateError`. There
+  is no Locator screenshot fallback, original-image fetch, or source-native
+  claim. Output provenance is `rendered_canvas_png`, PNG bytes and intrinsic
+  dimensions; no resize or format conversion is performed.
+- Any unexpected episode/work drift raises an error from context/state checks;
+  the adapter does not return `NEXT_CONTENT` to let Runner package an earlier
+  episode as successful. It never visits another episode to validate the
+  current one and performs no login, charge, ticket, coin, purchase, rental, or
+  grant action.
+
+## Free-only Batch policy
+
+`ChampioncrossSitePolicy` orders candidates by Catalog order and allows only
+`available=True` plus `access_mode="free"`, using `direct`. Every other mode
+is ineligible, including quota, paid, unknown, owned, rental, and grant. It
+does not consult `access_granted_until`; active or expired grants do not
+authorize a non-free source. Quota may be reported as display-only pending
+quota, but the policy has no supported access resources, resource passes,
+quota selection, or grant-only flow. Unavailable sources are excluded before
+mode evaluation.
+
+The CLI manual Viewer, Batch Viewer, Discovery, and Batch policy registries
+include Championcross. Runtime defaults are 5,000 ms between Discovery
+targets, 1,500 ms between Viewer turns, and 5,000 ms between Batch candidates;
+HTTP 403/429, challenge, and CAPTCHA stops are enabled. No shared Batch or
+Core behavior was changed. The adapter supplies `genre="漫画"` as an output
+metadata fallback for the manga library folder; existing explicit
+Catalog/request metadata precedence remains in the packager.
+
+## URL registration and GUI preview
+
+- A canonical Championcross Work URL resolves purely to itself and carries the
+  URL-derived identity `championcross-series:<work-id>`. Strict episode URLs
+  are blocked conversion candidates until the existing GUI's explicit metadata
+  action invokes `UrlResolver.observe_conversion`.
+- Conversion uses `registration_document` for one exact canonical episode
+  document request. Scripts and all other requests remain blocked. The static
+  document must have its exact canonical episode URL, one `header#xHeader`
+  with a valid `data-series-hash`, one canonical Work link whose full href is
+  exactly the corresponding Work URL, and nonempty link text. Header identity
+  and Work-link identity must agree. That verified Work-link text is the
+  manually confirmable title. Missing, duplicate, redirected, or mismatched
+  evidence stays blocked. The conversion proof binds the input episode to the
+  canonical Work URL and is not saved to Watchlist.
+- `registration/draft.PREVIEW_SITES` includes Championcross. The existing Work
+  editor can request full listing previews and use current range/exclusion
+  selection. Watchlist save remains an explicit, separate operation; it does
+  not run Discovery or Batch. GUI is data-driven; no Championcross-only widget
+  was added.
+
+## Live evidence and limits
+
+Read-only public-page probes used an anonymous BrowserContext connected to the
+existing Crawler Chrome through CDP. No image data, screenshot, account
+history, or protected source was read or saved.
+
+- The supplied Work `e1aa05ff39ede` had range controls `1-30`, `31-60`,
+  `61-90`, `91-120`, `121-150`, `151-180`, and `181-190`. Those seven ranges
+  returned 30, 30, 30, 30, 30, 30, and 10 public rows, covering 190 unique
+  episode IDs and contiguous positions. The implementation derives these
+  values from the observed controls.
+- Public links used `/episodes/<13 lowercase hex>`. On range routes, the
+  selected numeric control rewrote to the canonical Work URL and carried
+  `mode-current`; the adapter accepts that alias only for the current range.
+- A single `...` range control had no `href` attribute and no route; numeric
+  links for every page remained present in the DOM. Only that exact no-href
+  placeholder is ignored.
+- Exact free evidence was `SPAN.series-eplist-item-access-text.mode-free`
+  marked `eliFreeBadge` with text `無料`. A public row with `今なら無料` was
+  also observed, but its direct non-consuming meaning is unconfirmed, so it is
+  not classified as free.
+- On a different public Work, a quota candidate had exactly the `eliWfIcon`
+  and `eliIfIcon` SVG markers. An anonymous direct route showed a registration
+  gate; a separate authenticated-profile observation displayed the ordinary
+  `待つと無料で読む` action for that same public identity. Production does not
+  use profile access or click the action; the exact icon pair is kept as
+  `quota` and single/unfamiliar icons remain `unknown`.
+- In the authenticated default profile, a visible `.mode-user.mode-has-eps`
+  branch and hidden public branch were observed. Their ordered public episode
+  links and titles matched on the checked ranges. The adapter uses the match
+  only as a structural identity check; all access classification uses the
+  public branch and never reads the authenticated branch's access markers.
+- A settled paid row showed one
+  `.series-eplist-item-access-paid > span.eliPrice` with positive numeric text
+  and a nested `eliCoinIcon` image with `alt="コイン"`. A transient multiple
+  wrapper shape was not stable enough to classify and remains `unknown`.
+- A production adapter smoke used the shared authenticated Crawler Chrome. It
+  safely aborted the exact `POST /api/missions` before dispatch, read ranges
+  `/1` through `/3`, then stopped when `/4` returned HTTP 429. Discovery
+  yielded no records and wrote nothing, and no live requests were made after
+  the stop. The complete seven-range/190-row result above comes from separate
+  earlier bounded public probes and does not mark this production scan complete.
+- Read-only Viewer probes on episodes `9be2fa7797f29` and `4c540e7f913c1`
+  confirmed same-document current-row free proof and the work identity fields.
+  The first row could be a placeholder before hydration, so production waits for
+  a bounded stable snapshot. No Viewer canvas pixels, screenshots, or source
+  image data were read during these probes.
+- For one desktop Viewer, `.-cv-pages` had 20 wrappers, seek range 1–19 with
+  step 2, and an even two-slot terminal spread (`mode-good`, `mode-last`). A
+  second desktop Viewer had 59 wrappers, max 59, step 2, and a lone `mode-last`
+  terminal wrapper. At 450×860, single-page mode had 20 wrappers, seek 1–20,
+  step 1, and a lone terminal wrapper. A first-page top PR slot and intervening
+  `mode-ci`, PR, and prelast-ad wrappers were observed. The root mode and
+  wrapper count are runtime evidence; no fixed sample count or canvas size is
+  hardcoded.
+- Synthetic browser tests cover a 32-position two-range Work, exact access
+  markers, listing integrity, exclusion replay, and redirect rejection. The
+  Viewer fixture covers lazy body canvas activation, single and spread modes,
+  odd/even terminal layouts, fresh access and work drift, duplicate canvas,
+  alternate navigation, Runner manifest output, and the wrapper-count limit.
+- `tests/unit/test_championcross_policy.py` checks free-only decisions,
+  available status, active/expired grants, and the absence of quota or
+  grant-only resources. Synthetic Batch browser cases verify only the free
+  source is planned, then exercise Catalog → BatchExecutor → Runner → ZIP →
+  Catalog completion; missing END leaves the item pending without an artifact
+  or ZIP.
+- `tests/integration/test_championcross_registration_browser.py` checks one
+  inert episode conversion, exact identity binding, rejection of mismatched
+  Work/canonical/link data and redirects, and a registration preview/save that
+  stores the Work URL without changing Catalog. A targeted GUI test checks
+  manual confirmation and preview-site eligibility.
+- Phase 06 synthetic E2E verified a 32-row listing preview with a saved
+  exclusion, Full and Incremental Discovery through the CLI path, one direct
+  eligible free source with quota skipped, and three verified PNG captures.
+  The run reached END, produced a ZIP and Artifact, then replanned to zero
+  candidates. The Lead's affected suite passed 938 tests with no skips.
+- The Phase 02–04 selected suite plus CLI registry and runtime settings tests
+  passed locally (83 passed, 0 skipped, 9 pytest-asyncio deprecation
+  warnings). Registration resolver, GUI, and browser conversion selection
+  passed (255 passed, 0 skipped, 14 pytest-asyncio deprecation warnings).
+  Scoped Ruff passed.
+
+## Not implemented or verified
+
+- A read-only live Viewer DOM entry and structure were observed. Production
+  Viewer capture and save remain **NOT VERIFIED**; no real canvas was captured.
+- No ticket, coin, purchase, rental, grant, or login handling is implemented.
+- Service terms permit in-service use but do not establish automated saving
+  authorization. Real-site capture and save remain **NOT VERIFIED**; no live
+  content was captured.
+- `今なら無料`, ownership/rental overlays, and all unobserved access layouts
+  remain unknown until non-consuming evidence proves a precise classification.

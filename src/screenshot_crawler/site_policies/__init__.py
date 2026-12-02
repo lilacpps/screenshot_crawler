@@ -7,6 +7,7 @@ from screenshot_crawler.site_policies.base import (
     SitePolicyError,
 )
 from screenshot_crawler.site_policies.bookwalker import BookWalkerSitePolicy
+from screenshot_crawler.site_policies.championcross import ChampioncrossSitePolicy
 from screenshot_crawler.site_policies.comicdays import ComicDaysSitePolicy
 from screenshot_crawler.site_policies.comicfuz import ComicFuzSitePolicy
 from screenshot_crawler.site_policies.ebookjapan import EbookJapanSitePolicy
@@ -25,6 +26,7 @@ from screenshot_crawler.site_policies.zeblack import ZeblackSitePolicy
 __all__ = [
     "BatchOrdering",
     "BookWalkerSitePolicy",
+    "ChampioncrossSitePolicy",
     "ComicDaysSitePolicy",
     "ComicFuzSitePolicy",
     "EbookJapanSitePolicy",

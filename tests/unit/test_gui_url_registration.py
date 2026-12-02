@@ -14,13 +14,14 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.cli import _discovery_registry
 from screenshot_crawler.gui.url_registration import UrlRegistrationDialog
-from screenshot_crawler.registration.draft import BatchRegistrationDraft
+from screenshot_crawler.registration.draft import PREVIEW_SITES, BatchRegistrationDraft
 from screenshot_crawler.registration.resolver import UrlResolver
 
 SHOW_PREVIEW = UrlRegistrationDialog._show_preview
 A = "https://shonenjumpplus.com/episode/123"
 B = "https://comic-days.com/episode/456"
 K = "https://comic-walker.com/detail/KC_004915_S"
+CHAMPIONCROSS = "https://championcross.jp/series/e1aa05ff39ede"
 
 
 def wait_for(predicate):
@@ -91,6 +92,24 @@ def test_paste_partial_failure_manual_confirmation_and_no_write(gui):
     assert reasons and reasons[0] in dialog.table.item(2, 6).text()
     assert dialog.evidence.toPlainText().startswith("登録準備: blocked\n理由・必要な操作: " + reasons[0])
     assert not dialog.save_button.isEnabled()
+    assert before == (dialog.path.read_bytes(), dialog.catalog.read_bytes())
+
+
+def test_championcross_series_registration_uses_existing_manual_work_flow(gui):
+    dialog, _app = gui
+    before = dialog.path.read_bytes(), dialog.catalog.read_bytes()
+
+    populate(dialog, CHAMPIONCROSS)
+
+    row = dialog.draft.candidates["1"]
+    assert row.resolution.site == "championcross"
+    assert row.resolution.status == "valid"
+    assert row.resolution.discovery_url == CHAMPIONCROSS
+    assert row.resolution.site_work_identity == "championcross-series:e1aa05ff39ede"
+    assert "championcross" in PREVIEW_SITES
+    confirm(dialog, label="Synthetic Work", work="championcross_test")
+    assert dialog.draft.readiness("1").status == "ready"
+    assert dialog.draft.targets_for("1")[0].url == CHAMPIONCROSS
     assert before == (dialog.path.read_bytes(), dialog.catalog.read_bytes())
 
 

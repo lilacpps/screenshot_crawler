@@ -551,6 +551,7 @@ def _parser() -> argparse.ArgumentParser:
 def _registry(values: dict[str, str] | None = None) -> AdapterRegistry:
     registry = AdapterRegistry()
     from screenshot_crawler.site_adapters.bookwalker import BookWalkerAdapter
+    from screenshot_crawler.site_adapters.championcross import ChampioncrossAdapter
     from screenshot_crawler.site_adapters.comicdays import ComicDaysAdapter
     from screenshot_crawler.site_adapters.comicfuz import ComicFuzAdapter
     from screenshot_crawler.site_adapters.ebookjapan import EbookJapanAdapter
@@ -566,6 +567,7 @@ def _registry(values: dict[str, str] | None = None) -> AdapterRegistry:
     from screenshot_crawler.site_adapters.zeblack import ZeblackAdapter
 
     registry.register("bookwalker", BookWalkerAdapter)
+    registry.register("championcross", ChampioncrossAdapter)
     registry.register("jumpplus", JumpPlusAdapter)
     registry.register("magapoke", MagapokeAdapter)
     registry.register("mangaone", MangaOneAdapter)
@@ -595,6 +597,7 @@ def _batch_adapter_registry(values: dict[str, str]) -> AdapterRegistry:
 
     registry = AdapterRegistry()
     from screenshot_crawler.site_adapters.bookwalker import BookWalkerAdapter
+    from screenshot_crawler.site_adapters.championcross import ChampioncrossAdapter
     from screenshot_crawler.site_adapters.comicdays import ComicDaysAdapter
     from screenshot_crawler.site_adapters.comicfuz import ComicFuzAdapter
     from screenshot_crawler.site_adapters.ebookjapan import EbookJapanAdapter
@@ -616,6 +619,7 @@ def _batch_adapter_registry(values: dict[str, str]) -> AdapterRegistry:
             auto_login_password=env_value("BOOKWALKER_PASSWORD", values),
         ),
     )
+    registry.register("championcross", ChampioncrossAdapter)
     registry.register("jumpplus", JumpPlusAdapter)
     registry.register("magapoke", MagapokeAdapter)
     registry.register("mangaone", MangaOneAdapter)
@@ -640,6 +644,7 @@ def _discovery_registry() -> DiscoveryAdapterRegistry:
     """Build the Discovery registry separately from viewer adapters."""
 
     from screenshot_crawler.site_adapters.bookwalker import BookWalkerDiscoveryAdapter
+    from screenshot_crawler.site_adapters.championcross import ChampioncrossDiscoveryAdapter
     from screenshot_crawler.site_adapters.comicdays import ComicDaysDiscoveryAdapter
     from screenshot_crawler.site_adapters.comicfuz import ComicFuzDiscoveryAdapter
     from screenshot_crawler.site_adapters.ebookjapan import EbookJapanDiscoveryAdapter
@@ -656,6 +661,7 @@ def _discovery_registry() -> DiscoveryAdapterRegistry:
 
     registry = DiscoveryAdapterRegistry()
     registry.register("bookwalker", BookWalkerDiscoveryAdapter)
+    registry.register("championcross", ChampioncrossDiscoveryAdapter)
     registry.register("jumpplus", JumpPlusDiscoveryAdapter)
     registry.register("magapoke", MagapokeDiscoveryAdapter)
     registry.register("mangaone", MangaOneDiscoveryAdapter)
@@ -681,12 +687,14 @@ def _batch_policy_registry() -> SitePolicyRegistry:
     registry.register("zeblack", ZeblackSitePolicy)
     registry.register("comicfuz", ComicFuzSitePolicy)
     registry.register("ebookjapan", EbookJapanSitePolicy)
+    from screenshot_crawler.site_policies.championcross import ChampioncrossSitePolicy
     from screenshot_crawler.site_policies.comicdays import ComicDaysSitePolicy
     from screenshot_crawler.site_policies.hanayume import HanayumeSitePolicy
     from screenshot_crawler.site_policies.herosweb import HeroswebSitePolicy
     from screenshot_crawler.site_policies.yanmaga import YanmagaSitePolicy
     from screenshot_crawler.site_policies.younganimal import YounganimalSitePolicy
     registry.register("comicdays", ComicDaysSitePolicy)
+    registry.register("championcross", ChampioncrossSitePolicy)
     registry.register("piccoma", PiccomaSitePolicy)
     registry.register("hanayume", HanayumeSitePolicy)
     registry.register("herosweb", HeroswebSitePolicy)

@@ -1,6 +1,6 @@
 # チャンピオンクロス — Free-only Site Adapter Runbook
 
-**Status: PLANNED / NOT YET IMPLEMENTED (2026-12-02)**  
+**Status: IMPLEMENTED / SYNTHETIC E2E VERIFIED (2026-12-02)**. Live verification limits are recorded in [PROGRESS.md](PROGRESS.md).
 Site key: `championcross`  
 Implementation branch: `feat/championcross-free` (着手時の最新 `main` から作成。自動マージしない)  
 Progress / evidence: [PROGRESS.md](PROGRESS.md)

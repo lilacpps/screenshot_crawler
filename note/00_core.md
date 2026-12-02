@@ -239,7 +239,7 @@ Regression files: tests/unit/test_{cli,batch_executor,access_guard,core_features
 yanmaga_policy}.py and tests/integration/test_local_viewer_flows.py. The SPEC,
 ARCHITECTURE, DISCOVERY_AND_BATCH, ACCESS_CONTROL_AND_PACING, its PLAN,
 MAGAPOKE_BATCH_ACCESS and DECISIONS documents carry the same execution contract.
-All thirteen current site notes carry their common retry boundary and exceptions.
+All current site notes carry their common retry boundary and exceptions.
 
 ## Younganimal Premium integration (2026-11-21)
 
@@ -4387,3 +4387,19 @@ Artifacts. The source/config freeze matched 230 Python files plus runtime
 configuration, and imported modules resolved to this worktree. Current site
 behavior, final audit paths and verification limits are in
 `runbooks/herosweb-free/PROGRESS.md` and `note/16_herosweb.md`.
+
+## Championcross integration (2026-12-02)
+
+Championcross is wired into the existing manual Viewer, Batch Viewer,
+Discovery, and Batch policy CLI registries. Its policy admits only available
+free rows through direct access and exposes no quota/resource or grant-only
+passes. `crawler.yaml` sets 5 s between Discovery targets, 1.5 s between Viewer
+turns, and 5 s between Batch candidates, with all configured access stop flags
+enabled. The existing URL registration flow accepts canonical Work URLs and
+requires explicit guarded one-document evidence to convert an episode URL to
+its Work URL; scripts remain disabled and the exact header Work identity/link
+must agree. `registration/draft.PREVIEW_SITES` includes Championcross, allowing
+the existing Work editor's complete-list preview. No shared Core or Batch
+logic changed. Site-specific behavior, synthetic tests, and live limits are in
+`note/17_championcross.md` and
+`runbooks/championcross-free/PROGRESS.md`.

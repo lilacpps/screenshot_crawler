@@ -1148,6 +1148,7 @@ def test_ebookjapan_cli_batch_plan_prints_listing_position_order(
 def test_batch_policy_registry_contains_supported_sites() -> None:
     assert cli._batch_policy_registry().sites() == (
         "bookwalker",
+        "championcross",
         "comicdays",
         "comicfuz",
         "ebookjapan",
@@ -1186,6 +1187,9 @@ def test_batch_policy_registry_contains_supported_sites() -> None:
     herosweb_policy = cli._batch_policy_registry().create("herosweb")
     assert herosweb_policy.supported_access_resources() == ()
     assert herosweb_policy.grant_only_supported_access_resources() == ()
+    championcross_policy = cli._batch_policy_registry().create("championcross")
+    assert championcross_policy.supported_access_resources() == ()
+    assert championcross_policy.grant_only_supported_access_resources() == ()
     younganimal_policy = cli._batch_policy_registry().create("younganimal")
     assert younganimal_policy.supported_access_resources() == ("work_ticket", "premium_ticket")
     assert younganimal_policy.grant_only_supported_access_resources() == ("work_ticket", "premium_ticket")
@@ -1209,6 +1213,7 @@ def test_batch_policy_registry_contains_supported_sites() -> None:
 def test_discovery_and_batch_registries_contain_supported_sites() -> None:
     expected_crawl_sites = (
         "bookwalker",
+        "championcross",
         "comicdays",
         "comicfuz",
         "ebookjapan",
@@ -1225,6 +1230,7 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
     )
     expected_batch_sites = (
         "bookwalker",
+        "championcross",
         "comicdays",
         "comicfuz",
         "ebookjapan",
@@ -1246,6 +1252,7 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
         assert type(batch_adapters.create(site)).has_readable_current_episode is not SiteAdapter.has_readable_current_episode
     assert cli._discovery_registry().sites() == (
         "bookwalker",
+        "championcross",
         "comicdays",
         "comicfuz",
         "ebookjapan",
@@ -1267,6 +1274,10 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
     assert "herosweb" in cli._batch_policy_registry().sites()
     assert "younganimal" in cli._batch_policy_registry().sites()
     assert "comicfuz" in cli._batch_policy_registry().sites()
+    assert cli._registry().create("championcross").__class__.__name__ == "ChampioncrossAdapter"
+    assert cli._batch_adapter_registry({}).create("championcross").__class__.__name__ == "ChampioncrossAdapter"
+    assert cli._discovery_registry().create("championcross").__class__.__name__ == "ChampioncrossDiscoveryAdapter"
+    assert cli._batch_policy_registry().create("championcross").__class__.__name__ == "ChampioncrossSitePolicy"
     assert cli._registry().create("kadocomi").__class__.__name__ == "KadocomiAdapter"
     assert cli._registry().create("yanmaga").__class__.__name__ == "YanmagaAdapter"
     assert cli._registry().create("ebookjapan").__class__.__name__ == "EbookJapanAdapter"
