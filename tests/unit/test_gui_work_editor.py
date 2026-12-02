@@ -6,6 +6,8 @@ import zipfile
 
 import pytest
 
+from tests.helpers.acquisition_scope import synthetic_discovery_service
+
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -20,7 +22,6 @@ from screenshot_crawler.discovery import (
     DiscoveredSource,
     DiscoveryAdapter,
     DiscoveryAdapterRegistry,
-    DiscoveryService,
 )
 from screenshot_crawler.gui.execution_dialog import ExecutionPreviewDialog
 from screenshot_crawler.gui.main_window import MainWindow
@@ -94,7 +95,7 @@ def setup(tmp_path, existing):
     registry = DiscoveryAdapterRegistry()
     for site in ("zeblack", "jumpplus"):
         registry.register(site, SyntheticFull)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     initial = (a, b)[:existing]
     WatchlistService(path).apply_edit(initial)
     for target in initial:

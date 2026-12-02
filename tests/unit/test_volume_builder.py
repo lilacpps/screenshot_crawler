@@ -16,8 +16,20 @@ from screenshot_crawler.catalog import (
     SourceTargetInput,
     WorkInput,
 )
+from screenshot_crawler.maintenance.finalization_cleanup import (
+    apply_cleanup,
+    cleanup_history,
+    cleanup_recovery_needed,
+    preview_cleanup,
+    recover_cleanup,
+)
+from screenshot_crawler.maintenance.recrawl_apply import RecrawlPaths
 from screenshot_crawler.maintenance.volume_builder import export
-from screenshot_crawler.maintenance.volume_builder.inventory import read_inventory
+from screenshot_crawler.maintenance.volume_builder.inventory import (
+    FinalizationStale,
+    digest,
+    read_inventory,
+)
 from screenshot_crawler.maintenance.volume_builder.matching import (
     chapter,
     match_reference,
@@ -25,12 +37,21 @@ from screenshot_crawler.maintenance.volume_builder.matching import (
 )
 from screenshot_crawler.maintenance.volume_builder.planner import Boundary, MappingDraft, build_plan
 from screenshot_crawler.maintenance.volume_builder.storage import load_draft, save_draft
+from screenshot_crawler.maintenance.work_completion import WorkCompletion
+from screenshot_crawler.maintenance.work_finalize import (
+    active_receipt,
+    apply_finalization,
+    finalization_recovery_needed,
+    preview_finalization,
+    recover_finalization,
+)
 from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
     ReferenceBook,
     ReferenceEpisode,
     make_reference,
 )
 from screenshot_crawler.volume_reference import native_reference
+from screenshot_crawler.watchlist.service import WatchlistService
 
 
 @pytest.fixture
@@ -106,6 +127,560 @@ def test_inventory_reads_the_exact_work_and_preserves_inputs(library):
     assert result.rows[0].page_count == 1
     assert result.rows[-1].source.id == book.id and result.rows[-1].volume == 12
     assert before == [path.read_bytes() for path in protected]
+
+
+def test_completion_omission_is_bound_to_the_current_source_set(library):
+    catalog, watchlist, root, work, _, add = library
+    item, source, _ = add(1, status="pending")
+    _, completed, path = add(2)
+    completion = WorkCompletion(
+        work.work_key, catalog.path, watchlist, root,
+        root.parent / "management", root.parent / "crawl-status",
+    )
+    before = (catalog.path.read_bytes(), watchlist.read_bytes(), path.read_bytes())
+    inventory = completion.inventory()
+    saved = completion.save_omissions(inventory, {source.id}, "取得終了を確認")
+    assert saved == {source.id: "取得終了を確認"}
+    assert completion.omissions(completion.inventory()) == saved
+    assert catalog.get_item(item.id).status == "pending"
+    assert before == (catalog.path.read_bytes(), watchlist.read_bytes(), path.read_bytes())
+    completion.save_omissions(inventory, {completed.id}, "別冊")
+    replacement = replace(inventory.rows[1], run=replace(inventory.rows[1].run, id=9999))
+    assert completion.omissions(replace(inventory, rows=(inventory.rows[0], replacement))) == saved
+    add(3, status="pending")
+    assert completion.omissions(completion.inventory()) == {}
+    with pytest.raises(FinalizationStale):
+        completion.save_omissions(inventory, {source.id}, None)
+
+
+def test_completion_renumber_is_independent_and_refreshes_input(library):
+    catalog, watchlist, root, work, _, add = library
+    _, _, expected = add(1)
+    original = expected.rename(expected.with_name("older-name.zip"))
+    _, artifact = catalog.read_work_archive_artifacts(work.work_key)[0]
+    catalog.update_artifact_locators({artifact.id: (artifact.locator, original.as_posix())})
+    completion = WorkCompletion(
+        work.work_key, catalog.path, watchlist, root,
+        root.parent / "management", root.parent / "crawl-status",
+    )
+    assert completion.inventory().rows[0].status == "invalid"
+    preview = completion.renumber_preview()
+    assert not preview.strict_blockers
+    assert len(preview.executable_entries) == 1
+    data = original.read_bytes()
+    result = completion.renumber(preview)
+    assert result.error is None and result.renamed == 1
+    assert not original.exists() and expected.read_bytes() == data
+    assert completion.inventory().rows[0].status == "ready"
+
+
+def _completion_export(library, *, pending=False):
+    catalog, watchlist, library_root, work, _, add = library
+    _, source, _ = add(1, members=(("page-0001.webp", b"synthetic page"),))
+    excluded = ()
+    if pending:
+        _, pending_source, _ = add(2, status="pending")
+        excluded = (pending_source.id,)
+    completion = WorkCompletion(
+        work.work_key, catalog.path, watchlist, library_root,
+        library_root.parent / "management", library_root.parent / "crawl-status",
+    )
+    paths = RecrawlPaths(
+        catalog.path, watchlist, library_root, library_root.parent / "reimport-backup",
+        completion.status, completion.management,
+    )
+    mapping = MappingDraft(
+        boundaries=(Boundary(source.id, 1),), last_episode=source.id, excluded=excluded,
+    )
+    plan = build_plan(completion.inventory(), mapping)
+    generated = export.apply_export(
+        plan, catalog=catalog.path, watchlist=watchlist, library=library_root,
+        management=completion.management, root=library_root.parent / "Books-finalized",
+    )
+    return completion, paths, generated.directory, excluded
+
+
+def test_finalization_checks_omission_and_manual_archive_never_reactivates_receipt(library):
+    completion, paths, output, (excluded,) = _completion_export(library, pending=True)
+    blocked = preview_finalization(completion, paths)
+    assert not blocked.ready and any("未収録了承" in message for message in blocked.blockers)
+    completion.save_omissions(completion.inventory(), {excluded}, "未収録で確定")
+    preview = preview_finalization(completion, paths)
+    assert preview.ready, preview.blockers
+    receipt = apply_finalization(completion, paths, preview)
+    assert apply_finalization(completion, paths, preview) == receipt
+    assert active_receipt(completion) == receipt and output.is_dir()
+    watchlist = WatchlistService(completion.watchlist)
+    watchlist.add(
+        key="unrelated", work_key="unrelated", site="mangaone",
+        url="https://test.invalid/unrelated", label="Unrelated",
+    )
+    assert active_receipt(completion) == receipt
+    watchlist.set_work_archived(completion.work_key, False)
+    assert active_receipt(completion) is None
+    watchlist.set_work_archived(completion.work_key, True)
+    assert active_receipt(completion) is None
+    assert watchlist.read_document().is_archived(completion.work_key)
+
+
+@pytest.mark.parametrize("stop", ["recorded", "archived"])
+def test_finalize_journal_recovery_uses_watchlist_commit_state(library, stop):
+    completion, paths, _, _ = _completion_export(library)
+    preview = preview_finalization(completion, paths)
+    assert preview.ready, preview.blockers
+
+    def interrupt(stage):
+        if stage == stop:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_finalization(completion, paths, preview, checkpoint=interrupt)
+    assert finalization_recovery_needed(completion)
+    assert active_receipt(completion) is None
+    assert recover_finalization(completion, paths) == (
+        "committed" if stop == "archived" else "rolled_back"
+    )
+    assert not finalization_recovery_needed(completion)
+    assert (active_receipt(completion) is not None) == (stop == "archived")
+
+
+@pytest.mark.parametrize("field", ["decision_digest", "omission_digest", "generation_operation", "approval"])
+def test_finalize_recovery_rejects_tampered_journal_evidence(library, field):
+    from screenshot_crawler.maintenance.work_finalize import _journal
+
+    completion, paths, _, _ = _completion_export(library)
+    preview = preview_finalization(completion, paths)
+
+    def interrupt(stage):
+        if stage == "archived":
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_finalization(completion, paths, preview, checkpoint=interrupt)
+    path = _journal(completion)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["receipt"][field] = "0" * 32
+    if field != "approval":
+        updated = {name: state["receipt"][name] for name in preview.evidence}
+        state["receipt"]["approval"] = digest(updated)
+    path.write_text(json.dumps(state), encoding="utf-8")
+    with pytest.raises(ValueError, match="承認証跡"):
+        recover_finalization(completion, paths)
+    assert finalization_recovery_needed(completion)
+    assert active_receipt(completion) is None
+
+
+def test_finalize_rechecks_output_and_accepts_a_locator_change_with_same_bytes(library):
+    completion, paths, output, _ = _completion_export(library)
+    catalog = CatalogService(completion.catalog)
+    row, = completion.inventory().rows
+    changed = row.path.parent / "retained" / row.path.name
+    changed.parent.mkdir()
+    row.path.rename(changed)
+    catalog.update_artifact_locators({row.artifact.id: (row.artifact.locator, changed.as_posix())})
+    preview = preview_finalization(completion, paths)
+    assert preview.ready, preview.blockers
+    (next(output.glob("*.zip"))).write_bytes(b"external modification")
+    with pytest.raises(ValueError, match="終了条件が変更"):
+        apply_finalization(completion, paths, preview)
+    assert active_receipt(completion) is None
+    assert not WatchlistService(completion.watchlist).read_document().is_archived(completion.work_key)
+
+
+def test_finalization_refuses_generation_for_previous_successful_run_even_with_equal_bytes(library):
+    completion, paths, _, _ = _completion_export(library)
+    catalog = CatalogService(completion.catalog)
+    row, = completion.inventory().rows
+    old_bytes = row.path.read_bytes()
+    old = row.path.rename(row.path.with_name("previous.zip"))
+    catalog.update_artifact_locators({row.artifact.id: (row.artifact.locator, old.as_posix())})
+    row.path.write_bytes(old_bytes)
+    current = catalog.create_crawl_run(
+        item_id=row.item.id, source_id=row.source.id, target_id=row.run.target_id,
+        access_strategy="direct",
+    )
+    catalog.mark_crawl_run_succeeded(current.id, page_count=1)
+    catalog.create_artifact(
+        ArtifactInput("archive", "zip", row.artifact.sha256, len(old_bytes),
+                      "filesystem", row.path.as_posix(), "present"),
+        item_id=row.item.id, crawl_run_id=current.id,
+    )
+    preview = preview_finalization(completion, paths)
+    assert not preview.ready
+    assert "再生成" in "\n".join(preview.blockers)
+
+
+def test_offscreen_end_tab_is_independent_and_disables_archived_operations(library, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from time import monotonic, sleep
+
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    completion, _, _, _ = _completion_export(library)
+    dialog = WorkFinalizationDialog(
+        completion.work_key, catalog_path=completion.catalog, watchlist_path=completion.watchlist,
+        library_root=completion.library, management_root=completion.management,
+    )
+
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    wait()
+    dialog._preview_end()
+    wait()
+    assert dialog.apply_end_button.isEnabled(), dialog.end_summary.toPlainText()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    dialog.apply_end_button.click()
+    wait()
+    assert dialog.archive_committed and active_receipt(completion)
+    assert not dialog.acquisition_page.isEnabled()
+    assert not dialog.quality_page.isEnabled()
+    assert "終了確定済み" in dialog.end_summary.toPlainText()
+    dialog.reject()
+
+
+def _archived_for_cleanup(library):
+    completion, paths, output, _ = _completion_export(library)
+    row, = completion.inventory().rows
+    preview = preview_finalization(completion, paths)
+    assert preview.ready, preview.blockers
+    apply_finalization(completion, paths, preview)
+    return completion, row, output
+
+
+def test_cleanup_retires_restores_and_resumes_explicit_delete_with_moved_output(library):
+    completion, row, output = _archived_for_cleanup(library)
+    catalog = CatalogService(completion.catalog)
+    src = row.path
+    status = completion.status / src.relative_to(completion.library).with_suffix(".json")
+    status.parent.mkdir(parents=True)
+    status.write_text(json.dumps({"archive_path": src.as_posix(), "page_count": 1, "status": "completed"}))
+    zip_bytes, status_bytes = src.read_bytes(), status.read_bytes()
+    relocated_output = output.rename(output.parent / "moved")
+    work_watchlist = completion.watchlist.read_bytes()
+    finished = {p.name: p.read_bytes() for p in relocated_output.iterdir()}
+    with pytest.raises(ValueError, match="保存先"):
+        preview_cleanup(completion)
+
+    plan = preview_cleanup(completion, directory=relocated_output)
+    assert len(plan.records) == 1 and plan.bytes == len(zip_bytes) + len(status_bytes)
+    assert apply_cleanup(completion, plan).completed == 1
+    record, = cleanup_history(completion)
+    assert not src.exists() and not status.exists()
+    assert Path(record["moves"][0]["new"]).read_bytes() == zip_bytes
+    assert catalog.get_item(row.item.id) == row.item
+    restore = preview_cleanup(completion, action="restore", selected=record["id"])
+    assert apply_cleanup(completion, restore).completed == 1
+    assert src.read_bytes() == zip_bytes and status.read_bytes() == status_bytes
+    assert catalog.get_artifact(row.artifact.id) == row.artifact
+
+    assert apply_cleanup(completion, preview_cleanup(completion, directory=relocated_output)).completed == 1
+    record = next(value for value in cleanup_history(completion) if value["phase"] == "retired")
+    delete = preview_cleanup(completion, action="delete", selected=record["id"], directory=relocated_output)
+
+    def interrupt(stage):
+        if stage == "file_deleted":
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_cleanup(completion, delete, checkpoint=interrupt)
+    assert cleanup_recovery_needed(completion)
+    assert recover_cleanup(completion) == "committed"
+    assert not cleanup_recovery_needed(completion)
+    assert catalog.get_artifact(row.artifact.id).state == "deleted"
+    assert catalog.get_item(row.item.id) == row.item
+    assert all(not Path(move["new"]).exists() for move in record["moves"])
+    assert completion.watchlist.read_bytes() == work_watchlist
+    assert {p.name: p.read_bytes() for p in relocated_output.iterdir()} == finished
+
+
+def test_cleanup_restart_rolls_back_before_catalog_commit(library):
+    completion, row, _ = _archived_for_cleanup(library)
+    catalog = CatalogService(completion.catalog)
+    original = row.path.read_bytes()
+    preview = preview_cleanup(completion)
+
+    def interrupt(stage):
+        if stage == "file_moved":
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_cleanup(completion, preview, checkpoint=interrupt)
+    assert not row.path.exists() and cleanup_recovery_needed(completion)
+    assert recover_cleanup(completion) == "rolled_back"
+    assert row.path.read_bytes() == original
+    assert catalog.get_artifact(row.artifact.id) == row.artifact
+
+
+def test_cleanup_skips_missing_zip_and_requires_current_archive_receipt(library):
+    completion, row, output = _archived_for_cleanup(library)
+    catalog = CatalogService(completion.catalog)
+    row.path.unlink()
+    plan = preview_cleanup(completion)
+    assert not plan.records and any("既にありません" in reason for reason in plan.exclusions)
+    assert catalog.get_item(row.item.id) == row.item and output.is_dir()
+    watchlist = WatchlistService(completion.watchlist)
+    watchlist.set_work_archived(completion.work_key, False)
+    watchlist.set_work_archived(completion.work_key, True)
+    with pytest.raises(ValueError, match="有効な終了確定"):
+        preview_cleanup(completion)
+
+
+def test_cleanup_rejects_foreign_reference_and_keeps_finished_output(library):
+    completion, row, output = _archived_for_cleanup(library)
+    catalog = CatalogService(completion.catalog)
+    other = catalog.create_work(WorkInput("other", "Same Title", "Writer", "漫画"))
+    other_item = catalog.create_item(ItemInput("Same episode"), work_id=other.id)
+    catalog.create_artifact(
+        ArtifactInput("archive", "zip", row.artifact.sha256, row.artifact.byte_size,
+                      "filesystem", row.path.as_posix(), "present"),
+        item_id=other_item.id,
+    )
+    preview = preview_cleanup(completion)
+    assert not preview.records and any("共有" in reason for reason in preview.exclusions)
+    assert row.path.is_file() and output.is_dir()
+
+
+def test_cleanup_restore_requires_retirement_receipt_still_active(library):
+    completion, row, output = _archived_for_cleanup(library)
+    catalog = CatalogService(completion.catalog)
+    assert apply_cleanup(completion, preview_cleanup(completion)).completed == 1
+    record, = cleanup_history(completion)
+    stale_restore = preview_cleanup(completion, action="restore", selected=record["id"])
+    WatchlistService(completion.watchlist).set_work_archived(completion.work_key, False)
+    with pytest.raises(ValueError, match="終了確定が有効"):
+        apply_cleanup(completion, stale_restore)
+    assert not row.path.exists() and Path(record["moves"][0]["new"]).is_file()
+    assert catalog.get_item(row.item.id) == row.item and output.is_dir()
+
+
+def test_work_deletion_preview_recognizes_retired_archive_without_selecting_output(library):
+    from screenshot_crawler.maintenance.work_deletion import WorkDeletionPreviewService
+    from screenshot_crawler.management.jobs import JobStore
+
+    completion, row, output = _archived_for_cleanup(library)
+    preview = preview_cleanup(completion)
+    assert apply_cleanup(completion, preview).completed == 1
+    store = JobStore(completion.management / "jobs.sqlite", catalog_path=completion.catalog)
+    store.initialize()
+    deletion = WorkDeletionPreviewService()
+    deletion.bind_management_stores(completion.catalog, [store.path])
+    plan = deletion.preview(
+        completion.work_key, catalog_path=completion.catalog, watchlist_path=completion.watchlist,
+        management_paths=(store.path,), library_root=completion.library,
+        status_root=completion.status, trash_root=completion.library.parent / "trash" / "work-deletion",
+    )
+    assert plan.ready, plan.blockers
+    artifact, = plan.artifacts
+    assert artifact.artifact_id == row.artifact.id and artifact.move_eligible
+    assert not Path(artifact.source_path).is_relative_to(output)
+    assert output.is_dir()
+
+
+def test_offscreen_work_completion_through_normal_batch_and_cleanup(library, monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta
+    from time import monotonic, sleep
+
+    from screenshot_crawler.batch import BatchExecutor, BatchPlanner
+    from screenshot_crawler.catalog.service import JST
+    from screenshot_crawler.site_adapters.registry import AdapterRegistry
+    from screenshot_crawler.site_policies import MangaOneSitePolicy, SitePolicyRegistry
+    from tests.unit.test_batch_executor import EmptyManifestRunner, FakeAdapter
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import QItemSelectionModel
+    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    catalog, watchlist, root, work, _, add = library
+    one, one_source, ready = add(1)
+    two, two_source, before_recrawl = add(2)
+    three, three_source, _ = add(3)
+    other = catalog.create_work(WorkInput("other", work.title, "External owner", work.genre))
+    _, _, unrelated = add(9, owner=other, key="other")
+    unrelated_bytes = unrelated.read_bytes()
+    catalog.update_source_external_state(two_source.site, two_source.external_id, access_mode="free")
+    catalog.update_source_external_state(three_source.site, three_source.external_id, access_mode="quota")
+
+    initial = ready.rename(ready.with_name("old-number.zip"))
+    first_zip = next(archive for _, archive in catalog.read_work_archive_artifacts(work.work_key)
+                     if archive.item_id == one.id)
+    catalog.update_artifact_locators({first_zip.id: (first_zip.locator, initial.as_posix())})
+    initial_bytes = initial.read_bytes()
+    output_root = root.parent / "Books-finalized"
+    kwargs = {
+        "catalog_path": catalog.path, "watchlist_path": watchlist, "library_root": root,
+        "management_root": root.parent / "management", "output_root": output_root,
+    }
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+
+    def wait(dialog):
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    dialog = WorkFinalizationDialog(work.work_key, **kwargs)
+    wait(dialog)
+    dialog._refresh_acquisition()
+    wait(dialog)
+    assert dialog.acquisition_table.rowCount() == 3
+    dialog._scan_quality()
+    wait(dialog)
+    dialog.quality_table.selectRow(0)
+    dialog.accept_quality_button.click()
+    wait(dialog)
+    selection = dialog.quality_table.selectionModel()
+    for index in (1, 2):
+        selection.select(
+            dialog.quality_table.model().index(index, 0),
+            QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+        )
+    dialog.prepare_recrawl_button.click()
+    wait(dialog)
+    assert catalog.get_item(two.id).status == catalog.get_item(three.id).status == "pending"
+    assert not before_recrawl.exists()
+    dialog.reject()
+
+    class WaitingQuotaPolicy(MangaOneSitePolicy):
+        def available_quota(self, sources, now):
+            return 0
+
+    watch = WatchlistService(watchlist)
+    policies = SitePolicyRegistry()
+    policies.register("mangaone", WaitingQuotaPolicy)
+    adapters = AdapterRegistry()
+    adapters.register("mangaone", FakeAdapter)
+    planner = BatchPlanner(catalog, policies, watchlist=watch, library_dir=root)
+    executor = BatchExecutor(
+        catalog, policies, adapters, watchlist=watch, library_dir=root, runner_factory=EmptyManifestRunner,
+    )
+    now = datetime(2026, 12, 1, 10, tzinfo=JST)
+    ordinary = planner.plan(site="mangaone", now=now)
+    assert [candidate.item_id for candidate in ordinary.candidates] == [two.id]
+    assert any(skip.item_id == three.id and skip.reason == "quota_exhausted" for skip in ordinary.skipped)
+    asyncio.run(executor.execute_candidate(
+        object(), ordinary.candidates[0], output_root=root.parent / "batch", library_dir=root, now=now,
+    ))
+    assert catalog.get_item(three.id).status == "pending"
+    partial = WorkFinalizationDialog(work.work_key, **kwargs)
+    wait(partial)
+    partial._scan_quality()
+    wait(partial)
+    assert partial.quality_decisions == {one.id: "accept"}
+    assert {result.item.id for result in partial.quality_report.results} == {one.id, two.id}
+    partial.reject()
+
+    later = now + timedelta(days=4)
+    catalog.record_quota_access(
+        three_source.id, quota_started_at=later, access_granted_until=later + timedelta(days=1),
+    )
+    later_plan = planner.plan(site="mangaone", now=later)
+    assert [candidate.item_id for candidate in later_plan.candidates] == [three.id]
+    asyncio.run(executor.execute_candidate(
+        object(), later_plan.candidates[0], output_root=root.parent / "batch", library_dir=root, now=later,
+    ))
+    final = WorkFinalizationDialog(work.work_key, **kwargs)
+    wait(final)
+    final._preview_renumber()
+    wait(final)
+    final.apply_renumber_button.click()
+    wait(final)
+    assert ready.read_bytes() == initial_bytes and not initial.exists()
+    final._scan_quality()
+    wait(final)
+    assert final.quality_decisions == {one.id: "accept"}
+    final.quality_table.selectAll()
+    final.accept_quality_button.click()
+    wait(final)
+    final.table.selectRow(0)
+    final.start_button.click()
+    final.table.selectRow(2)
+    final.end_button.click()
+    assert final.plan.ready and final.plan.volumes[0].rows[0].source.id == one_source.id
+    final.generate_button.click()
+    wait(final)
+    final._preview_end()
+    wait(final)
+    assert final.apply_end_button.isEnabled(), final.end_summary.toPlainText()
+    final.apply_end_button.click()
+    wait(final)
+    receipt = active_receipt(final.completion)
+    assert receipt and watch.read_document().is_archived(work.work_key)
+    assert not planner.plan(site="mangaone", selected_keys=("chapters",), now=later).candidates
+    finished, = Path(receipt["directory"]).iterdir()
+    finished_bytes = finished.read_bytes()
+
+    final.preview_retire_button.click()
+    wait(final)
+    assert final.cleanup_plan and len(final.cleanup_plan.records) == 3
+    final.apply_cleanup_button.click()
+    wait(final)
+    final.cleanup_records.setCurrentIndex(1)
+    final.preview_delete_button.click()
+    wait(final)
+    assert final.cleanup_plan and final.cleanup_plan.action == "delete"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("", True))
+    final.apply_cleanup_button.click()
+    assert len([entry for entry in cleanup_history(final.completion) if entry["phase"] == "retired"]) == 3
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("削除", True))
+    final.apply_cleanup_button.click()
+    wait(final)
+    assert len([entry for entry in cleanup_history(final.completion) if entry["phase"] == "deleted"]) == 1
+    assert [catalog.get_item(item.id).status for item in (one, two, three)] == ["completed"] * 3
+    assert unrelated.read_bytes() == unrelated_bytes and finished.read_bytes() == finished_bytes
+    final.reject()
+
+
+def test_finalize_and_retire_all_assigned_keys_across_sites(library):
+    catalog, watchlist, root, work, configure, add = library
+    configure(("book-a", "bookwalker", 10), ("book-b", "ebookjapan", 20))
+    first, first_source, first_zip = add(
+        3, key="book-a", site="bookwalker", kind="book", label="第1巻", ordinal=1,
+        members=(("page-0001.jpg", b"first volume"),),
+    )
+    second, second_source, second_zip = add(
+        4, key="book-b", site="ebookjapan", kind="book", label="第2巻", ordinal=2,
+        members=(("page-0001.webp", b"second volume"),),
+    )
+    completion = WorkCompletion(
+        work.work_key, catalog.path, watchlist, root,
+        root.parent / "management", root.parent / "crawl-status",
+    )
+    paths = RecrawlPaths(
+        catalog.path, watchlist, root, root.parent / "reimport-backup",
+        completion.status, completion.management,
+    )
+    original = {first_source.id: first_zip.read_bytes(), second_source.id: second_zip.read_bytes()}
+    plan = build_plan(completion.inventory(), MappingDraft())
+    assert plan.ready, plan.blockers
+    output = export.apply_export(
+        plan, catalog=catalog.path, watchlist=watchlist, library=root,
+        management=completion.management, root=root.parent / "Books-finalized",
+    )
+    preview = preview_finalization(completion, paths)
+    assert preview.ready, preview.blockers
+    apply_finalization(completion, paths, preview)
+    cleanup = preview_cleanup(completion)
+    assert {row["source_id"] for row in cleanup.records} == set(original)
+    assert apply_cleanup(completion, cleanup).completed == 2
+    for record in cleanup_history(completion):
+        assert Path(record["moves"][0]["new"]).read_bytes() == original[record["source_id"]]
+    assert [p.read_bytes() for p in sorted(output.directory.iterdir())] == list(original.values())
+    assert catalog.get_item(first.id).status == catalog.get_item(second.id).status == "completed"
 
 
 def test_inventory_requires_unique_work_wide_order_and_actual_prefix(library):
@@ -212,6 +787,14 @@ def test_offscreen_manual_plan_workflow(library, monkeypatch):
     dialog = WorkFinalizationDialog(work.work_key, **paths)
     dialog.open()
     wait(dialog)
+    dialog._refresh_acquisition()
+    wait(dialog)
+    assert dialog.acquisition_table.rowCount() == 2
+    assert "完了一覧の証拠" in dialog.acquisition_summary.toPlainText()
+    dialog._preview_renumber()
+    wait(dialog)
+    assert dialog.renumber_plan.work_key == work.work_key
+    assert not dialog.apply_renumber_button.isEnabled()
     dialog.table.selectRow(0)
     dialog.number.setValue(3)
     dialog.start_button.click()
@@ -238,6 +821,49 @@ def test_offscreen_manual_plan_workflow(library, monkeypatch):
     wait(reopened)
     assert (out / "漫画" / "Same Title" / "Same Title-第03巻-Writer.zip").is_file()
     reopened.reject()
+
+
+def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from time import monotonic, sleep
+
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    catalog, watchlist, root, work, _, add = library
+    first, _, first_path = add(1)
+    second, _, second_path = add(2)
+    dialog = WorkFinalizationDialog(
+        work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
+        library_root=root, management_root=root.parent / "management",
+    )
+
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    wait()
+    dialog._scan_quality()
+    wait()
+    assert dialog.quality_table.rowCount() == 2
+    dialog.quality_table.selectRow(0)
+    dialog.accept_quality_button.click()
+    wait()
+    assert dialog.quality_decisions == {first.id: "accept"}
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    dialog.quality_table.selectRow(1)
+    dialog.prepare_recrawl_button.click()
+    wait()
+    assert first_path.exists() and catalog.get_item(first.id).status == "completed"
+    assert not second_path.exists() and catalog.get_item(second.id).status == "pending"
+    assert "再取得準備 1" in dialog.status.text()
+    dialog.reject()
 
 
 def _export_fixture(library):

@@ -329,11 +329,11 @@ def test_archive_filter_cross_site_search_selection_and_restore(qt_app, mode):
     model.set_archive_filter(ArchiveFilter.ARCHIVED)
     model.set_search("")
     assert model.selected_keys == set()
-    assert model.selectable_key_identities() == {"wk-1", "wk-2"}
+    assert not model.selectable_key_identities()
     work = next(node for node in model._nodes.values() if node.kind == "work" and node.work_key == "same-work")
     assert "アーカイブ済み" in model.display_value(work, 0)
     model.set_checked_keys({"wk-1", "wk-2"})
-    assert model.selected_keys == {"wk-1", "wk-2"}
+    assert not model.selected_keys
     model.set_archive_filter(ArchiveFilter.NORMAL)
     assert not model.selected_keys
     model.set_archive_filter(ArchiveFilter.ALL)

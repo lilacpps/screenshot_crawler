@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -29,6 +30,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from screenshot_crawler.catalog import CatalogService
+from screenshot_crawler.maintenance.finalization_cleanup import (
+    apply_cleanup,
+    cleanup_history,
+    cleanup_recovery_needed,
+    preview_cleanup,
+    recover_cleanup,
+)
+from screenshot_crawler.maintenance.recrawl import (
+    AMBIGUOUS_ARTIFACT,
+    ArchiveClassification,
+    scan_catalog,
+)
+from screenshot_crawler.maintenance.recrawl_apply import (
+    RecrawlPaths,
+    apply_selected,
+    can_accept,
+    decisions,
+    preview_recrawl,
+    recover_recrawl,
+    recovery_needed,
+    recrawl_history,
+    save_decisions,
+    undo_recrawl,
+)
 from screenshot_crawler.maintenance.volume_builder.export import (
     apply_export,
     export_pending,
@@ -36,6 +62,7 @@ from screenshot_crawler.maintenance.volume_builder.export import (
     recover_export,
 )
 from screenshot_crawler.maintenance.volume_builder.inventory import (
+    FinalizationCancelled,
     FinalizationError,
     FinalizationStale,
     read_inventory,
@@ -65,6 +92,15 @@ from screenshot_crawler.maintenance.volume_builder.storage import (
     save_draft,
     save_reference,
 )
+from screenshot_crawler.maintenance.work_completion import WorkCompletion
+from screenshot_crawler.maintenance.work_finalize import (
+    active_receipt,
+    apply_finalization,
+    finalization_recovery_needed,
+    preview_finalization,
+    recover_finalization,
+)
+from screenshot_crawler.watchlist.service import WatchlistService
 
 
 class _Signals(QObject):
@@ -92,7 +128,8 @@ class WorkFinalizationDialog(QDialog):
     def __init__(
         self, work_key: str, *, catalog_path: Path, watchlist_path: Path, library_root: Path,
         management_root: Path, runtime_path: Path = Path("crawler.yaml"),
-        output_root: Path = Path("output/Books-finalized"), parent: QWidget | None = None,
+        output_root: Path = Path("output/Books-finalized"), status_root: Path | None = None,
+        parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.work_key = work_key
@@ -101,6 +138,24 @@ class WorkFinalizationDialog(QDialog):
         self.library_root = library_root
         self.management_root = management_root
         self.runtime_path = runtime_path
+        self.completion = WorkCompletion(
+            work_key, catalog_path, watchlist_path, library_root, management_root,
+            status_root if status_root is not None else library_root.parent / "crawl-status",
+        )
+        self.acquisition_inventory = None
+        self.renumber_plan = None
+        self.quality_report = None
+        self.quality_rows = ()
+        self.archived_work = False
+        self.archive_committed = False
+        self.finalization_plan = None
+        self.finalization_needs_recovery = False
+        self.cleanup_plan = None
+        self.cleanup_needs_recovery = False
+        self.recrawl_paths = RecrawlPaths(
+            catalog_path, watchlist_path, library_root, library_root.parent / "reimport-backup",
+            self.completion.status, management_root,
+        )
         self.inventory = None
         self.plan = None
         self.reference = None
@@ -119,9 +174,9 @@ class WorkFinalizationDialog(QDialog):
         self.title.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.title)
 
-        tabs = QTabWidget()
+        tabs = self.tabs = QTabWidget()
         layout.addWidget(tabs, 1)
-        page = QWidget()
+        page = self.volume_page = QWidget()
         tabs.addTab(page, "巻統合・完成品生成")
         body = QVBoxLayout(page)
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -158,6 +213,11 @@ class WorkFinalizationDialog(QDialog):
         self.episode_button = self._button(edits, "話ZIPとして確定", lambda: self._edit("episode"))
         self.volume_button = self._button(edits, "既存巻として確定", lambda: self._edit("volume"))
         edits.addStretch()
+        self._acquisition_tab(tabs)
+        self._renumber_tab(tabs)
+        self._quality_tab(tabs)
+        self._end_tab(tabs)
+        self._cleanup_tab(tabs)
 
         destination = QHBoxLayout()
         layout.addLayout(destination)
@@ -227,6 +287,614 @@ class WorkFinalizationDialog(QDialog):
         worker.signals.progress.connect(self.status.setText, Qt.ConnectionType.QueuedConnection)
         QThreadPool.globalInstance().start(worker)
 
+    def _acquisition_tab(self, tabs):
+        self.acquisition_page = QWidget()
+        tabs.addTab(self.acquisition_page, "取得状況")
+        body = QVBoxLayout(self.acquisition_page)
+        self.acquisition_table = QTableWidget(0, 8)
+        self.acquisition_table.setHorizontalHeaderLabels(
+            ["順", "話・巻", "サイト / key", "Item / Source", "取得", "閲覧条件", "ZIP", "未収録了承"],
+        )
+        self.acquisition_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.acquisition_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.acquisition_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.acquisition_table.horizontalHeader().setStretchLastSection(True)
+        body.addWidget(self.acquisition_table, 3)
+        self.acquisition_summary = QPlainTextEdit()
+        self.acquisition_summary.setReadOnly(True)
+        body.addWidget(self.acquisition_summary, 1)
+        buttons = QHBoxLayout()
+        body.addLayout(buttons)
+        self._button(buttons, "取得状況を確認", self._refresh_acquisition)
+        self.omit_button = self._button(buttons, "選択を未収録として了承…", self._approve_omissions)
+        self.revoke_omission_button = self._button(
+            buttons, "選択の了承を解除", lambda: self._save_omissions(None),
+        )
+        self.acquisition_table.itemSelectionChanged.connect(self._refresh_actions)
+        buttons.addStretch()
+
+    def _renumber_tab(self, tabs):
+        self.renumber_page = QWidget()
+        tabs.addTab(self.renumber_page, "採番整理")
+        body = QVBoxLayout(self.renumber_page)
+        self.renumber_summary = QPlainTextEdit()
+        self.renumber_summary.setReadOnly(True)
+        body.addWidget(self.renumber_summary)
+        buttons = QHBoxLayout()
+        body.addLayout(buttons)
+        self._button(buttons, "採番プレビュー", self._preview_renumber)
+        self.apply_renumber_button = self._button(buttons, "採番を適用…", self._apply_renumber)
+        buttons.addStretch()
+
+    def _quality_tab(self, tabs):
+        self.quality_page = QWidget()
+        tabs.addTab(self.quality_page, "品質確認・再取得準備")
+        body = QVBoxLayout(self.quality_page)
+        options = QHBoxLayout()
+        body.addLayout(options)
+        self._button(options, "ZIPを検査", self._scan_quality)
+        self.quality_filter = QComboBox()
+        self.quality_filter.addItem("すべて")
+        for classification in ArchiveClassification:
+            self.quality_filter.addItem(classification.value, classification)
+        self.quality_filter.currentIndexChanged.connect(self._render_quality)
+        options.addWidget(self.quality_filter)
+        options.addStretch()
+        self.quality_table = QTableWidget(0, 7)
+        self.quality_table.setHorizontalHeaderLabels(
+            ["Item / Source", "話・巻", "サイト・閲覧条件", "判定", "形式・枚数", "理由", "判断"],
+        )
+        self.quality_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.quality_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.quality_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.quality_table.horizontalHeader().setStretchLastSection(True)
+        self.quality_table.itemSelectionChanged.connect(self._refresh_actions)
+        body.addWidget(self.quality_table)
+        choices = QHBoxLayout()
+        body.addLayout(choices)
+        self.accept_quality_button = self._button(choices, "選択を現状採用", lambda: self._save_quality("accept"))
+        self.hold_quality_button = self._button(choices, "選択を保留", lambda: self._save_quality("hold"))
+        self.prepare_recrawl_button = self._button(choices, "選択を再取得準備…", self._preview_recrawl)
+        choices.addStretch()
+        recovery = QHBoxLayout()
+        body.addLayout(recovery)
+        self.recrawl_operations = QComboBox()
+        self.recrawl_operations.currentIndexChanged.connect(self._refresh_actions)
+        recovery.addWidget(self.recrawl_operations, 1)
+        self.undo_recrawl_button = self._button(recovery, "選択した退避を元に戻す…", self._undo_recrawl)
+        self.recover_recrawl_button = self._button(recovery, "中断した準備を復旧…", self._recover_recrawl)
+        self.quality_summary = QPlainTextEdit()
+        self.quality_summary.setReadOnly(True)
+        self.quality_summary.setMaximumHeight(92)
+        body.addWidget(self.quality_summary)
+        self.quality_decisions = {}
+        self.recrawl_needs_recovery = False
+
+    def _end_tab(self, tabs):
+        self.end_page = QWidget()
+        tabs.addTab(self.end_page, "終了確定")
+        body = QVBoxLayout(self.end_page)
+        self.end_summary = QPlainTextEdit()
+        self.end_summary.setReadOnly(True)
+        body.addWidget(self.end_summary)
+        buttons = QHBoxLayout()
+        body.addLayout(buttons)
+        self._button(buttons, "現在の終了条件を確認", self._preview_end)
+        self.apply_end_button = self._button(buttons, "終了確定・アーカイブ…", self._apply_end)
+        self.recover_end_button = self._button(buttons, "中断した終了確定を復旧…", self._recover_end)
+        buttons.addStretch()
+
+    def _cleanup_tab(self, tabs):
+        self.cleanup_page = QWidget()
+        tabs.addTab(self.cleanup_page, "元ZIP整理")
+        body = QVBoxLayout(self.cleanup_page)
+        location = QHBoxLayout()
+        body.addLayout(location)
+        self.cleanup_output = QLineEdit()
+        self.cleanup_output.setPlaceholderText("完成品を移動している場合は現在の作品フォルダ")
+        self.cleanup_output.textChanged.connect(self._clear_cleanup_plan)
+        location.addWidget(self.cleanup_output, 1)
+        self._button(location, "参照…", self._choose_cleanup_output)
+        self.cleanup_summary = QPlainTextEdit()
+        self.cleanup_summary.setReadOnly(True)
+        self.cleanup_summary.setPlainText("初期状態では元ZIPを保持します。")
+        body.addWidget(self.cleanup_summary)
+
+        existing = QHBoxLayout()
+        body.addLayout(existing)
+        self.cleanup_records = QComboBox()
+        self.cleanup_records.currentIndexChanged.connect(self._clear_cleanup_plan)
+        existing.addWidget(self.cleanup_records, 1)
+        self._button(existing, "退避履歴を確認", self._load_cleanup_history)
+        actions = QHBoxLayout()
+        body.addLayout(actions)
+        self.preview_retire_button = self._button(actions, "元ZIPの退避を確認", lambda: self._preview_cleanup("retire"))
+        self.preview_restore_button = self._button(actions, "復元を確認", lambda: self._preview_cleanup("restore"))
+        self.preview_delete_button = self._button(actions, "永久削除を確認", lambda: self._preview_cleanup("delete"))
+        self.apply_cleanup_button = self._button(actions, "表示した整理を適用…", self._apply_cleanup)
+        self.recover_cleanup_button = self._button(actions, "中断した整理を復旧…", self._recover_cleanup)
+
+    def _choose_cleanup_output(self):
+        chosen = QFileDialog.getExistingDirectory(self, "完成品の作品フォルダ", self.cleanup_output.text())
+        if chosen:
+            self.cleanup_output.setText(chosen)
+
+    def _clear_cleanup_plan(self, _value=None):
+        self.cleanup_plan = None
+        self._refresh_actions()
+
+    def _load_cleanup_history(self):
+        if self.busy:
+            return
+        self.cleanup_plan = None
+
+        def inspect(_progress):
+            return cleanup_history(self.completion), cleanup_recovery_needed(self.completion)
+
+        self._start(inspect, self._cleanup_history_loaded, "元ZIP整理の履歴を確認中…")
+
+    def _cleanup_history_loaded(self, value):
+        history, self.cleanup_needs_recovery = value
+        self.cleanup_records.clear()
+        self.cleanup_records.addItem("退避した元ZIPを選択")
+        for record in reversed(history):
+            if record["phase"] == "retired":
+                self.cleanup_records.addItem(
+                    f"Item {record['item_before']['id']} · {Path(record['archive_before']['locator']).name}",
+                    record["id"],
+                )
+        if self.cleanup_needs_recovery:
+            self.cleanup_summary.setPlainText("元ZIP整理が中断しています。復旧を実行してください。")
+        self.status.setText(f"元ZIP整理の履歴 {len(history)} 件")
+
+    def _preview_cleanup(self, action):
+        if self.busy:
+            return
+        self.cleanup_plan = None
+        self.cleanup_summary.clear()
+        selected = self.cleanup_records.currentData()
+        value = self.cleanup_output.text().strip()
+        directory = Path(value) if value else None
+        check = self._cancellable_check()
+        self._start(
+            lambda _progress: preview_cleanup(
+                self.completion, action=action, directory=directory, selected=selected, check=check,
+            ),
+            self._cleanup_previewed, "完成品と元ZIP・statusを確認中…",
+        )
+
+    def _cleanup_previewed(self, preview):
+        self.cleanup_plan = preview
+        labels = {"retire": "退避", "restore": "復元", "delete": "永久削除"}
+        details = []
+        for record in preview.records:
+            for move in record["moves"]:
+                if preview.action == "delete":
+                    details.append(move["new"])
+                elif preview.action == "restore":
+                    details.append(f"{move['new']} → {move['old']}")
+                else:
+                    details.append(f"{move['old']} → {move['new']}")
+        self.cleanup_summary.setPlainText("\n".join([
+            f"{labels[preview.action]}  {len(preview.records)} 件・{preview.bytes:,} bytes",
+            *details, *preview.exclusions,
+        ]))
+        self.status.setText("整理するファイルと除外理由を確認してください。")
+
+    def _apply_cleanup(self):
+        preview = self.cleanup_plan
+        if self.busy or preview is None or not preview.records:
+            return
+        if preview.action == "delete":
+            entered, accepted = QInputDialog.getText(
+                self, "元ZIPの永久削除", "表示した退避ファイルを永久削除します。続けるには「削除」と入力してください。",
+            )
+            if not accepted or entered.strip() != "削除":
+                return
+        elif QMessageBox.question(
+            self, "元ZIP整理", "プレビューのファイルを移動しますか？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.cleanup_plan = None
+        self._start(
+            lambda _progress: apply_cleanup(self.completion, preview),
+            self._cleanup_applied, "元ZIPを整理中…",
+        )
+
+    def _cleanup_applied(self, result):
+        self._invalidate_after_recrawl()
+        self.cleanup_summary.setPlainText("\n".join([f"整理完了 {result.completed} 件", *result.errors]))
+        self._load_cleanup_history()
+
+    def _recover_cleanup(self):
+        if self.busy or not self.cleanup_needs_recovery:
+            return
+        if QMessageBox.question(self, "元ZIP整理の復旧", "記録とファイルを照合して復旧しますか？",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self._start(
+            lambda _progress: recover_cleanup(self.completion),
+            lambda _: self._load_cleanup_history(), "中断した元ZIP整理を復旧中…",
+        )
+
+    def _preview_end(self):
+        if self.busy:
+            return
+        self.finalization_plan = None
+        self.end_summary.clear()
+        mapping = self.draft if self.dirty else None
+        check = self._cancellable_check()
+
+        def inspect(_progress):
+            pending = finalization_recovery_needed(self.completion)
+            archived = WatchlistService(self.watchlist_path).read_document(require_file=True).is_archived(
+                self.work_key
+            )
+            if pending or archived:
+                return pending, archived, None, None if pending else active_receipt(self.completion)
+            plan = preview_finalization(self.completion, self.recrawl_paths, mapping=mapping, check=check)
+            return False, False, plan, None
+
+        self._start(inspect, self._end_previewed, "取得・品質・収録・完成品を確認中…")
+
+    def _end_previewed(self, value):
+        pending, self.archived_work, self.finalization_plan, receipt = value
+        self.finalization_needs_recovery = pending
+        if pending:
+            text = "中断した終了確定の復旧が必要です。"
+        elif receipt:
+            text = f"終了確定済み\n{receipt['verified_at']}\n{receipt['directory']}"
+        elif self.archived_work:
+            text = "手動アーカイブ済み。終了確定の記録はありません。"
+        elif self.finalization_plan.ready:
+            text = "取得範囲・品質・巻の収録・全完成品ZIPを確認しました。\n"
+            text += self.finalization_plan.evidence["directory"]
+        else:
+            text = "\n".join(self.finalization_plan.blockers)
+        self.end_summary.setPlainText(text)
+        self.status.setText("終了確定の条件を確認しました。")
+
+    def _apply_end(self):
+        plan = self.finalization_plan
+        if self.busy or plan is None or not plan.ready:
+            return
+        if QMessageBox.question(
+            self, "終了確定・アーカイブ",
+            "検証した完成品で終了を確定し、このWorkを通常の取得・検査から外しますか？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self.finalization_plan = None
+        self._start(
+            lambda _progress: apply_finalization(self.completion, self.recrawl_paths, plan),
+            self._ended, "終了確定とアーカイブを保存中…",
+        )
+
+    def _ended(self, receipt):
+        self.archived_work = True
+        self.archive_committed = True
+        self.finalization_needs_recovery = False
+        self.saved_draft = self.draft
+        self.end_summary.setPlainText(f"終了確定済み\n{receipt['verified_at']}\n{receipt['directory']}")
+        self.status.setText("終了を確定してアーカイブしました。")
+
+    def _recover_end(self):
+        if self.busy or not self.finalization_needs_recovery:
+            return
+        if QMessageBox.question(self, "終了確定の復旧", "記録とアーカイブ状態を照合して復旧しますか？",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+
+        def recovered(result):
+            self.archive_committed = result == "committed"
+            self._preview_end()
+
+        self._start(
+            lambda _progress: recover_finalization(self.completion, self.recrawl_paths),
+            recovered, "中断した終了確定を復旧中…",
+        )
+
+    def _scan_quality(self):
+        if self.busy:
+            return
+        self.quality_report = None
+        self.quality_rows = ()
+        self.quality_table.setRowCount(0)
+        self.quality_summary.clear()
+        check = self._cancellable_check()
+
+        def scan(_progress):
+            pending = recovery_needed(self.recrawl_paths, self.work_key)
+            history = recrawl_history(self.recrawl_paths, self.work_key)
+            report = scan_catalog(
+                CatalogService(self.catalog_path), work_key=self.work_key,
+                watchlist=WatchlistService(self.watchlist_path), library_dir=self.library_root,
+                check=check,
+            )
+            return report, decisions(self.recrawl_paths, self.work_key, report), history, pending
+
+        self._start(scan, self._quality_scanned, "ZIPの形式、CRC、保存状態を検査中…")
+
+    def _quality_scanned(self, value):
+        self.quality_report, self.quality_decisions, history, self.recrawl_needs_recovery = value
+        self.recrawl_operations.clear()
+        self.recrawl_operations.addItem("復元する退避を選択")
+        for operation in reversed(history):
+            if operation["phase"] == "prepared" and operation["moves"]:
+                self.recrawl_operations.addItem(
+                    f"Item {operation['item_before']['id']} · {operation['operation'][:8]}",
+                    operation["operation"],
+                )
+        self._render_quality()
+        self.status.setText(f"完了済み {len(self.quality_report.results)} 件を検査しました。")
+
+    def _render_quality(self):
+        if self.quality_report is None:
+            return
+        classification = self.quality_filter.currentData()
+        rows = self.quality_rows = tuple(
+            row for row in self.quality_report.results
+            if classification is None or row.classification == classification
+        )
+        self.quality_table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            source = row.source
+            access = (source.access_mode if source.available else "unavailable") if source else "unknown"
+            saved = self.quality_decisions.get(row.item.id)
+            judgement = {"accept": "現状採用", "hold": "保留"}.get(saved)
+            if judgement is None and row.classification is ArchiveClassification.PREFERRED_ONLY:
+                judgement = "正常"
+            formats = ", ".join(
+                f"{extension} {count}" for extension, count in row.inspection.extension_counts
+            ) if row.inspection else ""
+            values = (
+                f"{row.item.id} / {source.id if source else '—'}",
+                row.item.item_title or row.item.order_label or "",
+                f"{row.site} / {access}", row.classification.value, formats,
+                row.reason or "", judgement or "未判断",
+            )
+            for column, value in enumerate(values):
+                self.quality_table.setItem(index, column, QTableWidgetItem(str(value)))
+        self.quality_summary.setPlainText(
+            "検査対象は取得済みの現役ZIPです。再取得準備後は通常のBatchを別途実行してください。"
+            + ("\n復旧待ちの再取得準備があります。" if self.recrawl_needs_recovery else "")
+        )
+
+    def _selected_quality(self):
+        return tuple(
+            self.quality_rows[index.row()]
+            for index in self.quality_table.selectionModel().selectedRows()
+            if index.row() < len(self.quality_rows)
+        )
+
+    def _save_quality(self, decision):
+        rows = self._selected_quality()
+        if self.busy or not rows:
+            return
+        self._start(
+            lambda _progress: save_decisions(self.recrawl_paths, self.work_key, rows, decision),
+            lambda _: self._scan_quality(), "品質判断を保存中…",
+        )
+
+    def _preview_recrawl(self):
+        rows = self._selected_quality()
+        if self.busy or not rows:
+            return
+        self._start(
+            lambda _progress: preview_recrawl(self.recrawl_paths, rows),
+            self._confirm_recrawl, "選択したZIPの退避先を確認中…",
+        )
+
+    def _confirm_recrawl(self, preview):
+        details = "\n".join(
+            f"Item {row.item.id}  {row.archive_locator or '—'}\n→ {plan['backup_locator'] or '—'}"
+            for row, plan in zip(preview.entries, preview.plans, strict=True)
+        )
+        if QMessageBox.question(
+            self, "再取得準備", f"{details}\n\n選択したItemを pending に戻しますか？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._start(
+            lambda _progress: apply_selected(self.recrawl_paths, preview),
+            self._prepared_recrawl, "選択したZIPを退避中…",
+        )
+
+    def _prepared_recrawl(self, result):
+        self.quality_report = None
+        self.quality_rows = ()
+        self.quality_table.setRowCount(0)
+        self._invalidate_after_recrawl()
+        self.recrawl_needs_recovery = recovery_needed(self.recrawl_paths, self.work_key)
+        self.quality_summary.setPlainText("\n".join(result.details))
+        self.status.setText(f"再取得準備 {result.items_returned_pending} 件 / 失敗 {result.failed} 件")
+
+    def _undo_recrawl(self):
+        operation = self.recrawl_operations.currentData()
+        if not operation or self.busy:
+            return
+        if QMessageBox.question(self, "退避の復元", "選択したZIPと取得状態を復元しますか？",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self._start(
+            lambda _progress: undo_recrawl(self.recrawl_paths, self.work_key, operation),
+            self._recrawl_recovered, "退避ZIPを復元中…",
+        )
+
+    def _recover_recrawl(self):
+        if not self.recrawl_needs_recovery or self.busy:
+            return
+        if QMessageBox.question(self, "再取得準備の復旧", "記録とファイルを照合して復旧しますか？",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self._start(
+            lambda _progress: recover_recrawl(self.recrawl_paths, self.work_key),
+            self._recrawl_recovered, "中断した処理を復旧中…",
+        )
+
+    def _invalidate_after_recrawl(self):
+        self.requires_reload = True
+        self.acquisition_inventory = None
+        self.acquisition_table.setRowCount(0)
+        self.renumber_plan = None
+
+    def _recrawl_recovered(self, _result):
+        self._invalidate_after_recrawl()
+        self._scan_quality()
+
+    def _cancellable_check(self):
+        event = Event()
+        self.cancel_event = event
+
+        def check():
+            if event.is_set():
+                raise FinalizationCancelled("確認を取り消しました")
+
+        return check
+
+    def _refresh_acquisition(self):
+        if self.busy:
+            return
+        self.acquisition_inventory = None
+        self.acquisition_table.setRowCount(0)
+        self.acquisition_summary.clear()
+        check = self._cancellable_check()
+        self._start(
+            lambda _progress: self._read_acquisition(check),
+            self._render_acquisition, "取得状況を確認中…",
+        )
+
+    def _read_acquisition(self, check=None):
+        inventory = self.completion.inventory(check=check)
+        try:
+            return inventory, self.completion.omissions(inventory), ""
+        except FinalizationError as exc:
+            return inventory, {}, str(exc)
+
+    def _render_acquisition(self, result):
+        inventory, reasons, warning = result
+        self.acquisition_inventory = inventory
+        self.acquisition_table.setRowCount(len(inventory.rows))
+        for index, row in enumerate(inventory.rows):
+            source = row.source
+            access = source.access_mode if source.available else "unavailable"
+            values = (
+                row.position or "", row_label(row), f"{source.site} / {source.discovery_key or '—'}",
+                f"{row.item.id} / {source.id}", row.item.status, access,
+                str(row.path.name) if row.status == "ready" and row.path else row.issue,
+                reasons.get(source.id, ""),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column == 6 and row.path:
+                    item.setToolTip(str(row.path))
+                self.acquisition_table.setItem(index, column, item)
+        checks = [
+            f"{key}  最新観測 {latest or '未確認'}  完了一覧の証拠 {complete or '未確認'}"
+            for key, latest, complete in inventory.listing_checks
+        ]
+        self.acquisition_summary.setPlainText("\n".join([
+            "Catalogに記録された範囲を表示しています。未発見の話がないことは保証できません。",
+            *checks, *inventory.blockers, *([warning] if warning else []),
+        ]))
+        self.status.setText("取得状況を確認しました。")
+
+    def _selected_acquisition(self):
+        inventory = self.acquisition_inventory
+        if inventory is None:
+            return []
+        return [
+            inventory.rows[index.row()]
+            for index in self.acquisition_table.selectionModel().selectedRows()
+            if index.row() < len(inventory.rows)
+        ]
+
+    def _approve_omissions(self):
+        reason, confirmed = QInputDialog.getText(self, "未収録の了承", "選択した入力を収録しない理由")
+        if confirmed and reason.strip():
+            self._save_omissions(reason)
+
+    def _save_omissions(self, reason):
+        inventory = self.acquisition_inventory
+        rows = self._selected_acquisition()
+        if self.busy or inventory is None or not rows:
+            return
+        selected = {row.source.id for row in rows}
+
+        def save(_progress):
+            return inventory, self.completion.save_omissions(inventory, selected, reason), ""
+
+        self._start(save, self._render_acquisition, "未収録の了承を保存中…")
+
+    def _preview_renumber(self):
+        if self.busy:
+            return
+        self.renumber_plan = None
+        self.renumber_summary.clear()
+        check = self._cancellable_check()
+        self._start(
+            lambda _progress: self.completion.renumber_preview(check=check),
+            self._render_renumber, "採番を確認中…",
+        )
+
+    def _render_renumber(self, plan):
+        self.renumber_plan = plan
+        self.renumber_summary.setPlainText("\n".join([
+            *plan.strict_blockers,
+            *(f"{row.status}  {row.old_path or '—'} → {row.new_path or '—'}"
+              f"  {row.detail or row.status_warning or ''}" for row in plan.entries),
+        ]))
+        self.status.setText(f"採番対象 {len(plan.executable_entries)} 件")
+
+    def _apply_renumber(self):
+        plan = self.renumber_plan
+        if self.busy or plan is None or not plan.executable_entries or plan.strict_blockers:
+            return
+        confirmed = QMessageBox.question(
+            self, "採番整理", f"表示した {len(plan.executable_entries)} 件の名前を変更しますか？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmed != QMessageBox.StandardButton.Yes:
+            return
+        self.renumber_plan = None
+        self._start(
+            lambda _progress: self.completion.renumber(plan),
+            self._renumber_finished, "採番を適用中…",
+        )
+
+    def _renumber_finished(self, result):
+        self.acquisition_inventory = None
+        self.acquisition_table.setRowCount(0)
+        self.requires_reload = True
+        self.renumber_summary.setPlainText("\n".join([
+            result.error or f"ZIP {result.renamed} 件 / status {result.status_updated} 件を更新しました。",
+            *result.recovery_details,
+        ]))
+        if result.error:
+            self.status.setText(result.error)
+            return
+
+        def reloaded(value):
+            previous = self.inventory
+            self.inventory = value[0]
+            self.requires_reload = False
+            if previous is None or previous.layout_revision != self.inventory.layout_revision:
+                self.requires_review = True
+            self._render_plan()
+            self._render_acquisition(value)
+            self.status.setText(f"採番を適用しました。ZIP {result.renamed} 件")
+
+        self._start(lambda _progress: self._read_acquisition(), reloaded, "採番後のZIPを再確認中…")
+
     @Slot(object)
     def _operation_finished(self, value):
         self.worker = None
@@ -244,16 +912,19 @@ class WorkFinalizationDialog(QDialog):
         self._refresh_actions()
 
     def _reload(self):
-        if not self._allow_discard():
+        if self.busy or not self._allow_discard():
             return
         self.inventory = None
         self.plan = None
         self.table.setRowCount(0)
         self.preview.clear()
+        check = self._cancellable_check()
 
         def read(_progress):
+            if WatchlistService(self.watchlist_path).read_document(require_file=True).is_archived(self.work_key):
+                return None
             inventory = read_inventory(
-                self.catalog_path, self.watchlist_path, self.library_root, self.work_key,
+                self.catalog_path, self.watchlist_path, self.library_root, self.work_key, check=check,
             )
             return (
                 inventory, load_draft(self.management_root, inventory),
@@ -263,6 +934,12 @@ class WorkFinalizationDialog(QDialog):
         self._start(read, self._loaded, "入力ZIPを確認中…")
 
     def _loaded(self, value):
+        if value is None:
+            self.archived_work = True
+            self.tabs.setCurrentWidget(self.end_page)
+            self._preview_end()
+            return
+        self.archived_work = False
         self.inventory, (self.draft, warning, self.token), reference = value
         self.requires_review = bool(warning)
         self.requires_reload = False
@@ -279,6 +956,48 @@ class WorkFinalizationDialog(QDialog):
         return [self.inventory.rows[index.row()] for index in self.table.selectionModel().selectedRows()]
 
     def _refresh_actions(self):
+        active = not self.busy and not self.archived_work
+        self.volume_page.setEnabled(not self.archived_work)
+        self.acquisition_page.setEnabled(active)
+        self.renumber_page.setEnabled(active)
+        self.quality_page.setEnabled(active)
+        self.end_page.setEnabled(not self.busy)
+        self.cleanup_page.setEnabled(not self.busy)
+        cleanup_selected = bool(self.cleanup_records.currentData())
+        self.preview_retire_button.setEnabled(self.archived_work and not self.cleanup_needs_recovery)
+        self.preview_restore_button.setEnabled(
+            self.archived_work and cleanup_selected and not self.cleanup_needs_recovery,
+        )
+        self.preview_delete_button.setEnabled(
+            self.archived_work and cleanup_selected and not self.cleanup_needs_recovery,
+        )
+        self.apply_cleanup_button.setEnabled(bool(self.cleanup_plan and self.cleanup_plan.records))
+        self.recover_cleanup_button.setEnabled(self.cleanup_needs_recovery)
+        self.apply_end_button.setEnabled(bool(self.finalization_plan and self.finalization_plan.ready))
+        self.recover_end_button.setEnabled(self.finalization_needs_recovery)
+        quality_rows = self._selected_quality()
+        can_review = bool(quality_rows and not self.recrawl_needs_recovery)
+        self.accept_quality_button.setEnabled(can_review and all(can_accept(row) for row in quality_rows))
+        self.hold_quality_button.setEnabled(can_review)
+        self.prepare_recrawl_button.setEnabled(can_review and all(
+            row.classification is not AMBIGUOUS_ARTIFACT and row.artifact and row.run
+            for row in quality_rows
+        ))
+        self.undo_recrawl_button.setEnabled(bool(self.recrawl_operations.currentData())
+                                            and not self.recrawl_needs_recovery)
+        self.recover_recrawl_button.setEnabled(self.recrawl_needs_recovery)
+        selected_acquisition = self._selected_acquisition()
+        can_omit = bool(
+            self.acquisition_inventory and not self.acquisition_inventory.blockers
+            and selected_acquisition
+            and all(row.status in {"ready", "unavailable"} for row in selected_acquisition)
+        )
+        self.omit_button.setEnabled(can_omit)
+        self.revoke_omission_button.setEnabled(can_omit)
+        self.apply_renumber_button.setEnabled(bool(
+            self.renumber_plan and not self.renumber_plan.strict_blockers
+            and self.renumber_plan.executable_entries
+        ))
         selected = self._selected_rows()
         one = len(selected) == 1 and not self.busy
         row = selected[0] if one else None
@@ -299,18 +1018,18 @@ class WorkFinalizationDialog(QDialog):
         self.episode_button.setEnabled(classify and row.kind == "unknown")
         self.save_button.setText("巻設定を保存 *" if self.dirty else "巻設定を保存")
         self.save_button.setEnabled(
-            not self.busy and not self.requires_reload and self.inventory is not None,
+            active and not self.requires_reload and self.inventory is not None,
         )
-        self.reload_button.setEnabled(not self.busy)
-        self.output_root.setEnabled(not self.busy)
-        self.browse_button.setEnabled(not self.busy)
+        self.reload_button.setEnabled(active)
+        self.output_root.setEnabled(active)
+        self.browse_button.setEnabled(active)
         try:
             pending = export_pending(self.management_root, self.work_key)
         except (ValueError, OSError):
             pending = True
         self.recover_button.setEnabled(not self.busy and pending)
         self.generate_button.setEnabled(
-            not self.busy and not self.requires_review and not self.requires_reload and not pending
+            active and not self.requires_review and not self.requires_reload and not pending
             and self.plan is not None and self.plan.ready
         )
         self.cancel_button.setEnabled(self.busy and self.cancel_event is not None)
@@ -411,8 +1130,12 @@ class WorkFinalizationDialog(QDialog):
         inventory, draft, token = self.inventory, self.draft, self.token
         if inventory is None:
             return
+        def save(_progress):
+            with self.completion.active_operation():
+                return save_draft(self.management_root, inventory, draft, token)
+
         self._start(
-            lambda _progress: save_draft(self.management_root, inventory, draft, token),
+            save,
             self._saved, "巻設定を保存中…",
         )
 
@@ -430,9 +1153,10 @@ class WorkFinalizationDialog(QDialog):
             return
 
         def get(_progress):
-            reference = asyncio.run(fetch_reference(query, self.runtime_path)).to_dict()
-            new_token = save_reference(self.management_root, inventory, reference, token)
-            return reference, new_token
+            with self.completion.active_operation():
+                reference = asyncio.run(fetch_reference(query, self.runtime_path)).to_dict()
+                new_token = save_reference(self.management_root, inventory, reference, token)
+                return reference, new_token
 
         self._start(get, self._reference_loaded, "公開巻情報を取得中…")
 
@@ -447,15 +1171,16 @@ class WorkFinalizationDialog(QDialog):
             return
 
         def search(_progress):
-            result = asyncio.run(discover_reference(
-                inventory, cached, self.runtime_path,
-            ))
-            if result.reference is None:
-                return result, token
-            new_token = save_reference(
-                self.management_root, inventory, result.reference.to_dict(), token,
-            )
-            return result, new_token
+            with self.completion.active_operation():
+                result = asyncio.run(discover_reference(
+                    inventory, cached, self.runtime_path,
+                ))
+                if result.reference is None:
+                    return result, token
+                new_token = save_reference(
+                    self.management_root, inventory, result.reference.to_dict(), token,
+                )
+                return result, new_token
 
         self._start(search, self._searched, "取得元、ピッコマ、ゼブラックの順で公開巻情報を探索中…")
 

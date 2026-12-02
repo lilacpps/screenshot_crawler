@@ -8,12 +8,12 @@ import pytest
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.discovery import (
     DiscoveryAdapterRegistry,
-    DiscoveryService,
 )
 from screenshot_crawler.site_adapters.magapoke.discovery import (
     MagapokeDiscoveryAdapter,
 )
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -212,7 +212,7 @@ async def test_magapoke_full_discovery_expands_validates_and_syncs_catalog(
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(), "full"
     )
 
@@ -280,7 +280,7 @@ async def test_magapoke_exclusion_only_scope_preflights_and_skips_catalog_upsert
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page,
         _target(discovery_scope=DiscoveryScope(excluded_external_ids=("244817",))),
         "full",
@@ -303,7 +303,7 @@ async def test_magapoke_unknown_exclusion_fails_before_catalog_creation(
     catalog_path = tmp_path / "catalog.sqlite"
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
-    result = await DiscoveryService(CatalogService(catalog_path), registry).discover(
+    result = await synthetic_discovery_service(CatalogService(catalog_path), registry).discover(
         browser_page,
         _target(discovery_scope=DiscoveryScope(excluded_external_ids=("missing",))),
         "full",
@@ -339,7 +339,7 @@ async def test_magapoke_incremental_expands_only_until_generic_known_streak(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
 
     full = await service.discover(browser_page, _target(), "full")
     assert full.complete is True
@@ -379,7 +379,7 @@ async def test_magapoke_incremental_reports_stalled_expansion_after_latest_prefi
         "screenshot_crawler.site_adapters.magapoke.discovery.WAIT_TIMEOUT_MS", 250,
     )
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(), "incremental"
     )
 
@@ -432,7 +432,7 @@ async def test_magapoke_bounded_scope_selects_inclusive_latest_first_range(
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(discovery_scope=scope), "full"
     )
 
@@ -454,7 +454,7 @@ async def test_magapoke_bounded_scope_includes_special_title_by_episode_identity
         through_url="https://pocket.shonenmagazine.com/title/00695/episode/244816",
     )
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(discovery_scope=scope), "full"
     )
 
@@ -502,7 +502,7 @@ async def test_magapoke_bounded_invalid_scope_fails_closed_without_partial_catal
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(discovery_scope=scope), "full"
     )
 
@@ -521,7 +521,7 @@ async def test_magapoke_bounded_incremental_yields_only_scope_before_generic_str
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
 
     await service.discover(browser_page, _target(), "full")
     scope = DiscoveryScope(
@@ -546,7 +546,7 @@ async def test_magapoke_handles_multiple_list_containers_in_one_section(
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(), "full"
     )
 
@@ -579,7 +579,7 @@ async def test_magapoke_invalid_identity_is_incomplete_without_partial_catalog_w
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(), "full"
     )
 
@@ -607,7 +607,7 @@ async def test_magapoke_no_progress_is_incomplete(
     registry = DiscoveryAdapterRegistry()
     registry.register("magapoke", MagapokeDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(
+    result = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, _target(), "full"
     )
 

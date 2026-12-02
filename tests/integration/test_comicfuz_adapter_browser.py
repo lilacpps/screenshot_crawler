@@ -31,7 +31,7 @@ from screenshot_crawler.core.errors import (
 from screenshot_crawler.core.models import RunConfig
 from screenshot_crawler.core.runner import CrawlerRunner
 from screenshot_crawler.core.state import PageState
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.management.inventory import InventoryService
 from screenshot_crawler.runtime_settings import SiteRuntimeSettings
 from screenshot_crawler.site_adapters.base import AccessConsumption
@@ -49,6 +49,7 @@ from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
 from screenshot_crawler.site_adapters.registry import AdapterRegistry
 from screenshot_crawler.site_policies import ComicFuzSitePolicy, SitePolicyRegistry
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -992,7 +993,7 @@ async def _comicfuz_batch_fixture(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     discovery_registry = DiscoveryAdapterRegistry()
     discovery_registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    discovery = DiscoveryService(catalog, discovery_registry)
+    discovery = synthetic_discovery_service(catalog, discovery_registry)
     discovery_result = await discovery.discover(browser_page, target, "full")
     assert discovery_result.complete is True
     watchlist = sync_legacy_unscoped_work(catalog, target)
@@ -1209,7 +1210,7 @@ async def test_comicfuz_work_ticket_batch_entry_and_capture(
     )
     discovery_registry = DiscoveryAdapterRegistry()
     discovery_registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    discovery = DiscoveryService(catalog, discovery_registry)
+    discovery = synthetic_discovery_service(catalog, discovery_registry)
     discovered = await discovery.discover(browser_page, target, "full")
     assert discovered.complete is True
     watchlist = sync_legacy_unscoped_work(catalog, target)
@@ -2298,7 +2299,7 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     )
     registry = DiscoveryAdapterRegistry()
     registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    discovery = DiscoveryService(catalog, registry)
+    discovery = synthetic_discovery_service(catalog, registry)
     result = await discovery.discover(browser_page, target, "full")
     assert result.complete is True
     watchlist = sync_legacy_unscoped_work(catalog, target)
@@ -2492,7 +2493,7 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
     catalog = CatalogService(tmp_path / "unavailable-catalog.sqlite")
     discovery_registry = DiscoveryAdapterRegistry()
     discovery_registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    discovery = DiscoveryService(catalog, discovery_registry)
+    discovery = synthetic_discovery_service(catalog, discovery_registry)
     watchlist = None
     for target in targets:
         discovered = await discovery.discover(browser_page, target, "full")

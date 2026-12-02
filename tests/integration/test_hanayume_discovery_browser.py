@@ -23,7 +23,7 @@ from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.catalog.service import JST
 from screenshot_crawler.core.errors import AccessResourceUnavailableError
 from screenshot_crawler.core.packaging import package_crawl_output
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.runtime_settings import SiteRuntimeSettings
 from screenshot_crawler.site_adapters.hanayume import HanayumeAdapter, HanayumeDiscoveryAdapter
 from screenshot_crawler.site_adapters.hanayume import adapter as hanayume_adapter
@@ -34,6 +34,7 @@ from screenshot_crawler.site_policies.hanayume import HanayumeSitePolicy
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -477,7 +478,7 @@ async def test_hanayume_full_incremental_and_bounded_discovery(
 
     monkeypatch.setattr(browser_page, "wait_for_timeout", record_wait)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
 
     full = await service.discover(browser_page, _target(), "full")
 
@@ -521,7 +522,7 @@ async def test_hanayume_full_incremental_and_bounded_discovery(
 
     bounded_catalog = CatalogService(tmp_path / "bounded.sqlite")
     pacing_waits.clear()
-    bounded = await DiscoveryService(bounded_catalog, _registry()).discover(
+    bounded = await synthetic_discovery_service(bounded_catalog, _registry()).discover(
         browser_page,
         _target(
             key="hanayume-bounded",
@@ -588,7 +589,7 @@ async def test_hanayume_manual_ticket_grants_refresh_in_full_and_incremental_dis
     catalog = CatalogService(
         tmp_path / f"manual-grant-{refresh_mode}-{outside_preview}.sqlite"
     )
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
 
     full_started = datetime.now(UTC)
     full = await service.discover(browser_page, _target(), "full")
@@ -680,7 +681,7 @@ async def test_hanayume_present_account_preview_row_without_rental_does_not_mint
         series_auth_state="authenticated",
     )
     catalog = CatalogService(tmp_path / "present-unrented-preview.sqlite")
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -720,7 +721,7 @@ async def test_hanayume_delayed_account_history_still_refreshes_manual_ticket_gr
         hanayume_discovery, "SERIES_HISTORY_HYDRATION_TIMEOUT_SECONDS", 2.5
     )
     catalog = CatalogService(tmp_path / f"delayed-manual-grant-{refresh_mode}.sqlite")
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), refresh_mode
     )
 
@@ -790,7 +791,7 @@ async def test_hanayume_active_manual_grant_allows_exact_history_label_differenc
     )
     catalog = CatalogService(tmp_path / "history-label-difference.sqlite")
     started = datetime.now(UTC)
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), refresh_mode
     )
     finished = datetime.now(UTC)
@@ -907,7 +908,7 @@ async def test_hanayume_duplicate_native_episode_rows_do_not_mint_or_clear_grant
         series_auth_state="authenticated",
     )
     catalog = CatalogService(tmp_path / "duplicate-native.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
     initial = await service.discover(browser_page, _target(), "full")
     source = catalog.find_source("hanayume", f"{WORK_ID}:{episode_id}")
     assert initial.complete is True
@@ -939,7 +940,7 @@ async def test_hanayume_now_free_discovery_uses_only_fresh_series_auth_markers(
     )
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -1003,7 +1004,7 @@ async def test_hanayume_incomplete_or_foreign_ranges_fail_before_catalog_sources
     await _install_pages(browser_page, **page_options)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -1019,7 +1020,7 @@ async def test_hanayume_http_429_stops_discovery_without_retry_or_catalog_source
     requested = await _install_pages(browser_page, base_status=429)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -1035,7 +1036,7 @@ async def test_hanayume_http_403_stops_discovery_without_retry_or_catalog_source
     requested = await _install_pages(browser_page, base_status=403)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -1053,7 +1054,7 @@ async def test_hanayume_cf_challenge_header_stops_without_catalog_source(browser
     )
     catalog = CatalogService(tmp_path / "catalog.sqlite")
 
-    result = await DiscoveryService(catalog, _registry()).discover(
+    result = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, _target(), "full"
     )
 
@@ -1068,7 +1069,7 @@ async def test_hanayume_unknown_badge_and_completed_item_are_preserved(
 ) -> None:
     await _install_pages(browser_page)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, _registry())
+    service = synthetic_discovery_service(catalog, _registry())
     initial = await service.discover(browser_page, _target(), "full")
     assert initial.complete is True
     seed = next(
@@ -1671,7 +1672,7 @@ async def _batch_fixture(
     )
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     target = _target()
-    discovery = await DiscoveryService(catalog, _registry()).discover(
+    discovery = await synthetic_discovery_service(catalog, _registry()).discover(
         browser_page, target, "full"
     )
     assert discovery.complete is True and discovery.observed_count == TOTAL

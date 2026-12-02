@@ -984,8 +984,10 @@ bytes after backup, Source and CrawlRun preservation, and Item-to-pending.
 ```
 
 The default is read-only scanning; an explicit `--apply` moves the old archive
-to the configured backup tree and returns the Item to pending. It does not
-start capture, reset rights, or change the site's live access semantics.
+to the configured backup tree and returns the Item to pending. Ordinary Batch
+performs the later acquisition. The shared GUI and CLI scanner skips archived
+Works and supports exact CLI scope with `--work-key`. See [Core](00_core.md)
+for preparation and recovery.
 
 ## Existing-unknown Rental History recovery (2026-11-16)
 

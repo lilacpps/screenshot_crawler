@@ -12,11 +12,11 @@ from screenshot_crawler.core.errors import AccessStopError
 from screenshot_crawler.discovery.listing import listing_digest
 from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.registry import DiscoveryAdapterRegistry
-from screenshot_crawler.discovery.service import DiscoveryService
 from screenshot_crawler.site_adapters.ebookjapan import EbookJapanDiscoveryAdapter
 from screenshot_crawler.site_adapters.ebookjapan import discovery as ebookjapan_discovery
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.selection import SelectionPlanner
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -256,7 +256,7 @@ async def test_scope_from_preview_limits_full_to_owned_books_and_keeps_global_po
     target = replace(target, discovery_scope=plan.discovery_scope)
 
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     result = await service.discover(browser_page, target, "full")
     assert result.complete is True
     expected = {"A000000003": 3}
@@ -276,7 +276,7 @@ async def test_unknown_exclusion_is_blocked_before_creating_a_work(browser_page:
     await _serve_html(browser_page, _html())
     target = replace(_target(), discovery_scope=DiscoveryScope(excluded_external_ids=("A999",)))
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    result = await DiscoveryService(catalog, _discovery_registry()).discover(browser_page, target, "full")
+    result = await synthetic_discovery_service(catalog, _discovery_registry()).discover(browser_page, target, "full")
 
     assert result.complete is False and result.observed_count == 0
     assert "Excluded IDs are absent" in (result.error or "")
@@ -292,7 +292,7 @@ async def test_full_discovery_buffers_visible_owned_cards_and_reconciles_history
     target = _target()
     registry = DiscoveryAdapterRegistry()
     registry.register("ebookjapan", EbookJapanDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     html_state = {"value": _html(), "redirect": False}
 
     async def route(request_route) -> None:
@@ -388,7 +388,7 @@ async def test_incomplete_refresh_preserves_previous_owned_sources(
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("ebookjapan", EbookJapanDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     html_state = {"value": _html(), "redirect": False}
 
     async def route(request_route) -> None:
@@ -446,7 +446,7 @@ async def test_full_discovery_ignores_global_owned_badge_for_card_access(
     registry = DiscoveryAdapterRegistry()
     registry.register("ebookjapan", EbookJapanDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(page, _target(), "full")
+    result = await synthetic_discovery_service(catalog, registry).discover(page, _target(), "full")
 
     assert result.complete is True and result.observed_count == 1
     assert [source.external_id for source in catalog.list_sources(site="ebookjapan")] == [
@@ -465,7 +465,7 @@ async def test_full_discovery_accepts_verified_zero_owned_listing(
     registry = DiscoveryAdapterRegistry()
     registry.register("ebookjapan", EbookJapanDiscoveryAdapter)
 
-    result = await DiscoveryService(catalog, registry).discover(page, _target(), "full")
+    result = await synthetic_discovery_service(catalog, registry).discover(page, _target(), "full")
 
     assert result.complete is True and result.observed_count == 0
     assert catalog.list_sources(site="ebookjapan") == []
@@ -489,7 +489,7 @@ async def test_full_discovery_ignores_unrelated_pager_and_waits_for_static_owned
     registry.register("ebookjapan", EbookJapanDiscoveryAdapter)
 
     started = time.monotonic()
-    result = await DiscoveryService(catalog, registry).discover(page, _target(), "full")
+    result = await synthetic_discovery_service(catalog, registry).discover(page, _target(), "full")
     elapsed = time.monotonic() - started
 
     assert elapsed >= 2.4

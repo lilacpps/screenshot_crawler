@@ -61,7 +61,7 @@ from screenshot_crawler.core.progress import atomic_write_json, normalize_path
 from screenshot_crawler.core.resume import ResumeError
 from screenshot_crawler.core.runner import CrawlerRunner, RunResult
 from screenshot_crawler.core.state import PageState
-from screenshot_crawler.maintenance.work_deletion_gate import assert_work_deletion_gate_clear
+from screenshot_crawler.maintenance.work_deletion_gate import catalog_work_lock
 from screenshot_crawler.runtime_settings import (
     DEFAULT_PAGE_TURN_DELAY_MS,
     SiteRuntimeSettings,
@@ -87,9 +87,7 @@ def _catalog_job_locked(method):
 
     @wraps(method)
     async def wrapped(self, *args, **kwargs):
-        assert_work_deletion_gate_clear(self.catalog.path)
-        with self.catalog.job_lock():
-            assert_work_deletion_gate_clear(self.catalog.path)
+        with catalog_work_lock(self.catalog.path):
             return await method(self, *args, **kwargs)
 
     return wrapped
@@ -918,7 +916,7 @@ class BatchExecutor:
         resource_pools: dict[str, list[BatchCandidate]] | None = None,
     ) -> AsyncIterator[PreparedAccessResource]:
         """Lock the Catalog before any access-resource adapter is prepared."""
-        with self.catalog.job_lock():
+        with catalog_work_lock(self.catalog.path):
             async with self._prepare_access_resource_candidates(
                 page, candidates, quota_resource, timeout_ms=timeout_ms,
                 resource_pools=resource_pools,
@@ -1461,7 +1459,10 @@ class BatchExecutor:
                 raise BatchExecutionError(
                     "Catalog source changed while validating acquisition scope; retry Batch"
                 )
-            watchlist_targets = self.watchlist.list_targets()
+            document = self.watchlist.read_document(require_file=True)
+            if document.is_archived(work.work_key):
+                raise BatchExecutionError(f"Archived Work: {work.work_key}")
+            watchlist_targets = document.targets
             binding = next(
                 (row for row in watchlist_targets if row.key == source.discovery_key), None
             )

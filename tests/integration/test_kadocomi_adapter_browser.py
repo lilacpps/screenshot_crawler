@@ -26,7 +26,7 @@ from screenshot_crawler.core.errors import (
 from screenshot_crawler.core.models import RunConfig
 from screenshot_crawler.core.runner import CrawlerRunner
 from screenshot_crawler.core.state import PageState
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.runtime_settings import SiteRuntimeSettings
 from screenshot_crawler.site_adapters.kadocomi import KadocomiDiscoveryAdapter
 from screenshot_crawler.site_adapters.kadocomi.adapter import KadocomiAdapter
@@ -37,6 +37,7 @@ from screenshot_crawler.site_adapters.kadocomi.native_capture import (
 from screenshot_crawler.watchlist.models import WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -2200,7 +2201,7 @@ async def _seed_kadocomi_batch_candidate(
         url=WORK_URL,
         label=WORK_TITLE,
     )
-    discovery = await DiscoveryService(catalog, registry).discover(
+    discovery = await synthetic_discovery_service(catalog, registry).discover(
         browser_page, target, "full"
     )
     assert discovery.complete is True and discovery.observed_count == 1

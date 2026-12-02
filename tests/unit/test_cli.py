@@ -35,7 +35,7 @@ from screenshot_crawler.maintenance.work_deletion import WorkDeletionPreviewServ
 from screenshot_crawler.site_adapters.base import AccessAttemptObservation, SiteAdapter
 from screenshot_crawler.site_policies.comicdays import ComicDaysSitePolicy
 from screenshot_crawler.watchlist.models import WatchlistTarget
-from screenshot_crawler.watchlist.service import WatchlistService
+from screenshot_crawler.watchlist.service import WatchlistError, WatchlistService
 from tests.helpers.acquisition_scope import synchronized_legacy_planner
 
 
@@ -4046,7 +4046,7 @@ class FakeDiscoveryService:
     result_overrides: ClassVar[dict[str, tuple[str, bool | None]]] = {}
     incomplete_error: ClassVar[str | None] = "listing did not exhaust"
 
-    def __init__(self, _catalog: object, _registry: object) -> None:
+    def __init__(self, _catalog: object, _registry: object, *, watchlist=None) -> None:
         pass
 
     async def discover(self, page: object, target: object, mode: str) -> DiscoveryResult:
@@ -4092,6 +4092,27 @@ def _write_discover_watchlist(path: Path, targets: str) -> None:
             lines.append(f"{indent}work_key: work-{key}")
             lines.append(f"{indent}label: Label {key}")
     path.write_text("targets:\n" + "\n".join(lines) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("scope", [("--all",), ("--site", "mangaone"), ("--key", "A")])
+async def test_discover_archived_work_stops_before_browser(tmp_path, monkeypatch, capsys, scope):
+    watchlist = WatchlistService(tmp_path / "watchlist.yaml")
+    watchlist.add(key="A", work_key="archived", site="mangaone",
+                  url="https://example.invalid/work", label="Archived")
+    watchlist.set_work_archived("archived", True)
+    catalog = tmp_path / "catalog.sqlite"
+    monkeypatch.setattr(cli.BrowserSession, "connect", lambda *_: pytest.fail("connected"))
+    args = _parser().parse_args([
+        "discover", *scope, "--mode", "full",
+        "--watchlist", str(watchlist.path), "--catalog", str(catalog),
+    ])
+    if scope[0] == "--key":
+        with pytest.raises(WatchlistError, match="Archived Work"):
+            await cli._run_discover(args)
+    else:
+        await cli._run_discover(args)
+        assert "Archived Work skipped: archived" in capsys.readouterr().out
+    assert not catalog.exists()
 
 
 def test_watch_add_requires_work_key_and_label_and_watch_list_displays_them(
@@ -4617,6 +4638,11 @@ async def test_incremental_capability_rejects_before_cdp_or_catalog_access(
         cli,
         "resolve_cdp_endpoint",
         lambda **_kwargs: pytest.fail("CDP endpoint was resolved for rejected incremental"),
+    )
+    watchlist = WatchlistService(tmp_path / "watchlist.yaml")
+    watchlist.add(
+        key=target.key, work_key=target.work_key, site=target.site,
+        url=target.url, label=target.label,
     )
 
     with pytest.raises(DiscoveryIncompleteError, match="does not support incremental discovery"):

@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass
 
 from screenshot_crawler.catalog import CatalogService
-from screenshot_crawler.maintenance.work_deletion_gate import assert_work_deletion_gate_clear
+from screenshot_crawler.maintenance.work_deletion_gate import catalog_work_lock
 from screenshot_crawler.watchlist.fingerprints import work_scope_fingerprint
 from screenshot_crawler.watchlist.reconcile import (
     ScopeReconciler,
@@ -133,9 +133,7 @@ class ScopeSiteSyncService:
         active_work_key: str | None = None
         stage = "preflight"
         try:
-            assert_work_deletion_gate_clear(self.catalog.path)
-            with self.catalog.job_lock():
-                assert_work_deletion_gate_clear(self.catalog.path)
+            with catalog_work_lock(self.catalog.path):
                 current = self.preview_site(preview.site)
                 stale_reason = self._preflight_error(preview, current)
                 if stale_reason is not None:
@@ -251,7 +249,10 @@ class ScopeSiteSyncService:
                 # Use one final snapshot to check both site membership and the
                 # full configuration of every selected Work. This catches a
                 # cross-site key/scope/order edit during the validation pass.
-                final_targets = tuple(self.watchlist.list_targets())
+                document = self.watchlist.read_document()
+                final_targets = tuple(
+                    target for target in document.targets if not document.is_archived(target.work_key)
+                )
                 selection_error, observed_keys = self._final_configuration_error(
                     preview, final_targets
                 )
@@ -300,8 +301,10 @@ class ScopeSiteSyncService:
     def _site_targets(self, site: str):
         # Site selection is Watchlist-authoritative. Unknown site strings simply
         # produce no targets; Catalog contents are never used as a fallback.
+        document = self.watchlist.read_document()
         return tuple(
-            target for target in self.watchlist.list_targets() if target.site == site
+            target for target in document.targets
+            if target.site == site and not document.is_archived(target.work_key)
         )
 
     @staticmethod

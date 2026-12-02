@@ -27,6 +27,7 @@ from screenshot_crawler.cli import (
 )
 from screenshot_crawler.discovery.pacing import DiscoveryPacer
 from screenshot_crawler.discovery.validation import discovery_capability_error
+from screenshot_crawler.maintenance.work_deletion_gate import catalog_work_lock
 from screenshot_crawler.management.execution import (
     ExecutionPlanService,
     _effective_request_paths,
@@ -203,14 +204,17 @@ def _validate_watchlist_targets(
 ) -> dict[str, object]:
     """Validate every selected key still belongs to its queued site."""
 
-    targets = {target.key: target for target in WatchlistService(
+    document = WatchlistService(
         str(request["watchlist_path"])
-    ).list_targets()}
+    ).read_document(require_file=True)
+    targets = {target.key: target for target in document.targets}
     for site, keys in keys_by_site.items():
         for key in keys:
             target = targets.get(key)
             if target is None:
                 raise RuntimeError(f"Watchlist key disappeared before execution: {key}")
+            if document.is_archived(target.work_key):
+                raise RuntimeError(f"Archived Work: {target.work_key} ({key})")
             if target.site != site:
                 raise RuntimeError(
                     f"Watchlist key {key} changed site from {site} to {target.site}"
@@ -369,7 +373,7 @@ async def _run(
     # The same lock remains held while inputs are revalidated and the actual
     # site operation runs.  New requests defer Catalog planning to the CLI
     # path; legacy requests retain their historical preflight below.
-    with CatalogService(catalog_path).job_lock():
+    with catalog_work_lock(catalog_path):
         if fingerprint_kind in {"inputs-v1", "inputs-v2"}:
             if _input_fingerprint(request, kind=fingerprint_kind) != expected:
                 raise RuntimeError("Watchlist/runtime/environment changed after confirmation")
@@ -456,6 +460,7 @@ async def _run(
                             values=values,
                             cli_endpoint=_request_cdp_endpoint(request),
                             pacer=pacer,
+                            watchlist=WatchlistService(str(request["watchlist_path"])),
                         )
                     except BaseException as exc:
                         reason = sanitize_text(str(exc)[:1000])

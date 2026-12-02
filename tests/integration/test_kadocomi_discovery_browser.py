@@ -10,12 +10,13 @@ import pytest
 from screenshot_crawler.catalog import ArtifactInput, CatalogService
 from screenshot_crawler.catalog.service import now_jst
 from screenshot_crawler.core.errors import AccessStopError
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.site_adapters.kadocomi import KadocomiDiscoveryAdapter
 from screenshot_crawler.site_adapters.kadocomi import discovery as kadocomi_discovery
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -137,7 +138,7 @@ def _services(tmp_path):
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("kadocomi", KadocomiDiscoveryAdapter)
-    return catalog, DiscoveryService(catalog, registry)
+    return catalog, synthetic_discovery_service(catalog, registry)
 
 
 async def _route_listing(page, listing_state: dict) -> None:

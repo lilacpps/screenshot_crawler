@@ -7,12 +7,12 @@ import pytest
 from playwright.async_api import Route
 
 from screenshot_crawler.catalog import CatalogService
-from screenshot_crawler.discovery import DiscoveryService
 from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.site_adapters.piccoma import PiccomaDiscoveryAdapter
 from screenshot_crawler.watchlist.models import DiscoveryScope
 from screenshot_crawler.watchlist.selection import SelectionPlanner
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 from tests.integration.test_piccoma_discovery_browser import _listing_html, _registry, _target
 
 pytestmark = pytest.mark.asyncio(loop_scope='module')
@@ -86,7 +86,7 @@ async def test_piccoma_partial_or_foreign_preview_fails_closed(browser_page, ups
 async def test_piccoma_exclusion_full_replays_one_read_before_any_write(browser_page, upstream, tmp_path):
     target = _target(discovery_scope=DiscoveryScope(excluded_external_ids=('900:103',)))
     catalog = CatalogService(tmp_path / 'catalog.sqlite')
-    result = await DiscoveryService(catalog, _registry()).discover(browser_page, target, 'full')
+    result = await synthetic_discovery_service(catalog, _registry()).discover(browser_page, target, 'full')
     assert result.complete and result.observed_count == 3
     assert {s.external_id for s in catalog.list_sources()} == {'900:104', '900:102', '900:101'}
     assert upstream['calls'] == [('GET', URL)]
@@ -121,6 +121,6 @@ async def test_piccoma_replay_never_rereads_without_matching_fresh_proof(browser
 ])
 async def test_piccoma_invalid_exclusion_preflight_creates_no_work(browser_page, upstream, tmp_path, scope):
     catalog = CatalogService(tmp_path / 'catalog.sqlite')
-    result = await DiscoveryService(catalog, _registry()).discover(browser_page, _target(discovery_scope=scope), 'full')
+    result = await synthetic_discovery_service(catalog, _registry()).discover(browser_page, _target(discovery_scope=scope), 'full')
     assert not result.complete and catalog.list_works() == [] and catalog.list_sources() == []
     assert upstream['calls'] == [('GET', URL)]

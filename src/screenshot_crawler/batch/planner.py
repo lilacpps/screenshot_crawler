@@ -97,34 +97,12 @@ class BatchPlanner:
             # collision checks.  Selection is applied only to the candidate
             # pool below, before any source or quota allocation takes place.
             site_sources = [source for source in all_sources if source.site == site]
-            blocked_quota_sources: frozenset[int] = frozenset()
-            history_guard = getattr(policy, "guards_unresolved_quota_attempts", None)
-            work_history_guard = getattr(
-                policy, "guards_unresolved_quota_attempts_by_work", None
-            )
-            if (
-                (callable(history_guard) and history_guard())
-                or (callable(work_history_guard) and work_history_guard())
-            ):
-                runs = self.catalog.list_crawl_runs()
-                if callable(history_guard) and history_guard():
-                    blocked_quota_sources = policy.unresolved_quota_attempt_source_ids(runs)
-                if callable(work_history_guard) and work_history_guard():
-                    item_work_ids = {item.id: item.work_id for item in items}
-                    source_lookup = {source.id: source for source in all_sources}
-                    blocked_work_ids = policy.unresolved_quota_attempt_work_ids(
-                        runs,
-                        item_work_ids=item_work_ids,
-                        sources_by_id=source_lookup,
-                        targets_by_id={target.id: target for target in all_targets},
-                        now=current,
-                    )
-                    blocked_quota_sources = blocked_quota_sources | frozenset(
-                        source.id
-                        for source in site_sources
-                        if item_work_ids.get(source.item_id) in blocked_work_ids
-                    )
             sources = site_sources
+            document = (
+                self.watchlist.read_document(require_file=True)
+                if self.watchlist is not None else None
+            )
+            watchlist_targets = document.targets if document is not None else ()
             excluded_source_ids: set[int] = set()
             selected_key_values = (
                 None if selected_keys is None else tuple(selected_keys)
@@ -134,11 +112,8 @@ class BatchPlanner:
                     raise BatchPlanningError("selected_keys must contain non-empty strings")
                 if len(set(selected_key_values)) != len(selected_key_values):
                     raise BatchPlanningError("selected_keys contains duplicate keys")
-                watchlist_targets_for_selection = (
-                    self.watchlist.list_targets() if self.watchlist is not None else ()
-                )
                 watchlist_by_key = {
-                    target.key: target for target in watchlist_targets_for_selection
+                    target.key: target for target in watchlist_targets
                 }
                 unknown_keys = [
                     key for key in selected_key_values if key not in watchlist_by_key
@@ -171,9 +146,55 @@ class BatchPlanner:
                 )
             works_by_id = {work.id: work for work in works}
             items_by_id = {item.id: item for item in items}
+            archived_keys = set(document.archived_work_keys) if document is not None else set()
+            archived_work_ids = {work.id for work in works if work.work_key in archived_keys}
+            skipped_archived = {
+                works_by_id[items_by_id[source.item_id].work_id].work_key
+                for source in sources
+                if source.item_id in items_by_id
+                and items_by_id[source.item_id].work_id in archived_work_ids
+            }
+            skipped_archived.update(
+                target.work_key for target in watchlist_targets
+                if selected_set is not None and target.key in selected_set
+                and target.work_key in archived_keys
+            )
+            sources = [
+                source for source in sources
+                if source.item_id not in items_by_id
+                or items_by_id[source.item_id].work_id not in archived_work_ids
+            ]
+            blocked_quota_sources: frozenset[int] = frozenset()
+            history_guard = getattr(policy, "guards_unresolved_quota_attempts", None)
+            work_history_guard = getattr(
+                policy, "guards_unresolved_quota_attempts_by_work", None
+            )
+            if (
+                sources and (
+                    (callable(history_guard) and history_guard())
+                    or (callable(work_history_guard) and work_history_guard())
+                )
+            ):
+                runs = self.catalog.list_crawl_runs()
+                if callable(history_guard) and history_guard():
+                    blocked_quota_sources = policy.unresolved_quota_attempt_source_ids(runs)
+                if callable(work_history_guard) and work_history_guard():
+                    item_work_ids = {item.id: item.work_id for item in items}
+                    source_lookup = {source.id: source for source in all_sources}
+                    blocked_work_ids = policy.unresolved_quota_attempt_work_ids(
+                        runs,
+                        item_work_ids=item_work_ids,
+                        sources_by_id=source_lookup,
+                        targets_by_id={target.id: target for target in all_targets},
+                        now=current,
+                    )
+                    blocked_quota_sources = blocked_quota_sources | frozenset(
+                        source.id
+                        for source in sources
+                        if item_work_ids.get(source.item_id) in blocked_work_ids
+                    )
             assert self.watchlist is not None or not sources
             if self.watchlist is not None:
-                watchlist_targets = self.watchlist.list_targets()
                 targets_by_work: dict[str, list[WatchlistTarget]] = defaultdict(list)
                 for target in watchlist_targets:
                     targets_by_work[target.work_key].append(target)
@@ -181,6 +202,7 @@ class BatchPlanner:
                 unproven_exclusion_keys = {
                     target.key
                     for target in watchlist_targets
+                    if target.work_key not in archived_keys
                     if unproven_target_exclusions(self.catalog, target, site_sources)
                 }
                 excluded_source_ids = {
@@ -254,6 +276,9 @@ class BatchPlanner:
         # A site-scoped plan only considers items with at least one source for that site.
         site_item_ids = set(sources_by_item)
         plan = BatchPlan()
+        plan.warnings.extend(f"Archived Work skipped: {key}" for key in sorted(skipped_archived))
+        if skipped_archived and not sources:
+            return plan
         try:
             # Quota is site-wide state.  It must be calculated from every
             # source on the site even when the selected candidate pool is

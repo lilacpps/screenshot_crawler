@@ -86,3 +86,13 @@ def synchronized_legacy_planner(catalog: CatalogService, policies) -> BatchPlann
     return BatchPlanner(
         catalog, policies, watchlist=synchronized_legacy_watchlist(catalog)
     )
+
+def synthetic_discovery_service(catalog, registry):
+    """Pair a synthetic direct Discovery target with an explicit archive context."""
+    from screenshot_crawler.discovery.service import DiscoveryService
+
+    watchlist = WatchlistService(catalog.path.parent / "synthetic-discovery-watchlist.yaml")
+    if not watchlist.path.exists():
+        watchlist.path.parent.mkdir(parents=True, exist_ok=True)
+        watchlist.path.write_text("targets: []\n", encoding="utf-8")
+    return DiscoveryService(catalog, registry, watchlist=watchlist)

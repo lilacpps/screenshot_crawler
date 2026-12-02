@@ -1,4 +1,4 @@
-## 作品の終了処理と入力ZIPの確認（2026-11-27）
+## 作品の終了処理と入力ZIPの確認（2026-12-01）
 
 巻統合の入力確認は Catalog と Watchlist を読み取り専用で開き、選択した
 `work_key` の取得担当 Source を既存の archive_order / archive_segments、
@@ -7,6 +7,18 @@ ZIPは最新の該当成功Runの一意な現役Artifactに限定し、実パス
 サイズ・SHA-256を照合する。未取得、外部所蔵の参照不明、入力不正、
 担当外を区別する。ZIPのページ数表示はセントラルディレクトリに基づく。
 実ページのCRC・順序・ハッシュは完成品生成段階で検証する。
+
+終了処理の「取得状況」は巻設定から独立した一覧で、保存済みの閲覧条件、最新観測日時と
+取得範囲に対応する完全一覧の証拠を表示する。未収録了承は明示したSource・理由・
+Item状態・入力状態・取得範囲・採用Run/Artifactと内容に紐付け、管理ディレクトリの `finalization_omissions/`
+に保存する。採番整理は既存renumberのプレビューと適用を使い、適用成功後は入力を再読込。
+
+ZIP品質確認の共通読み取りサービスは `maintenance/recrawl.py`。
+`scripts/prepare_recrawl.py` は `--work-key`、`--watchlist` と従来の絞り込みを受け付ける。
+Work・取得担当・成功Runと一意なZIPを照合し、実測SHA、CRC、安全なZIPメンバー、
+成功Runのページ数、形式別枚数を記録する。形式ポリシーのないサイトは構造検査後に
+`UNKNOWN` を返す。COMIC FUZはJPEG、カドコミとヒーローズはWebP、ゼブラックは
+JPEG/WebPを優先形式とする。アーカイブ済み作品のZIPは通常品質確認から除外する。
 
 作品行の「作品の終了処理」で取得順一覧を表示し、実巻番号付き開始話、
 最終収録話、種別不明ZIPの分類と明示除外を編集する。境界間の番外編は
@@ -17,7 +29,22 @@ Workの同一性や取得順序が変わると古い境界は失効する。
 設定は画面で出力ルートを変更できる。巻ZIPは全バイトを保持し、話ZIPは
 ページ順・画像のハッシュとCRCを検証して統合する。既存品の再生成は
 所有確認と明示承認後に旧フォルダを退避する。生成記録と復旧journalは
-`output/management/finalization/` に置く。生成後も作品のアーカイブ状態は従来の操作で管理する。
+`output/management/finalization/` に置く。終了確定は独立操作で、現在の品質判断、
+未収録了承、巻設定、収録ZIPと実測SHA、完成品のページ対応を再検証する。
+旧manifestは同じ入力snapshotで利用でき、現行manifestはlayout revisionを保持する。
+locatorだけの変更は内容・同一性・巻順・除外の再照合を通ったときに既存完成品を利用できる。
+終了確定の `finalization_receipts/` とCatalog namespaceのjournalは生成manifestと分ける。
+Watchlist側は `archived_work_receipts` に操作IDだけを保存し、解除で有効な関連を外す。
+
+元ZIP整理の既定は保持。「元ZIP整理」では現行の終了記録と完成品の全出力を照合し、
+収録証拠がある元ZIPと所有を確認できたstatusだけを `Books-history/finalization/` に退避する。
+既存Work削除の履歴ZIPルート内に置くため、Catalog locatorから同じWorkのZIPを特定できる。
+欠損、未収録、再取得履歴、担当外、共有locatorは候補外。Itemはcompletedのまま。
+`finalization_cleanup/` に退避・復元・永久削除を記録する。元ZIPとstatusの移動は
+Catalog namespaceのjournalで復旧可。明示復元は退避時の有効な終了記録を必要とする。
+永久削除は検証済みの退避ファイル限定で、
+途中中断から残りを再開できる。削除済みのbytesは復元できない。完成品には書き込まない。
+終了処理の受入結果は [Work終了処理の進捗](../runbooks/work-finalization-completion/PROGRESS.md)。
 
 自動探索は同じWorkの有効な話ZIPの取得元を取得順に確認し、実巻区間を
 確認できない場合にピッコマ、ゼブラックの順で検索する。取得元の対応サイトは
@@ -28,7 +55,7 @@ Workの同一性や取得順序が変わると古い境界は失効する。
 話番号・分割・前後関係を使う。採用できない境界はプレビューに残り、話番号などが
 一致する入力候補があれば取得順と話名を表示する。手動
 確定まで公開を止める。別サイトの最終収録話は手動指定。詳細な検証結果は
-[終了処理Runbookの進捗](../runbooks/work-finalization-volume-builder/PROGRESS.md)。
+[巻コンパイルRunbookの進捗](../runbooks/work-finalization-volume-builder/PROGRESS.md)。
 
 別冊や公開一覧で巻との対応が確認できない末尾の話は、番号付き本編とは別の
 範囲として表示する。同じサイト・作品のSourceが取得一覧にある場合、本編を
@@ -1326,14 +1353,14 @@ keeps the saved visibility and reports stale display. Clean editors rebase
 their revision; waiting jobs retain their original whole-file fingerprints.
 The maintenance Inventory tree uses All. No auto-archive/auto-restore exists.
 
-Newly archived Works lose execution selection even in All; changing visibility
-removes out-of-view selection. Parent selection still includes search/status
-hidden descendants, but only within the chosen archive view. Explicit archived
-selection remains possible in Archived/All. Catalog-only rows follow their Work's
-visibility. Item statuses, history, ZIPs, Source flags, numbering, Discovery
-enabled values and CLI Discovery/Batch target selection remain unchanged.
-Snapshot data and summary counts include every Work; visibility is a GUI concern.
-No new CLI flag, Catalog schema/migration or browser behavior is introduced.
+Archived Works, including Catalog-only Works, are excluded from normal Discovery,
+Batch / Grant-only / resume, scope sync, renumber, ZIP audit, re-crawl preparation,
+and volume generation. The CLI prints skipped Work keys. Explicit read-only
+archive audit can use `--include-archived`. GUI Archived/All retains history and
+explicit Work deletion. Archive CAS and active operations share Catalog job
+exclusion; queued workers resolve the archive state under that lock.
+Item statuses, history, ZIPs, Source flags, numbering and Discovery enabled
+values are preserved, including on restore. No Catalog migration is necessary.
 Verification uses synthetic Catalog/Watchlist/Qt inputs only; no operational
 Catalog/Watchlist/Books or live-site resource was modified for this feature.
 Work-archive verification: 170 targeted Watchlist/Inventory/model/Qt tests and
@@ -1342,8 +1369,9 @@ four Watchlist-related CLI cases (102 unrelated CLI cases deselected). Final
 model/worker/menu rerun passed 31 tests after the label/title adjustments;
 these overlap the two groups. The final execution-input group passed 11 tests,
 including two additional archived-Work Discovery/Batch worker cases: 427 distinct
-test nodes passed across these groups. Whole-file fingerprints change on archive
-edits; explicitly requested archived keys remain executable. Ruff over `src tests` and `git diff --check`
+test nodes passed across the original implementation's groups. Current archive
+exclusion verification is recorded in the work-finalization-completion Runbook.
+Ruff over `src tests` and `git diff --check`
 passed. No tests skipped. Synthetic offscreen renders with an explicitly loaded
 Meiryo font checked the 1400x850 and compact layouts; artifacts are isolated in
 `.tmp/work-archive-ui-final/`. Full suite and browser-backed Integration/
@@ -3789,164 +3817,55 @@ The following historical summary predates Z4-1; the current production
 bounded adapters include both Jump+ and Zeblack. Site Policy and Batch
 changes remain outside the Zeblack Discovery phase.
 
-### Archive health check and recrawl preparation (implemented)
+### Archive health check and recrawl preparation
 
-`scripts/prepare_recrawl.py` inspects only `completed` Catalog Items in an
-exact `--site`, Work title and/or repeated `--item-id` scope. ID selection
-intersects any supplied site/work filters and alone is a sufficient scope.
-IDs are Catalog Item IDs, not ZIP prefixes; duplicates are processed once.
-Unknown, non-completed, unsupported or out-of-scope requested IDs reject the
-whole operation before archive inspection/apply, and non-selected Items' ZIPs
-are not inspected. It does not run Discovery or modify
-sources, source targets, crawl runs, or ZIP contents. The current site policy
-mapping is intentionally limited to the confirmed production capture paths:
-Comic DAYS and Magapoke prefer JPEG (`.jpg`/`.jpeg`) with PNG fallback, while
-MANGA ONE, Hanayume, Younganimal, Yanmaga, and ebookjapan prefer WebP with PNG fallback. Hanayume's
-mapping was added on 2026-10-18 for the observed resized Yona PNG archives; Younganimal's
-mapping was added on 2026-10-19 after the fractional-destination capture correction.
-Yanmaga's explicit mapping was added on 2026-11-16 with no positional PNG
-exception. `--site yanmaga --item-id 49591 --show-all` on the normal Catalog
-reported the existing Chapter 53 archive as `FALLBACK_INCLUDED` (9 preferred
-WebP, 7 fallback PNG) and one recrawl candidate; no normal `--apply` was run.
-The existing policy classification and archive-backup/apply Unit cases now
-include Yanmaga, including JPEG rejection and preservation of Source/Run/ZIP
-bytes. The complete recrawl Unit file passed 105 tests with 0 skipped, and the
-existing Batch recrawl-sidecar boundary also passed. The related site-local
-capture correction and isolated 16-WebP live verification are recorded in
-`14_yanmaga.md`; generic Batch/packaging behavior is unchanged.
-Ebookjapan's mapping was added on 2026-11-29. Every page member must use the
-`.webp` extension for `PREFERRED_ONLY`. A PNG at any position makes the archive
-`FALLBACK_INCLUDED`, and any other unexpected member makes it `UNEXPECTED_FORMAT`.
-The same extension and ZIP CRC checks apply. See `15_ebookjapan.md` for the
-volume 48 dry-run and the exact CLI scope.
-BookWalker is supported as of 2026-10-22 with JPEG preferred and PNG fallback.
-Only last-five-saved-page PNGs are accepted when the archive also contains
-at least one JPEG companion; opening PNGs outside that tail remain recrawl candidates.
-WebP is also a known BookWalker fallback and has no positional exception. This is
-an extension-based recrawl policy, not proof that every PNG has reduced
-fidelity: a verified native-size PNG retained after codec failure is also
-classified as a fallback format.
-An explicitly unknown
-site fails closed; work-only scans skip sources whose policy is undefined.
+`maintenance/recrawl.py` provides the shared read-only quality scan.
+`scripts/prepare_recrawl.py` accepts `--work-key`, `--work` (exact title),
+`--site`, and repeated Catalog `--item-id`. CLI mutation by ambiguous title is
+rejected. Scans bind the Watchlist paired with the Catalog through `--watchlist`,
+or use the sibling `watchlist.yaml`. Archived Works and Sources outside the
+current acquisition scope are excluded. A bounded, stale or unproven scope,
+shared Archive locator or sibling Source history requires manual review.
 
-ZIP page members are inspected at archive root with case-insensitive
-extensions. `PREFERRED_ONLY`, `FALLBACK_INCLUDED`, `UNEXPECTED_FORMAT`,
-`BROKEN`, `MISSING`, and `AMBIGUOUS_ARTIFACT` are reported using site-neutral
-classifications. Default output lists only problems; `--show-all` also lists
-preferred items. `--force` requires explicit `--item-id` selection and includes
-selected `PREFERRED_ONLY` archives for a user-requested visual recapture; it
-retains their classification and prints `(explicit recrawl)`. Forced preferred
-Items appear in the default report and candidate count. `--force` without
-Item IDs is rejected before opening the Catalog. It cannot bypass ambiguity,
-archive recheck/backup collision guards or `--ignore-missing` semantics.
-`--ignore-missing` keeps MISSING in the classification
-summary but excludes it from problems, recrawl candidates, and apply changes;
-with `--show-all` it is printed as `MISSING (ignored)`.
+Only in-scope completed Items with current successful Run/Artifact evidence
+are eligible. The scan checks the ZIP's real size and hash, CRC, member
+safety, page count against the Run, and extension counts. It returns
+PREFERRED_ONLY, FALLBACK_INCLUDED, UNEXPECTED_FORMAT, BROKEN, MISSING,
+AMBIGUOUS_ARTIFACT, or UNKNOWN. UNKNOWN still receives the ZIP structure
+checks and requires a manual decision. These policies classify stored formats.
+Capture fidelity requires separate evidence.
 
-The default is dry-run. With `--apply`, fallback/unexpected/broken archives
-are moved to `output/reimport-backup/<timestamp>/` while preserving their
-relative path under `output/Books` where possible, then their Catalog locator
-is updated and the Item is returned to `pending`. Missing artifacts retain
-their locator, are marked `missing`, and then return to `pending`. Ambiguous
-artifacts and ignored missing artifacts are never mutated. Move, artifact, and
-pending failures are reported as partial failures without a rollback
-framework. Synthetic ZIP coverage is in
-`tests/unit/test_prepare_recrawl.py`; no real Catalog `--apply` run is part of
-the implementation verification.
+Comic DAYS, COMIC FUZ and Magapoke prefer JPEG. Ebookjapan, MANGA ONE,
+Hanayume, Younganimal, Yanmaga and HerosWeb prefer WebP. These sites recognize
+PNG as fallback. Kadocomi prefers WebP without a fallback policy. Zeblack
+accepts JPEG and WebP and recognizes PNG fallback. BookWalker prefers JPEG
+and recognizes PNG/WebP fallback. Its special exception accepts PNG among
+the five highest saved page numbers when a JPEG companion exists and all page
+names are canonical and unique. ZIP member order has no bearing on this rule.
 
-`prepare_recrawl.py --apply` deliberately leaves the old completion-status JSON
-in place after moving a ZIP and returning its Item to `pending`. A subsequent
-normal Batch may reuse that sidecar only when the candidate ZIP is absent and
-the status plus Catalog run/Artifact history proves the same Source, as described
-in the archive-output preflight above. This does not clear or rewrite the sidecar
-before the crawl: a crawl or pre-package failure leaves it byte-for-byte intact;
-successful packaging writes the refreshed status. If hashing or Catalog finalization
-fails after packaging generated the new ZIP/status pair, that pair remains for
-inspection; the prior sidecar is not restored over it. A foreign, malformed, or
-unprovable status remains a hard stop for operator review.
+Dry-run is the default. `--show-all` includes preferred files. `--force`
+requires explicit Item IDs and includes those preferred files. `--ignore-missing`
+keeps MISSING in the classification summary and removes it from apply.
+Ambiguous and unknown records require manual review. The GUI saves explicit
+accept/hold decisions under `recrawl_review/` using Work, scope, Item/Source,
+Run/Artifact, measured SHA-256 and policy revision. Recheck ZIPs on every scan.
+Prepare moves verified ZIPs to a unique folder under `output/reimport-backup/`.
+Each Item/Artifact pair changes in one Catalog transaction under the shared job
+lock. The Catalog-bound journal blocks ordinary writes while recovery is
+pending. Use the GUI's recovery action or CLI `--recover --work-key KEY`.
+`recrawl_history/` records committed operations and their rollback evidence.
+The undo action restores exact prior Catalog state and ZIP bytes if the original
+path is free and no new successful Run or Artifact is present. Missing ZIP
+preparation records a missing Artifact and has no ZIP to restore.
 
-BookWalker usage: `python scripts/prepare_recrawl.py --site bookwalker --catalog
-catalog.sqlite --show-all` performs a read-only scan. As of 2026-11-04, only
-PNGs at the five highest saved-page numbers are
-allowed fallbacks when at least one JPEG member exists. Tail range acceptance
-requires all JPEG/PNG members to use unique canonical `page-NNNN` names
-(at least four digits, with normal zero padding); ZIP member order is ignored.
-There is no first-ten or standalone-cover exception.
-Allowed positions are counted once in `allowed_fallback_count`, including when
-other body PNGs remain. An archive with only these allowed PNGs and JPEGs is
-`PREFERRED_ONLY`, has `fallback_count=0`, and is excluded from apply unless
-explicit Item IDs plus `--force` request a recapture. Other body
-PNGs, PNG-only archives, nonstandard naming, duplicate page numbers and
-unexpected formats remain problems. Opening PNGs in a short archive can still
-receive the tail exception when they are among the last five saved images.
-The last five positions mean the last five
-saved images, not the last five PNGs or the viewer's terminal counter.
+Keep a structured completion sidecar when current history proves it belongs to
+the same Source. Move a tokenless sidecar with its ZIP after verifying its
+locator and ownership. Stop on an unreadable or foreign sidecar. Normal Batch
+can acquire pending Items later under its existing eligibility rules.
 
-2026-11-02 explicit Item selection validation: 68 Unit cases passed, 0 skipped,
-including repeated/multiple IDs, ID-only scope, site/work intersection errors,
-unknown/non-completed IDs, forced preferred archive backups with exact ZIP-byte
-preservation, non-selected Item/Source/history preservation, ambiguity and ignored
-missing guards. Ruff and diff checks passed. A real Catalog dry-run for BookWalker
-Items 1874/1880 inspected exactly two `PREFERRED_ONLY` archives and reported two
-explicit recrawl candidates. No operational `--apply` or live recrawl was run.
-Browser Integration/Research/full suite were not run for this isolated maintenance
-script change; no shared Core/Batch execution or browser behavior changed.
-`ArchiveInspection.allowed_fallback_count` is appended
-after the pre-existing fields, preserving positional constructor compatibility;
-printed inspection details include `allowed_fallback`.
-
-This is an archive-name/extension policy, not proof that page 1 is actually a
-cover, that PNG is lossy, or that a source JPEG exists. Verified source-native
-PNG remains valid capture output. Capture/DRM/provenance logic is unchanged,
-and a later crawl is not guaranteed to produce JPEG. Only completed Catalog
-Items with recorded successful ZIP Artifacts are inspected; orphan archives
-are outside scope. `--apply` explicitly uses the existing backup/Artifact/
-pending workflow and preserves source grants and historical runs. Batch access
-policy still decides whether a pending item is readable. Details and examples:
-`docs/BOOKWALKER_RECRAWL.md` and `note/01_bookwalker.md`.
-Synthetic preparation-script tests cover each opening saved-page number 1 through
-10 as a recrawl/apply candidate outside the last five, plus the tail boundary,
-short-archive overlap, numeric ZIP-order independence, nonstandard/duplicate names,
-PNG-only archives and explicit forced selection. They also verify that ten opening
-PNGs are all counted as fallback even when ZIP order is reversed. No operational
-Catalog apply or live recrawl is part of this verification; capture behavior is unchanged.
-2026-11-15 verification: preparation-script Unit tests and the existing Batch
-recrawl/sidecar boundary case passed (101 passed, 0 skipped), using workspace-local
-`--basetemp .tmp/pytest-recrawl-head-20261115`. Ruff (`scripts/prepare_recrawl.py
-src tests`) and scoped diff checks passed. Existing pytest-asyncio deprecations
-and a pytest cache write-permission warning were reported. Browser Integration,
-Research/Probe and full pytest were not run for this test/documentation-only change.
-
-Hanayume usage: `python scripts/prepare_recrawl.py --site hanayume --work "暁のヨナ"
---catalog catalog.sqlite --ignore-missing` is read-only; adding `--apply` moves the selected
-old archives and returns their Items to pending without clearing source grants or work cooldowns.
-The work title must match exactly, and `--site` prevents the same Work's Piccoma Sources
-from entering this scan. The 2026-10-18 real dry-run found 20 FALLBACK_INCLUDED candidates,
-no missing/broken/ambiguous artifacts, and made no Catalog/file changes. The policy/classifier
-and backup/apply tests passed 24 cases (0 skipped); synthetic apply verifies that moved ZIP
-bytes are preserved. `batch run --site hanayume` has no `--work` filter and may consider
-pending Items across all managed Hanayume works. Watchlist `enabled` controls Discovery
-execution only; Batch ownership uses the independent `discovery_scope` →
-`sources.acquisition_enabled` flags reflected by Discovery or optional maintenance. A Source assigned out of scope is retained but skipped
-before Site Policy evaluation.
-
-Younganimal usage: `python scripts/prepare_recrawl.py --site younganimal --catalog
-catalog.sqlite --ignore-missing` scans all completed Younganimal Items; add an exact
-`--work "ホーリーランド"` to limit preparation to that title. The 2026-10-19 real dry-run
-scanned eight completed Items: six PREFERRED_ONLY and two FALLBACK_INCLUDED (Item 25335,
-six PNGs from `スピカ～羽海野チカ初期短編集～`; Item 33083, ten PNGs from `ホーリーランド`).
-Unexpected, broken, missing, and ambiguous counts were zero. Report:
-`output/younganimal-recrawl-dry-run-20261019.txt`. No real `--apply` or re-crawl was performed.
-
-Adding `--apply` uses the same backup/Artifact-locator/pending path and retains source grants,
-quota state, and historical runs. Normal Batch still considers site-wide pending Items, including
-unrelated pending Younganimal Items. The policy classifies PNG format, including native-size
-codec-fallback PNGs; it does not assert that every PNG is resized or that every later crawl will
-produce WebP. All 29 preparation tests passed (0 failed/skipped; one existing pytest-asyncio
-deprecation warning), including Younganimal upper-case/mixed extensions and synthetic apply
-with exact ZIP-byte, source, and historical-run preservation. Ruff (`scripts/prepare_recrawl.py
-src tests`) and changed-file diff checks passed. Browser Integration, Research/Probe, live
-re-crawl/apply, and the full repository suite were not rerun for this static site-policy addition.
+The work-finalization-completion Runbook records isolated CLI/GUI regression
+tests. Site-specific examples and past verified formats are in
+`docs/BOOKWALKER_RECRAWL.md` and the corresponding site notes.
 
 Hanayume Source identity maintenance is a common Catalog v7 transaction with
 an explicit Hanayume-only operator entry point. It preserves the retained

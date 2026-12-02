@@ -619,6 +619,8 @@ class MainWindow(QMainWindow):
 
     def _close_work_finalization(self, dialog: WorkFinalizationDialog) -> None:
         self._work_finalization_dialog = None
+        if dialog.archive_committed:
+            self.reload()
         dialog.deleteLater()
 
     def _show_archive_context_menu(self, position) -> None:
@@ -707,7 +709,7 @@ class MainWindow(QMainWindow):
         self.set_snapshot(snapshot)
         title = next(key.title or key.label for key in snapshot.keys if key.work_key == worker.work_key)
         self._discovery_notice = (f"{title}をアーカイブしました" if worker.archived
-                                  else f"{title}を通常に戻しました")
+                                  else f"{title}を通常に戻しました。元ZIPの保管場所を確認してください。")
         try:
             self._sync_discovery_editors(snapshot)
         except Exception as exc:  # noqa: BLE001 - the save already committed
@@ -794,6 +796,9 @@ class MainWindow(QMainWindow):
         target = self.model.key_inventory(key)
         if reason or target is None or target.target is None:
             self.error_label.setText(reason or "Watchlist項目が見つかりません。再読込してください")
+            return
+        if target.work_key in self.model.snapshot.archived_work_keys:
+            self.error_label.setText("アーカイブを解除してからDiscovery設定を変更してください。")
             return
         if target.target.enabled == enabled:
             return

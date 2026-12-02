@@ -4,6 +4,8 @@ from urllib.parse import quote
 
 import pytest
 
+from tests.helpers.acquisition_scope import synthetic_discovery_service
+
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -536,7 +538,7 @@ def test_ebookjapan_full_listing_url_prefills_title_and_saves(gui, monkeypatch):
 def test_url_to_atomic_save_main_reload_and_single_full_confirmation(gui, tmp_path, monkeypatch, outcome, separator):
     import asyncio
 
-    from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+    from screenshot_crawler.discovery import DiscoveryAdapterRegistry
     from screenshot_crawler.discovery.service import DiscoveryIncompleteError
     from screenshot_crawler.gui.main_window import MainWindow
     from screenshot_crawler.management.inventory import InventoryService
@@ -583,7 +585,7 @@ def test_url_to_atomic_save_main_reload_and_single_full_confirmation(gui, tmp_pa
                 yield
         registry.register(target.site, FailingFull if outcome == "failure" else SyntheticFull)
         catalog = CatalogService(dialog.catalog)
-        result = asyncio.run(DiscoveryService(catalog, registry).discover(object(), target, "full"))
+        result = asyncio.run(synthetic_discovery_service(catalog, registry).discover(object(), target, "full"))
         if outcome == "failure":
             assert result.error and not result.complete
         else:

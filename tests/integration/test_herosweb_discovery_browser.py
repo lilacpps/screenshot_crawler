@@ -15,7 +15,6 @@ from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.discovery import (
     DiscoveryAdapterRegistry,
     DiscoveryIncompleteError,
-    DiscoveryService,
 )
 from screenshot_crawler.site_adapters.herosweb import discovery as discovery_module
 from screenshot_crawler.site_adapters.herosweb.discovery import (
@@ -24,6 +23,7 @@ from screenshot_crawler.site_adapters.herosweb.discovery import (
     _snapshot_script,
 )
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -785,7 +785,7 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         # Exercise actual reconciliation: a later complete quota observation
         # explicitly clears a rental, including on Incremental, preserving Item state.
         catalog = CatalogService(tmp_path / "rental-catalog.sqlite")
-        service = DiscoveryService(catalog, _herosweb_registry())
+        service = synthetic_discovery_service(catalog, _herosweb_registry())
         result = await service.discover(page, target, mode="full")
         assert result.complete is True
         saved = catalog.list_sources(site="herosweb")
@@ -1008,7 +1008,7 @@ async def test_herosweb_exclusion_preview_replays_exact_listing_and_preserves_ca
         )
     )
     try:
-        first = await DiscoveryService(catalog, registry).discover(page, target, "full")
+        first = await synthetic_discovery_service(catalog, registry).discover(page, target, "full")
         assert first.complete is True
         assert first.observed_count == 1
         assert [source.external_id for source in catalog.list_sources(site="herosweb")] == [
@@ -1023,7 +1023,7 @@ async def test_herosweb_exclusion_preview_replays_exact_listing_and_preserves_ca
             for source in catalog.list_sources(site="herosweb")
         ]
         state["fault"] = "later-range"
-        failed = await DiscoveryService(catalog, registry).discover(
+        failed = await synthetic_discovery_service(catalog, registry).discover(
             page, _multi_range_target(), "full"
         )
         after = [

@@ -36,6 +36,7 @@ from screenshot_crawler.batch.metrics import BatchMetricsWriter
 from screenshot_crawler.catalog import CatalogError, CatalogService
 from screenshot_crawler.catalog.backup import backup_catalog, default_backup_path
 from screenshot_crawler.catalog.export import export_catalog_csv
+from screenshot_crawler.catalog.job_lock import CatalogJobLockError
 from screenshot_crawler.catalog.migrations import migrate_catalog
 from screenshot_crawler.core.browser import (
     DEFAULT_CDP_ENDPOINT,
@@ -70,7 +71,9 @@ from screenshot_crawler.maintenance.work_deletion import (
     WorkDeletionPreviewService,
 )
 from screenshot_crawler.maintenance.work_deletion_gate import (
+    WorkDeletionGateError,
     assert_work_deletion_gate_clear,
+    catalog_work_lock,
     work_deletion_admission_lock,
 )
 from screenshot_crawler.probe.collector import ProbeCollector
@@ -952,9 +955,29 @@ async def _discover_target(
     cli_endpoint: str | None,
     keep_open: bool = False,
     pacer: DiscoveryPacer | None = None,
+    watchlist: WatchlistService | None = None,
 ) -> DiscoveryResult:
     """Run one target with a caller-owned, target-scoped browser session."""
 
+    watchlist = watchlist or WatchlistService(catalog.path.parent / "watchlist.yaml")
+    with catalog_work_lock(catalog.path):
+        document = watchlist.read_document(require_file=True)
+        if document.is_archived(target.work_key):
+            raise WatchlistError(f"Archived Work: {target.work_key}")
+        if target not in document.targets:
+            raise WatchlistError(f"Watchlist key changed before execution: {target.key}")
+        return await _discover_target_locked(
+            target=target, mode=mode, catalog=catalog, registry=registry,
+            values=values, cli_endpoint=cli_endpoint, keep_open=keep_open,
+            pacer=pacer, watchlist=watchlist,
+        )
+
+
+async def _discover_target_locked(
+    *, target: WatchlistTarget, mode: str, catalog: CatalogService,
+    registry: DiscoveryAdapterRegistry, values: dict[str, str], cli_endpoint: str | None,
+    keep_open: bool, pacer: DiscoveryPacer | None, watchlist: WatchlistService,
+) -> DiscoveryResult:
     if not target.enabled:
         return DiscoveryResult(
             mode=mode,  # type: ignore[arg-type]
@@ -987,7 +1010,9 @@ async def _discover_target(
     try:
         page = await session.new_page()
         try:
-            result = await DiscoveryService(catalog, registry).discover(page, target, mode)
+            result = await DiscoveryService(catalog, registry, watchlist=watchlist).discover(
+                page, target, mode,
+            )
             if keep_open:
                 print("Browser is open. Press Enter here to disconnect.")
                 await asyncio.to_thread(input)
@@ -1035,23 +1060,34 @@ def _print_discovery_result(
 
 async def _run_discover(args: argparse.Namespace) -> None:
     watchlist = WatchlistService(args.watchlist)
+    document = watchlist.read_document(require_file=True)
     is_multi_target = args.all or args.site is not None
     if args.all:
-        targets = [target for target in watchlist.list_targets() if target.enabled is True]
+        targets = [target for target in document.targets if target.enabled is True]
         if not targets:
             print("No enabled watchlist targets.")
             return
     elif args.site is not None:
         targets = [
             target
-            for target in watchlist.list_targets()
+            for target in document.targets
             if target.enabled is True and target.site == args.site
         ]
         if not targets:
             print(f"No enabled watchlist targets for site '{args.site}'.")
             return
     else:
-        targets = [watchlist.get(args.key)]
+        targets = [target for target in document.targets if target.key == args.key]
+        if not targets:
+            raise WatchlistError(f"Unknown Watchlist key: {args.key}")
+    for target in tuple(targets):
+        if document.is_archived(target.work_key):
+            if not is_multi_target:
+                raise WatchlistError(f"Archived Work: {target.work_key}")
+            print(f"Archived Work skipped: {target.work_key} ({target.key})")
+            targets.remove(target)
+    if not targets:
+        return
 
     values = read_env_file(args.env_file) if args.env_file.is_file() else {}
     pacer = DiscoveryPacer(load_runtime_settings(args.crawler_config))
@@ -1068,6 +1104,7 @@ async def _run_discover(args: argparse.Namespace) -> None:
             cli_endpoint=args.cdp_endpoint,
             keep_open=args.keep_open,
             pacer=pacer,
+            watchlist=watchlist,
         )
         _print_discovery_result(result)
         return
@@ -1086,6 +1123,7 @@ async def _run_discover(args: argparse.Namespace) -> None:
                 values=values,
                 cli_endpoint=args.cdp_endpoint,
                 pacer=pacer,
+                watchlist=watchlist,
             )
         except Exception as exc:  # noqa: BLE001 - one target must not stop the batch
             error = str(exc) or type(exc).__name__
@@ -2190,7 +2228,7 @@ async def _best_effort_cleanup(awaitable: Awaitable[Any]) -> bool:
 async def _run_batch_run(args: argparse.Namespace) -> None:
     _validate_piccoma_auto_ticket_request(args)
     catalog = CatalogService(args.catalog)
-    with catalog.job_lock():
+    with catalog_work_lock(args.catalog):
         failed = await _run_batch_run_locked(args, catalog)
     if failed:
         raise BatchExecutionError(f"Batch finished with {failed} failed candidate(s)")
@@ -3403,7 +3441,7 @@ def main() -> None:
     except ScopeReconciliationError as exc:
         print(f"Scope sync error: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
-    except CatalogError as exc:
+    except (CatalogError, CatalogJobLockError, WorkDeletionGateError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
     except WorkDeletionApplyError as exc:

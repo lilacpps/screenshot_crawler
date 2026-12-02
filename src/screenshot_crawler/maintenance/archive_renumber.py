@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from screenshot_crawler.catalog import (
 )
 from screenshot_crawler.core.packaging import safe_component
 from screenshot_crawler.core.progress import atomic_write_json
+from screenshot_crawler.maintenance.work_deletion_gate import catalog_work_lock
 from screenshot_crawler.watchlist.reconcile import ScopeReconciliationError
 from screenshot_crawler.watchlist.service import WatchlistService
 
@@ -86,6 +88,7 @@ class ArchiveRenumberPlan:
     strict_work_keys: tuple[str, ...] = ()
     strict_blockers: tuple[str, ...] = ()
     strict_revision: str | None = None
+    skipped_archived: tuple[str, ...] = ()
 
     @property
     def executable_entries(self) -> list[RenumberEntry]:
@@ -119,6 +122,7 @@ class ArchiveRenumberPlan:
             "work_key": self.work_key,
             "site": self.site,
             "all_sources": self.all_sources,
+            "skipped_archived": list(self.skipped_archived),
             "watchlist": self.watchlist_path.as_posix()
             if self.watchlist_path is not None
             else None,
@@ -182,16 +186,23 @@ def build_archive_renumber_plan(
     all_sources: bool = False,
     status_dir: str | Path = "output/crawl-status",
     watchlist: WatchlistService | None = None,
+    check: Callable[[], None] | None = None,
 ) -> ArchiveRenumberPlan:
     """Build and fully preflight a renumber plan without mutating anything."""
 
     _validate_scope(work_key=work_key, site=site, all_sources=all_sources)
+    if watchlist is None and (catalog.path.parent / "watchlist.yaml").is_file():
+        watchlist = WatchlistService(catalog.path.parent / "watchlist.yaml")
+    document = watchlist.read_document(require_file=True) if watchlist is not None else None
+    skipped_archived: set[str] = set()
     status_root = Path(status_dir)
     works, items, sources, _ = catalog.read_works_items_sources_and_targets(site=site)
     works_by_id = {work.id: work for work in works}
     items_by_id = {item.id: item for item in items}
     selected_sources = []
     for source in sources:
+        if check is not None:
+            check()
         item = items_by_id.get(source.item_id)
         work = works_by_id.get(item.work_id) if item is not None else None
         if item is None or work is None:
@@ -199,9 +210,12 @@ def build_archive_renumber_plan(
             continue
         if work_key is not None and work.work_key != work_key:
             continue
+        if document is not None and document.is_archived(work.work_key):
+            skipped_archived.add(work.work_key)
+            continue
         selected_sources.append(source)
 
-    watchlist_targets = watchlist.list_targets() if watchlist is not None else []
+    watchlist_targets = document.targets if document is not None else ()
     targets_by_work: dict[str, list] = {}
     for target in watchlist_targets:
         targets_by_work.setdefault(target.work_key, []).append(target)
@@ -252,6 +266,8 @@ def build_archive_renumber_plan(
 
     strict_positions_by_source: dict[int, int] = {}
     strict_blockers: list[str] = []
+    if document is not None and work_key is not None and document.is_archived(work_key):
+        strict_blockers.append(f"Archived Work: {work_key}")
     strict_revision_parts: list[object] = []
     if strict_work_keys:
         if watchlist is None:
@@ -354,6 +370,8 @@ def build_archive_renumber_plan(
 
     entries: list[RenumberEntry] = []
     for source in selected_sources:
+        if check is not None:
+            check()
         item = items_by_id.get(source.item_id)
         work = works_by_id.get(item.work_id) if item is not None else None
         if item is None or work is None:
@@ -470,13 +488,17 @@ def build_archive_renumber_plan(
         strict_work_keys=strict_work_keys,
         strict_blockers=tuple(strict_blockers),
         strict_revision=strict_revision,
+        skipped_archived=tuple(sorted(skipped_archived)),
     )
 
 
 def apply_archive_renumber_plan(plan: ArchiveRenumberPlan) -> ArchiveRenumberResult:
     """Apply a plan after a final fail-closed filesystem recheck."""
 
-    with plan.catalog.job_lock():
+    if plan.watchlist_path is None:
+        return ArchiveRenumberResult(error="ERROR renumber apply requires --watchlist")
+    watchlist = WatchlistService(plan.watchlist_path)
+    with catalog_work_lock(plan.catalog.path), watchlist.edit_lock():
         if plan.strict_blockers:
             return ArchiveRenumberResult(
                 error="ERROR strict whole-work preflight blocked: "
@@ -489,11 +511,7 @@ def apply_archive_renumber_plan(plan: ArchiveRenumberPlan) -> ArchiveRenumberRes
                 site=plan.site,
                 all_sources=plan.all_sources,
                 status_dir=plan.status_dir,
-                watchlist=(
-                    WatchlistService(plan.watchlist_path)
-                    if plan.watchlist_path is not None
-                    else None
-                ),
+                watchlist=watchlist,
             )
         except (ArchiveRenumberUsageError, OSError, ValueError) as exc:
             return ArchiveRenumberResult(error=f"ERROR {exc}")
@@ -518,6 +536,7 @@ def apply_archive_renumber_plan(plan: ArchiveRenumberPlan) -> ArchiveRenumberRes
 def _archive_renumber_plan_revision(plan: ArchiveRenumberPlan) -> str:
     payload = {
         "scope": [plan.work_key, plan.site, plan.all_sources],
+        "skipped_archived": plan.skipped_archived,
         "watchlist": plan.watchlist_path.as_posix() if plan.watchlist_path else None,
         "strict_work_keys": plan.strict_work_keys,
         "strict_revision": plan.strict_revision,

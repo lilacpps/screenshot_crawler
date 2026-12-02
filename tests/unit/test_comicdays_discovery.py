@@ -16,7 +16,7 @@ from screenshot_crawler.catalog import (
     SourceTargetInput,
     WorkInput,
 )
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.site_adapters.comicdays import discovery as discovery_module
 from screenshot_crawler.site_adapters.comicdays.discovery import (
@@ -35,6 +35,7 @@ from screenshot_crawler.watchlist.fingerprints import target_scope_fingerprint
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 
 def _feed(link: str = "https://comic-days.com/episode/2", *, feed_id: str | None = None) -> bytes:
@@ -747,7 +748,7 @@ async def test_comicdays_full_inventory_syncs_into_cross_site_archive_order(
 
     discovery_registry = DiscoveryAdapterRegistry()
     discovery_registry.register("comicdays", discovery_module.ComicDaysDiscoveryAdapter)
-    discovery = DiscoveryService(catalog, discovery_registry)
+    discovery = synthetic_discovery_service(catalog, discovery_registry)
     page = _FakePage()
     page.url = comic_target.url
     result = await discovery.discover(page, comic_target, "full")
@@ -927,7 +928,7 @@ async def test_full_refresh_after_free_period_preserves_completed_and_updates_ba
     catalog.initialize()
     registry = DiscoveryAdapterRegistry()
     registry.register("comicdays", discovery_module.ComicDaysDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     first = await service.discover(_FakePage(), target, "full")
     assert first.complete is True
     sources = {source.external_id: source for source in catalog.list_sources()}

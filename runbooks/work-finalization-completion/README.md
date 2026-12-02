@@ -1,8 +1,8 @@
 # Work終了処理 — 品質確認・再取得準備・終了確定 Runbook
 
-> **PLANNED / NOT YET IMPLEMENTED — 2026-12-01**
-> 対象: Windows / PySide6、既存Catalog・Watchlist・ZIP管理・巻コンパイル。
-> 先行 [巻コンパイルRunbook](../work-finalization-volume-builder/README.md) の後続。進捗は [PROGRESS.md](PROGRESS.md)。
+> 対象は Windows / PySide6 の Work終了処理。Phaseごとの実装・受入結果は [PROGRESS.md](PROGRESS.md)。
+> 操作手順は [GUI README](../../docs/GUI_README.md)、CLIの検査・準備・復旧は [再取得準備](../../docs/BOOKWALKER_RECRAWL.md)。
+> このRunbookは [巻コンパイルRunbook](../work-finalization-volume-builder/README.md) の後続。
 
 ## 0. 目的と決定
 
@@ -58,7 +58,7 @@ feature branch（例 feat/work-finalization-completion）、単一production wri
 
 既存gui/work_finalization.pyを拡張し、取得状況、品質確認、採番整理、巻コンパイル、終了確定、元ZIP整理をタブ等で独立利用可能にする。既存巻コンパイルのレイアウト/操作を可能な限り維持。処理はGUIから切り離したmaintenanceサービスで実行。独立CLI新設は必須でないがprepare_recrawl既存CLIを維持する。
 
-保存案（Phase 0で現行設定に合わせる）: output/management/recrawl_review/ に品質判断/再取得準備journal、finalization/ の既存生成manifestとは**別名・別種の記録**として終了確定receipt/journal、finalization_cleanup/ に整理manifest/journal。既存生成manifestを上書きして終了記録にしない。安全なwork_file等、schema version、namespace/Work identity、operation ID、原子的JSON更新を用いる。必要な参照IDとdigestのみ保存し、同一情報を二重管理しない。
+管理ディレクトリ配下の `recrawl_review/` に品質判断と再取得準備の記録、`finalization/` に巻生成manifest、`finalization_receipts/` に終了確定receipt、`finalization_cleanup/` に元ZIP整理の記録を保存する。中断した変更にはCatalogに紐付くjournalを使う。Watchlistの `archived_work_receipts` に確定操作IDを保存し、元ZIP整理時に現在有効な確定記録を照合する。元ZIP退避先は既存の履歴ルート配下の `output/Books-history/finalization/<operation>/`。
 
 ## 6. 全体受入
 

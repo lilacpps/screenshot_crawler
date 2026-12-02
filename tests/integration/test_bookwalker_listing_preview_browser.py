@@ -8,12 +8,13 @@ import pytest
 from playwright.async_api import Route
 
 from screenshot_crawler.catalog import CatalogService
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.site_adapters.bookwalker import discovery as bw
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.selection import SelectionPlanner
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 from tests.integration.test_bookwalker_discovery_browser import _product_page_html, _uuid
 
 pytestmark = pytest.mark.asyncio(loop_scope='module')
@@ -120,7 +121,7 @@ async def test_partial_ambiguous_or_unsafe_series_is_blocked_before_writes(brows
     catalog = CatalogService(tmp_path / 'isolated.sqlite')
     catalog.initialize()
     scoped = target(DiscoveryScope(excluded_external_ids=(_uuid(3),)))
-    result = await DiscoveryService(catalog, registry()).discover(browser_page, scoped, 'full')
+    result = await synthetic_discovery_service(catalog, registry()).discover(browser_page, scoped, 'full')
     assert result.complete is False and result.observed_count == 0
     assert not catalog.list_works() and not catalog.list_sources()
     assert upstream['calls'] == [('GET', URL)]
@@ -129,7 +130,7 @@ async def test_partial_ambiguous_or_unsafe_series_is_blocked_before_writes(brows
 async def test_full_exclusions_replay_one_list_and_observe_only_selected_static_product_metadata(browser_page, upstream, tmp_path):
     catalog = CatalogService(tmp_path / 'isolated.sqlite')
     scoped = target(DiscoveryScope(excluded_external_ids=(_uuid(3),)))
-    result = await DiscoveryService(catalog, registry()).discover(browser_page, scoped, 'full')
+    result = await synthetic_discovery_service(catalog, registry()).discover(browser_page, scoped, 'full')
     assert result.complete and result.observed_count == 3
     sources = catalog.list_sources()
     assert {s.external_id for s in sources} == {_uuid(i) for i in (4, 2, 1)}

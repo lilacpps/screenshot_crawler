@@ -9,12 +9,13 @@ import yaml
 
 from screenshot_crawler.batch import BatchPlanner
 from screenshot_crawler.catalog import ArtifactInput, CatalogService
-from screenshot_crawler.discovery import DiscoveryAdapterRegistry, DiscoveryService
+from screenshot_crawler.discovery import DiscoveryAdapterRegistry
 from screenshot_crawler.site_adapters.comicfuz import ComicFuzDiscoveryAdapter
 from screenshot_crawler.site_policies import ComicFuzSitePolicy, SitePolicyRegistry
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -160,7 +161,7 @@ async def _run_discovery(browser_page, tmp_path: Path, html: str, *, scope=None,
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     result = await service.discover(
         browser_page, _target(scope), mode
     )
@@ -236,7 +237,7 @@ async def test_comicfuz_access_refresh_and_incomplete_full_preserve_catalog_hist
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     first = await service.discover(browser_page, _target(), "full")
     assert first.complete is True
 
@@ -474,7 +475,7 @@ async def test_comicfuz_scope_sync_shrink_and_reexpand_preserves_history_and_ord
     )
     registry = DiscoveryAdapterRegistry()
     registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    discovery = DiscoveryService(catalog, registry)
+    discovery = synthetic_discovery_service(catalog, registry)
     reconciler = ScopeReconciler(watchlist, catalog)
 
     first_full = await discovery.discover(browser_page, target, "full")
@@ -593,7 +594,7 @@ async def test_comicfuz_incremental_uses_shared_known_streak_without_local_renum
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("comicfuz", ComicFuzDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     full = await service.discover(browser_page, _target(), "full")
     incremental = await service.discover(browser_page, _target(), "incremental")
 

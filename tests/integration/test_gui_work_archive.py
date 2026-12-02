@@ -95,7 +95,7 @@ def test_archive_menu_cross_site_restore_restart_and_no_confirmation(window, qt_
     index = work_index(window)
     assert index.isValid() and "アーカイブ済み" in index.data()
     window.model.set_checked_keys({"sample-0000"})
-    assert window.model.selected_keys == {"sample-0000"}
+    assert not window.model.selected_keys
     menu = window._archive_context_menu(index)
     assert menu.actions()[0].objectName() == "restore_work_action"
     menu.actions()[0].trigger()
@@ -268,7 +268,7 @@ def test_saved_archive_survives_inventory_refresh_failure(window, qt_app, monkey
     assert window._inventory_stale
 
 
-def test_archive_view_allows_newly_archived_work_only_after_explicit_reselection(window, qt_app):
+def test_archive_view_keeps_archived_work_out_of_execution_selection(window, qt_app):
     window.archive_combo.setCurrentIndex(window.archive_combo.findData(ArchiveFilter.ALL))
     window.model.set_checked_keys({"sample-0000", "sample-0001"})
     window._set_work_archived("sample-work-0000", True)
@@ -276,4 +276,13 @@ def test_archive_view_allows_newly_archived_work_only_after_explicit_reselection
     assert not window.model.selected_keys
     assert "アーカイブ済み" in work_index(window).data()
     window.model.set_checked_keys({"sample-0000"})
-    assert window.model.selected_keys == {"sample-0000"}
+    assert not window.model.selected_keys
+
+
+def test_archive_cannot_commit_while_another_thread_owns_catalog(window, qt_app):
+    watchlist = WatchlistService(window.watchlist_path)
+    with CatalogService(window.catalog_path).job_lock():
+        window._set_work_archived("sample-work-0000", True)
+        wait_for(qt_app, lambda: window._archive_save_worker is None)
+    assert not watchlist.read_document().archived_work_keys
+    assert "Another job" in window.error_label.text()

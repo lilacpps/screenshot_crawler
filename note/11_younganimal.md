@@ -2208,6 +2208,10 @@ packaging were not rerun. This is source-canvas pixel equality, not original res
 
 ### Preparing existing PNG archives for re-crawl
 
+The shared GUI and CLI scanner skips archived Works. Use `--work-key` for
+exact Work scope and `--watchlist` for a separate Watchlist. The current
+transactional preparation and recovery are described in [Core](00_core.md).
+
 `scripts/prepare_recrawl.py` now explicitly supports Younganimal with WebP preferred and
 PNG fallback. This is a ZIP-member extension policy: PNG-only and WebP/PNG mixed archives
 are FALLBACK_INCLUDED, WebP-only is PREFERRED_ONLY, and unknown formats remain unexpected.

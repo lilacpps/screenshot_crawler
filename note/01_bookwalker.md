@@ -593,10 +593,12 @@ run stateへ保存する。
 ## Archive inspection and recrawl preparation (2026-10-22)
 
 `scripts/prepare_recrawl.py --site bookwalker --catalog catalog.sqlite --show-all`
-now supports BookWalker through the existing Catalog-driven archive scanner.
-The default is read-only and does not open the viewer, call Discovery, consume
-access resources, or modify Catalog/files. Only completed Items with recorded
-successful ZIP Artifacts are inspected; orphan ZIPs are not discovered.
+and the Work Finalization dialog use the shared Catalog-driven archive scanner.
+The read-only scan resolves completed Items to matching Catalog ZIP Artifacts
+and skips archived Works. Use `--work-key` for exact Work scope and
+`--watchlist` to specify a separate Watchlist. The scanner checks archive
+structure and ownership without opening a viewer or consuming access. See
+[`00_core.md`](00_core.md) for the scan, preparation, and recovery contracts.
 
 JPEG-only archives are `PREFERRED_ONLY`. As of 2026-11-04, PNGs only at the last
 five saved-page numbers are accepted when at least one JPEG companion exists.
@@ -632,8 +634,10 @@ locators, and returns Items to pending while retaining source grants and run
 history. Existing owned/quota/access policy still governs subsequent Batch
 eligibility; preparation does not grant access.
 
-Implementation: `scripts/prepare_recrawl.py`; examples and scope limitations:
-`docs/BOOKWALKER_RECRAWL.md`. Verification on 2026-11-15 uses 100 synthetic preparation-script
+The CLI shares `maintenance/recrawl.py` and `maintenance/recrawl_apply.py`
+with the GUI. Command examples and recovery are in
+[`docs/BOOKWALKER_RECRAWL.md`](../docs/BOOKWALKER_RECRAWL.md).
+The 2026-11-15 verification used 100 synthetic preparation-script
 Unit cases plus the existing Batch recrawl/sidecar boundary case: 101 passed,
 0 failed/skipped, with existing pytest-asyncio deprecation warnings and a pytest
 cache write-permission warning. Tests use workspace-local

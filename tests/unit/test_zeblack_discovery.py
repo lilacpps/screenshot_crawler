@@ -8,7 +8,6 @@ from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.discovery import (
     DiscoveryAdapterRegistry,
     DiscoveryIncompleteError,
-    DiscoveryService,
 )
 from screenshot_crawler.site_adapters.zeblack.discovery import (
     ZeblackDiscoveryAdapter,
@@ -23,6 +22,7 @@ from screenshot_crawler.site_adapters.zeblack.discovery_protobuf import (
     map_zeblack_access_mode,
 )
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 
 def _varint(value: int) -> bytes:
@@ -289,7 +289,7 @@ async def test_zeblack_non_rental_observation_clears_stale_grant_and_preserves_i
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     registry = DiscoveryAdapterRegistry()
     registry.register("zeblack", ZeblackDiscoveryAdapter)
-    service = DiscoveryService(catalog, registry)
+    service = synthetic_discovery_service(catalog, registry)
     target = _target()
 
     rental_payload = _payload(

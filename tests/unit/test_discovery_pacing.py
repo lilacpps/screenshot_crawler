@@ -3,9 +3,10 @@ from types import SimpleNamespace
 import pytest
 
 from screenshot_crawler import cli
+from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.discovery.pacing import DiscoveryPacer
 from screenshot_crawler.runtime_settings import CrawlerRuntimeSettings, SiteRuntimeSettings
-from screenshot_crawler.watchlist.models import WatchlistTarget
+from screenshot_crawler.watchlist.service import WatchlistService
 
 
 async def test_pacing_zero_and_cancellation_during_chunked_wait(monkeypatch):
@@ -34,7 +35,7 @@ async def test_pacing_zero_and_cancellation_during_chunked_wait(monkeypatch):
     assert waits == [0.2]
 
 
-async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(monkeypatch):
+async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(tmp_path, monkeypatch):
     waits = []
 
     async def sleep(seconds):
@@ -48,15 +49,16 @@ async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(mon
     monkeypatch.setattr(cli, "resolve_cdp_endpoint", lambda **kwargs: "unused")
     pacer = DiscoveryPacer(CrawlerRuntimeSettings(sites={}))
     adapter = SimpleNamespace(supports_incremental_discovery=True, supports_bounded_discovery=True)
-    kwargs = {"mode": "incremental", "catalog": None,
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    watchlist = WatchlistService(tmp_path / "watchlist.yaml")
+    kwargs = {"mode": "incremental", "catalog": catalog, "watchlist": watchlist,
               "registry": SimpleNamespace(create=lambda site: adapter),
               "values": {}, "cli_endpoint": None, "pacer": pacer}
-    target = WatchlistTarget(key="a", work_key="a", label="A", site="mangaone",
-                             url="https://example.invalid/a", enabled=False)
+    target = watchlist.add(key="a", work_key="a", label="A", site="mangaone",
+                           url="https://example.invalid/a", enabled=False)
     await cli._discover_target(target=target, **kwargs)
     assert waits == []
-    target = WatchlistTarget(key="a", work_key="a", label="A", site="mangaone",
-                             url="https://example.invalid/a")
+    target = watchlist.set_enabled("a", True)
     with pytest.raises(RuntimeError, match="connection failed"):
         await cli._discover_target(target=target, **kwargs)
     adapter.supports_incremental_discovery = False

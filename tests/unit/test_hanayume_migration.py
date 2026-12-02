@@ -24,6 +24,7 @@ from screenshot_crawler.maintenance.hanayume_repair import (
 from screenshot_crawler.management.inventory import default_policy_registry
 from screenshot_crawler.watchlist.reconcile import ScopeReconciler
 from screenshot_crawler.watchlist.service import WatchlistService
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 
 def report(x, path=None, analysis=None):
@@ -426,7 +427,6 @@ async def test_full_discovery_after_apply_keeps_history_out_of_batch(hanayume_re
         DiscoveredSource,
     )
     from screenshot_crawler.discovery.registry import DiscoveryAdapterRegistry
-    from screenshot_crawler.discovery.service import DiscoveryService
 
     x = hanayume_repair_inputs
     obsolete, pending_new = None, None
@@ -459,7 +459,7 @@ async def test_full_discovery_after_apply_keeps_history_out_of_batch(hanayume_re
     # Repeated Full listings must keep the acquired graph and never recreate
     # a pending Item for the same current episode.
     for _ in range(2):
-        result = await DiscoveryService(x.catalog, registry).discover(object(), target, "full")
+        result = await synthetic_discovery_service(x.catalog, registry).discover(object(), target, "full")
         assert result.complete, result.error
         current = x.catalog.find_source("hanayume", x.new.external_id)
         assert current.id == x.old.id and current.item_id == x.old.item_id

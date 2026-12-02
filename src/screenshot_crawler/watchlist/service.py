@@ -65,7 +65,9 @@ class WatchlistService:
 
     def __init__(self, path: str | Path = "watchlist.yaml") -> None:
         self.path = Path(path)
-        self._cached_document: tuple[str, tuple[WatchlistTarget, ...], tuple[str, ...]] | None = None
+        self._cached_document: tuple[
+            str, tuple[WatchlistTarget, ...], tuple[str, ...], tuple[tuple[str, str], ...],
+        ] | None = None
 
     def list_targets(self) -> list[WatchlistTarget]:
         """Return targets in file order."""
@@ -103,36 +105,49 @@ class WatchlistService:
         content = self._read_content()
         return tuple(self._load_content(content)), self._content_digest(content)
 
-    def read_document(self) -> WatchlistSnapshot:
-        """Read targets, Work visibility and revision atomically as one snapshot."""
-        content = self._read_content()
-        targets = tuple(self._load_content(content))
-        archived = self._cached_document[2] if self._cached_document else ()
-        return WatchlistSnapshot(targets, archived, self._content_digest(content))
+    def read_document(self, *, require_file: bool = False) -> WatchlistSnapshot:
+        """Read targets, Work archive state and revision from one file read."""
+        content = self._read_content(require_file=True) if require_file else self._read_content()
+        _, targets, archived, receipts = self._parse_document(content)
+        return WatchlistSnapshot(targets, archived, self._content_digest(content), receipts)
 
     def set_work_archived(
         self, work_key: str, archived: bool, *, expected_revision: str | None = None,
+        receipt_id: str | None = None,
     ) -> WatchlistSnapshot:
-        """Persist visibility only; never alter targets, Catalog or execution flags."""
+        """Persist the Work archive flag without rewriting target settings."""
         if not isinstance(work_key, str) or not work_key.strip() or work_key != work_key.strip():
             raise InvalidWatchlistError("work_key must be a non-empty, trimmed string")
         if not isinstance(archived, bool):
             raise InvalidWatchlistError("archived must be a boolean")
+        if receipt_id is not None and (
+            not isinstance(receipt_id, str) or not archived or not re.fullmatch(r"[0-9a-f]{32}", receipt_id)
+        ):
+            raise InvalidWatchlistError("Invalid finalization archive receipt ID")
         with self.edit_lock():
             original = self._content_for_revision(expected_revision)
-            targets = tuple(self._load_content(original))
-            current = self._cached_document[2] if self._cached_document else ()
+            _, targets, current, receipt_pairs = self._parse_document(original)
             if (work_key in current) == archived:
-                return WatchlistSnapshot(targets, current, self._content_digest(original))
+                if receipt_id is not None and dict(receipt_pairs).get(work_key) != receipt_id:
+                    raise WatchlistError("Work is already archived")
+                return WatchlistSnapshot(targets, current, self._content_digest(original), receipt_pairs)
             desired = (*current, work_key) if archived else tuple(k for k in current if k != work_key)
+            receipts = dict(receipt_pairs)
+            receipts.pop(work_key, None)
+            if receipt_id is not None:
+                receipts[work_key] = receipt_id
             patched = self._patch_archived_work_keys(original, desired)
+            if receipts != dict(receipt_pairs):
+                patched = self._patch_archive_root(patched, "archived_work_receipts", receipts, yaml.MappingNode)
             # Validate all known fields before committing, including the unchanged targets.
             self._validate_written_content(patched, list(targets), archived_work_keys=desired)
+            if dict(self._parse_document(patched)[3]) != receipts:
+                raise WatchlistError("Watchlist archive receipt changed during save")
             if self._read_content() != original:
                 raise WatchlistError("Watchlist changed while saving; reload and retry the edit")
             written = self._preserve_eol(patched, original)
             self._atomic_write(written)
-            return WatchlistSnapshot(targets, desired, self._content_digest(written))
+            return WatchlistSnapshot(targets, desired, self._content_digest(written), tuple(receipts.items()))
 
     @classmethod
     def _parse_archived_work_keys(cls, raw: Mapping[str, Any]) -> tuple[str, ...]:
@@ -148,26 +163,30 @@ class WatchlistService:
 
     @classmethod
     def _patch_archived_work_keys(cls, original: str, desired: tuple[str, ...]) -> str:
+        return cls._patch_archive_root(original, "archived_work_keys", list(desired), yaml.SequenceNode)
+
+    @classmethod
+    def _patch_archive_root(cls, original: str, field: str, desired, node_type) -> str:
         rendered = yaml.safe_dump(
-            {"archived_work_keys": list(desired)}, allow_unicode=True, sort_keys=False,
+            {field: desired}, allow_unicode=True, sort_keys=False,
         )
         root = yaml.compose(original)
         if root is None:
             return rendered + "targets: []\n"
         if not isinstance(root, yaml.MappingNode) or root.flow_style or root.start_mark.column:
-            raise WatchlistError("Cannot safely update archived_work_keys in this YAML format")
-        fields = [(key, value) for key, value in root.value if key.value == "archived_work_keys"]
+            raise WatchlistError(f"Cannot safely update {field} in this YAML format")
+        fields = [(key, value) for key, value in root.value if key.value == field]
         if not fields:
             offset = root.start_mark.index
             return original[:offset] + rendered + original[offset:]
         if len(fields) != 1:
-            raise WatchlistError("Duplicate archived_work_keys fields")
+            raise WatchlistError(f"Duplicate {field} fields")
         key, value = fields[0]
         lines = original.splitlines(keepends=True)
         starts = cls._line_starts(lines)
-        if (not isinstance(value, yaml.SequenceNode)
+        if (not isinstance(value, node_type)
                 or value.start_mark.index < key.end_mark.index):
-            raise WatchlistError("Cannot safely update archived_work_keys in this YAML format")
+            raise WatchlistError(f"Cannot safely update {field} in this YAML format")
         # Block YAML allows unindented sequence dashes at the same column as
         # the root key, so the generic indented-field helper cannot delimit it.
         end_line = min(len(lines), value.end_mark.line + bool(value.end_mark.column))
@@ -181,7 +200,7 @@ class WatchlistService:
             isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
             for token in yaml.scan(original[start:end])
         ):
-            raise WatchlistError("Cannot safely rewrite commented or anchored archived_work_keys; edit this field directly")
+            raise WatchlistError(f"Cannot safely rewrite commented or anchored {field}; edit this field directly")
         return original[:start] + rendered + original[end:]
 
     def edit_lock(self) -> CatalogJobLock:
@@ -262,8 +281,8 @@ class WatchlistService:
 
         with self.edit_lock():
             original = self._content_for_revision(expected_revision)
-            current_targets = self._load_content(original)
-            current_archived = self._cached_document[2] if self._cached_document else ()
+            _, targets, current_archived, receipt_pairs = self._parse_document(original)
+            current_targets = list(targets)
             desired_targets = [
                 target for target in current_targets
                 if target.work_key != work_key or (target_key is not None and target.key != target_key)
@@ -272,7 +291,9 @@ class WatchlistService:
                 key for key in current_archived if key != work_key
             )
             if desired_targets == current_targets and desired_archived == current_archived:
-                return WatchlistSnapshot(tuple(current_targets), current_archived, self._content_digest(original))
+                return WatchlistSnapshot(
+                    tuple(current_targets), current_archived, self._content_digest(original), receipt_pairs,
+                )
             patched = original
             if desired_targets != current_targets:
                 patched = self._patch_existing_yaml(patched, current_targets, desired_targets)
@@ -280,12 +301,20 @@ class WatchlistService:
                     raise WatchlistError("Cannot safely update Watchlist targets while preserving comments")
             if desired_archived != current_archived:
                 patched = self._patch_archived_work_keys(patched, desired_archived)
+            receipts = dict(receipt_pairs)
+            if target_key is None and work_key in receipts:
+                receipts.pop(work_key)
+                patched = self._patch_archive_root(patched, "archived_work_receipts", receipts, yaml.MappingNode)
             self._validate_written_content(patched, desired_targets, archived_work_keys=desired_archived)
+            if dict(self._parse_document(patched)[3]) != receipts:
+                raise WatchlistError("Watchlist archive receipt changed during save")
             if self._read_content() != original:
                 raise WatchlistError("Watchlist changed while saving; reload and retry the edit")
             written = self._preserve_eol(patched, original)
             self._atomic_write(written)
-            return WatchlistSnapshot(tuple(desired_targets), desired_archived, self._content_digest(written))
+            return WatchlistSnapshot(
+                tuple(desired_targets), desired_archived, self._content_digest(written), tuple(receipts.items()),
+            )
 
     def add(
         self,
@@ -471,12 +500,14 @@ class WatchlistService:
     enable_target = enable
     disable_target = disable
 
-    def _read_content(self) -> str:
-        if not self.path.exists():
-            return ""
+    def _read_content(self, *, require_file: bool = False) -> str:
         try:
             # Preserve CRLF bytes for CAS/revision and lossless YAML patches.
             return self.path.read_bytes().decode("utf-8")
+        except FileNotFoundError as exc:
+            if require_file:
+                raise InvalidWatchlistError(f"Watchlist file not found: {self.path}") from exc
+            return ""
         except (OSError, UnicodeError) as exc:
             raise InvalidWatchlistError(f"Cannot read watchlist {self.path}: {exc}") from exc
 
@@ -508,14 +539,16 @@ class WatchlistService:
         return self._load_content(self._read_content())
 
     def _load_content(self, content: str) -> list[WatchlistTarget]:
-        if not self.path.exists():
-            self._cached_document = (content, (), ())
-            return []
+        return list(self._parse_document(content)[1])
+
+    def _parse_document(
+        self, content: str,
+    ) -> tuple[str, tuple[WatchlistTarget, ...], tuple[str, ...], tuple[tuple[str, str], ...]]:
         try:
             # Content comparison also catches same-size edits and atomic replacements.
             cached = self._cached_document
             if cached is not None and content == cached[0]:
-                return list(cached[1])
+                return cached
             raw = yaml.safe_load(content)
         except (OSError, UnicodeError) as exc:
             raise InvalidWatchlistError(f"Cannot read watchlist {self.path}: {exc}") from exc
@@ -523,8 +556,9 @@ class WatchlistService:
             raise InvalidWatchlistError(f"Malformed YAML in {self.path}: {exc}") from exc
 
         if raw is None:
-            self._cached_document = (content, (), ())
-            return []
+            document = (content, (), (), ())
+            self._cached_document = document
+            return document
         if not isinstance(raw, dict):
             raise InvalidWatchlistError("Watchlist root must be a mapping")
         if "targets" not in raw:
@@ -533,10 +567,20 @@ class WatchlistService:
         if not isinstance(raw_targets, list):
             raise InvalidWatchlistError("Watchlist 'targets' must be a list")
         archived = self._parse_archived_work_keys(raw)
-        if "archived_work_keys" in raw:
+        receipts = raw.get("archived_work_receipts", {})
+        if not isinstance(receipts, dict) or any(
+            key not in archived or not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value)
+            for key, value in receipts.items()
+        ):
+            raise InvalidWatchlistError("Invalid archived_work_receipts")
+        if "archived_work_keys" in raw or "archived_work_receipts" in raw:
             root = yaml.compose(content)
-            if sum(key.value == "archived_work_keys" for key, _ in root.value) > 1:
-                raise InvalidWatchlistError("Duplicate archived_work_keys fields")
+            for field in ("archived_work_keys", "archived_work_receipts"):
+                fields = [value for key, value in root.value if key.value == field]
+                if len(fields) > 1:
+                    raise InvalidWatchlistError(f"Duplicate {field} fields")
+                if field == "archived_work_receipts" and fields and len(fields[0].value) != len(receipts):
+                    raise InvalidWatchlistError("Duplicate archived_work_receipts entries")
 
         targets: list[WatchlistTarget] = []
         keys: set[str] = set()
@@ -549,8 +593,9 @@ class WatchlistService:
         self._validate_archive_orders(targets)
         # Read the file on every call; only parsing unchanged content is shared.
         # Rows are immutable and callers receive a fresh list.
-        self._cached_document = (content, tuple(targets), archived)
-        return targets
+        document = (content, tuple(targets), archived, tuple(receipts.items()))
+        self._cached_document = document
+        return document
 
     def _parse_target(self, raw_target: Any, index: int) -> WatchlistTarget:
         if not isinstance(raw_target, dict):

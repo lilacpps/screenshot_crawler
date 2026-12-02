@@ -44,6 +44,9 @@ def _make_source(
     site: str = "mangaone",
     display_position: int | None = 3,
 ):
+    watchlist_path = catalog.path.parent / "watchlist.yaml"
+    if not watchlist_path.exists():
+        watchlist_path.write_text("targets: []\n", encoding="utf-8")
     work = catalog.create_work(
         WorkInput(work_key=work_key, title=title, author=author, genre=genre)
     )
@@ -412,6 +415,7 @@ def test_missing_locator_does_not_search_other_directories(tmp_path: Path) -> No
 
 def test_swap_uses_two_stage_rename(tmp_path: Path) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
+    (tmp_path / "watchlist.yaml").write_text("targets: []\n", encoding="utf-8")
     work = catalog.create_work(WorkInput(work_key="swap", title="作品" , genre="漫画"))
     rows = []
     desired_names = ("001-作品-A.zip", "002-作品-B.zip")
@@ -570,7 +574,7 @@ def test_synced_scope_managed_renumber_requires_matching_watchlist_and_whole_wor
 ) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     work, _item, _source, _target = _make_managed_legacy_source(catalog)
-    watchlist_path = tmp_path / "watchlist.yaml"
+    watchlist_path = tmp_path / "bound-watchlist.yaml"
     watchlist_service = WatchlistService(watchlist_path)
     watchlist_service.add(
         key="chapters",
@@ -1440,4 +1444,11 @@ def test_cli_scope_usage_errors_are_exit_code_two(tmp_path: Path) -> None:
     assert main(["--all", "--site", "mangaone"]) == 2
     catalog_path = tmp_path / "catalog.sqlite"
     CatalogService(catalog_path).initialize()
-    assert main(["--all", "--catalog", str(catalog_path), "--status-dir", str(tmp_path / "status")]) == 0
+    watchlist = tmp_path / "watchlist.yaml"
+    args = [
+        "--all", "--catalog", str(catalog_path), "--status-dir", str(tmp_path / "status"),
+        "--watchlist", str(watchlist),
+    ]
+    assert main([*args, "--apply"]) == 1
+    watchlist.write_text("targets: []\n", encoding="utf-8")
+    assert main(args) == 0

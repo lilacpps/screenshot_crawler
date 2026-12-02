@@ -61,6 +61,14 @@ python scripts/prepare_recrawl.py --site bookwalker --work "ようこそ実力�
 ambiguous-artifact safeguards, override `--ignore-missing`, or start a crawl.
 Without `--force`, IDs simply narrow the usual format-based candidates.
 
+The scanner uses the Watchlist paired with the Catalog. Pass `--watchlist`
+when it lives outside the Catalog directory. Archived Works are skipped.
+Use `--work-key` for an exact Work identity. Prepare applies each Item and
+Artifact change in one transaction and logs the original ZIP and sidecar
+state. After interruption, use `--work-key KEY --recover` with the same paths.
+For a prepared ZIP with no later successful acquisition, use
+`--work-key KEY --undo OPERATION` with the operation ID printed on apply.
+
 **Limitations:** The scanner only inspects completed Items with recorded successful
 ZIP Artifacts in Catalog. It does **not** discover orphan ZIPs imported before
 Catalog tracking and never invokes Discovery. Those archives need separate
