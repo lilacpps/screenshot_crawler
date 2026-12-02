@@ -239,7 +239,7 @@ Regression files: tests/unit/test_{cli,batch_executor,access_guard,core_features
 yanmaga_policy}.py and tests/integration/test_local_viewer_flows.py. The SPEC,
 ARCHITECTURE, DISCOVERY_AND_BATCH, ACCESS_CONTROL_AND_PACING, its PLAN,
 MAGAPOKE_BATCH_ACCESS and DECISIONS documents carry the same execution contract.
-All thirteen current site notes carry their common retry boundary and exceptions.
+All current site notes carry their common retry boundary and exceptions.
 
 ## Younganimal Premium integration (2026-11-21)
 
@@ -3743,8 +3743,8 @@ siteを切り替えても状態を引き継ぎ、同一Work内の別key・full/i
 状態はjob/commandを跨いで保持しない。GUIは200ms以下に分割して既存checkpointを確認し、
 待機中の停止要求では次targetへ接続しない。CLIは`discover --crawler-config PATH`
 （既定`crawler.yaml`）、GUIは既存`runtime_path`を使用する。0は明示無効、不正値は接続前に失敗。
-同梱YAMLのDiscovery待機はHanayumeが10000ms、HERO'S WEBとYounganimalが5000ms、他は3000ms。
-Magapokeの同梱設定はページ送りが1500ms、Batchの候補間が6000ms。Adapter内の一覧ページ間待機は独立している。
+同梱YAMLのDiscovery待機はHanayumeとChampioncrossが10000ms、HERO'S WEBとYounganimalが5000ms、他は3000ms。
+Magapokeの同梱設定はページ送りが1500ms、Batchの候補間が6000ms。Adapter内の一覧ページ間待機は独立しており、Championcrossは数値range遷移ごとに3000ms待つ。
 fake sleepによるCLI/GUI workerの順序・回数・失敗継続・停止を検証し、実サイト時間計測は未実施。
 2026-11-13の関連Unitは218件と全site YAML設定確認1件が通過し、GUI入力・Jump+/Manga ONE
 Discoveryのlocal Integrationは29件通過（skipなし）。既存のroot YAML固定値testは変更前から
@@ -4387,3 +4387,20 @@ Artifacts. The source/config freeze matched 230 Python files plus runtime
 configuration, and imported modules resolved to this worktree. Current site
 behavior, final audit paths and verification limits are in
 `runbooks/herosweb-free/PROGRESS.md` and `note/16_herosweb.md`.
+
+## Championcross integration (2026-12-02)
+
+Championcross is wired into the existing manual Viewer, Batch Viewer,
+Discovery, and Batch policy CLI registries. Its policy admits only available
+free rows through direct access and exposes no quota/resource or grant-only
+passes. `crawler.yaml` sets 10 s between Discovery targets, 1.5 s between Viewer
+turns, and 5 s between Batch candidates, with all configured access stop flags
+enabled. Championcross Discovery also waits 3 s before each in-Work numeric
+range navigation. The existing URL registration flow accepts canonical Work URLs and
+requires explicit guarded one-document evidence to convert an episode URL to
+its Work URL; scripts remain disabled and the exact header Work identity/link
+must agree. `registration/draft.PREVIEW_SITES` includes Championcross, allowing
+the existing Work editor's complete-list preview. No shared Core or Batch
+logic changed. Site-specific behavior, synthetic tests, and live limits are in
+`note/17_championcross.md` and
+`runbooks/championcross-free/PROGRESS.md`.

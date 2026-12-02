@@ -10,6 +10,7 @@ URLS = {
     "bookwalker": "https://bookwalker.jp/series/123/list/",
     "comicdays": "https://comic-days.com/episode/123",
     "comicfuz": "https://comic-fuz.com/manga/123",
+    "championcross": "https://championcross.jp/series/e1aa05ff39ede",
     "hanayume": "https://hanayume.com/episodes/abcdef1234567",
     "jumpplus": "https://shonenjumpplus.com/episode/123",
     "kadocomi": "https://comic-walker.com/detail/KC_004915_S",
@@ -42,6 +43,29 @@ def test_current_entries_are_read_only_and_title_unknown(resolver, site, url, tm
 
 def test_registry_coverage(resolver):
     assert set(URLS).issubset(set(resolver.registry.sites()))
+
+
+def test_championcross_episode_url_requires_one_document_work_identity_observation(resolver):
+    episode_url = "https://championcross.jp/episodes/9be2fa7797f29"
+    result = resolver.resolve(episode_url)
+    assert result.status == "blocked"
+    assert result.site == "championcross"
+    assert result.observation_url == episode_url
+    assert result.discovery_url is None
+    assert result.site_work_identity is None
+    assert result.conversion_proof is None
+    assert resolver.resolution_error(result)
+
+    for unsafe in (
+        episode_url + "?x=1",
+        episode_url + "#page",
+        episode_url.replace("https:", "http:"),
+        episode_url.replace("championcross.jp/", "championcross.jp.evil.test/"),
+        episode_url.replace("/9be2fa7797f29", "/../9be2fa7797f29"),
+    ):
+        candidate = resolver.resolve(unsafe)
+        assert candidate.status == "blocked"
+        assert candidate.observation_url is None
 
 
 @pytest.mark.parametrize("style", ["literal", "encoded", "lowercase_hex", "mixed"])

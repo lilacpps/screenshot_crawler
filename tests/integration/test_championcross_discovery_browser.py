@@ -1,0 +1,455 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from screenshot_crawler.discovery.service import DiscoveryIncompleteError
+from screenshot_crawler.site_adapters.championcross import ChampioncrossDiscoveryAdapter
+from screenshot_crawler.site_adapters.championcross import discovery as championcross_discovery
+from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+BASE = "https://championcross.jp"
+WORK_ID = "e1aa05ff39ede"
+TOTAL = 32
+
+
+def _episode_id(position: int) -> str:
+    return f"{position:013x}"
+
+
+def _row(
+    position: int, *, label: str | None = None, access_drift: str | None = None
+) -> str:
+    default = {1: "無料", 2: "今なら無料", 3: "quota", 4: "paid"}.get(position, "無料")
+    observed = default if label is None else label
+    if observed == "無料":
+        access = '<span class="series-eplist-item-access-text mode-free" data-e2e="eliFreeBadge">無料</span>'
+    elif observed == "今なら無料":
+        access = '<span class="series-eplist-item-access-text mode-free">今なら無料</span>'
+    elif observed == "quota":
+        access = '<svg class="series-eplist-item-access-icon" data-e2e="eliWfIcon"></svg><svg class="series-eplist-item-access-icon" data-e2e="eliIfIcon"></svg>'
+    elif observed == "paid":
+        access = '<div class="series-eplist-item-access-paid"><span class="series-eplist-item-access-paid-item" data-e2e="eliPrice">80<img data-e2e="eliCoinIcon" alt="コイン"></span></div>'
+    else:
+        access = ""
+    if access_drift == "extra_text":
+        access += "補足"
+    elif access_drift == "extra_access":
+        access += '<span data-e2e="eliUnexpectedAccess">不明</span>'
+    outside = (
+        '<span class="series-eplist-item-access-text mode-free" data-e2e="eliFreeBadge">無料</span>'
+        if access_drift == "outside_free"
+        else ""
+    )
+    return f'''<div class="series-eplist-item" data-e2e="eli">
+      <a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/{_episode_id(position)}">
+        <span class="series-eplist-item-h-text" data-e2e="eliTitle">第{position}話</span>
+        <div class="series-eplist-item-access"><div>{access}</div></div>{outside}
+      </a>
+    </div>'''
+
+
+def _mirror_row(position: int, *, identity_position: int | None = None) -> str:
+    episode_position = position if identity_position is None else identity_position
+    return f'''<div class="series-eplist-item" data-e2e="eli">
+      <a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/{_episode_id(episode_position)}">
+        <span class="series-eplist-item-h-text" data-e2e="eliTitle">第{position}話</span>
+      </a>
+    </div>'''
+
+
+def _range_links(*, selected_page: int | None) -> str:
+    links = []
+    for page_number, start in enumerate(range(1, TOTAL + 1, 30), start=1):
+        end = min(start + 29, TOTAL)
+        selected = selected_page == page_number
+        href = f"/series/{WORK_ID}" if selected and page_number > 1 else f"/series/{WORK_ID}/{page_number}"
+        classes = ' class="series-sort-link mode-current"' if selected else ' class="series-sort-link"'
+        links.append(f'<a{classes} href="{href}">{start}-{end}</a>')
+        if page_number == 1:
+            links.append('<a class="series-sort-link">...</a>')
+    links.append(f'<a class="series-sort-link" href="/series/{WORK_ID}/new">最新話から</a>')
+    return "".join(links)
+
+
+def _document(
+    path: str,
+    *,
+    selected_page: int | None,
+    omit_last: bool = False,
+    authenticated: bool = True,
+    mirror_mismatch: bool = False,
+    post_missions: bool = False,
+    post_missions_main: bool = False,
+    access_drift: str | None = None,
+    loading_user_rows: bool = False,
+    delayed_user_hydration: bool = False,
+    challenge_marker: bool = False,
+) -> str:
+    if path == f"/series/{WORK_ID}":
+        positions = [TOTAL]
+    else:
+        page_number = int(path.rsplit("/", 1)[1])
+        start = (page_number - 1) * 30 + 1
+        end = min(start + 29, TOTAL)
+        positions = list(range(start, end + 1))
+        if omit_last and page_number == 2:
+            positions.pop()
+    rows = "".join(
+        _row(position, access_drift=access_drift if position == positions[0] else None)
+        for position in positions
+    )
+    public_style = ' style="display:none"' if authenticated else ""
+    if authenticated:
+        mirror_rows = "".join(
+            _mirror_row(
+                position,
+                identity_position=(position + 1 if mirror_mismatch and position == positions[0] else None),
+            )
+            for position in positions
+        )
+        if delayed_user_hydration or loading_user_rows:
+            user_root = '<div class="series-eplist mode-user mode-loading"></div>'
+            if loading_user_rows:
+                user_root = f'''<div class="series-eplist mode-user mode-loading">
+                  <div class="series-eplist-default mode-last">{mirror_rows}</div>
+                </div>'''
+            else:
+                hydrated_content = f'<div class="series-eplist-default mode-last">{mirror_rows}</div>'
+                hydration = (
+                    "<script>setTimeout(()=>{const root=document.querySelector('.mode-user');"
+                    "root.className='series-eplist mode-user mode-has-eps';"
+                    f"root.innerHTML={json.dumps(hydrated_content)};}},50);</script>"
+                )
+        else:
+            user_root = f'''<div class="series-eplist mode-user mode-has-eps">
+              <div class="series-eplist-default mode-last">{mirror_rows}</div>
+            </div>'''
+            hydration = ""
+    else:
+        user_root = '<div class="series-eplist mode-user mode-no-user" style="height:0"></div>'
+    telemetry = (
+        "<script>fetch('/api/missions',{method:'POST'}).catch(()=>{});</script>"
+        if post_missions
+        else ""
+    )
+    challenge = '<div id="challenge-stage" style="width:20px;height:20px"></div>' if challenge_marker else ""
+    main_post = (
+        "<script>const f=document.createElement('form');f.method='POST';f.action='/api/missions';document.body.appendChild(f);f.submit();</script>"
+        if post_missions_main
+        else ""
+    )
+    return f'''<!doctype html><html><head><link rel="canonical" href="{BASE}{path}"></head><body>
+      <h1 class="series-h-title">Synthetic Fixture Work</h1>
+      <div class="series-eplist-wrap"><div class="series-eplist-main">
+        <div class="series-eplist"{public_style}><div class="series-eplist-default mode-last">{rows}</div></div>
+        {user_root}
+        <div class="series-sort">{_range_links(selected_page=selected_page)}</div>
+      </div></div>{challenge}{telemetry}{main_post}{hydration if authenticated and (delayed_user_hydration or not loading_user_rows) else ""}</body></html>'''
+
+
+async def _install_routes(
+    page,
+    *,
+    omit_last: bool = False,
+    redirect_path: str | None = None,
+    authenticated: bool = True,
+    mirror_mismatch: bool = False,
+    post_missions: bool = False,
+    post_missions_main: bool = False,
+    access_drift: str | None = None,
+    loading_user_rows: bool = False,
+    delayed_user_hydration: bool = False,
+    status_path: str | None = None,
+    status_code: int = 200,
+    challenge_marker: bool = False,
+) -> list[str]:
+    requested: list[str] = []
+
+    async def fulfill(route):
+        path = route.request.url.removeprefix(BASE)
+        requested.append(path)
+        if status_path == path:
+            await route.fulfill(status=status_code, body="synthetic status fixture")
+            return
+        if redirect_path == path:
+            await route.fulfill(
+                status=302,
+                headers={"location": f"{BASE}/series/{WORK_ID}/2"},
+            )
+            return
+        last_segment = path.rsplit("/", 1)[-1]
+        selected = int(last_segment) if last_segment.isdigit() else None
+        await route.fulfill(
+            status=200,
+            content_type="text/html; charset=utf-8",
+            body=_document(
+                path,
+                selected_page=selected,
+                omit_last=omit_last,
+                authenticated=authenticated,
+                mirror_mismatch=mirror_mismatch,
+                post_missions=post_missions,
+                post_missions_main=post_missions_main,
+                access_drift=access_drift,
+                loading_user_rows=loading_user_rows,
+                delayed_user_hydration=delayed_user_hydration,
+                challenge_marker=challenge_marker,
+            ),
+        )
+
+    await page.route(f"{BASE}/series/**", fulfill)
+    return requested
+
+
+async def _use_fixture_transport(monkeypatch) -> None:
+    async def fallback_to_fixture(route):
+        await route.fallback()
+
+    monkeypatch.setattr(
+        championcross_discovery,
+        "_fetch_main_document_response_without_redirect",
+        fallback_to_fixture,
+    )
+
+
+def _target(*, scope: DiscoveryScope | None = None) -> WatchlistTarget:
+    return WatchlistTarget(
+        key="championcross-fixture",
+        work_key=f"championcross:{WORK_ID}",
+        site="championcross",
+        url=f"{BASE}/series/{WORK_ID}",
+        label="Synthetic Fixture Work",
+        discovery_scope=scope,
+    )
+
+
+async def test_discovery_buffers_ranges_and_preserves_global_positions(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    requested = await _install_routes(browser_page)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    records = [record async for record in adapter.iter_records(browser_page, _target(), "full")]
+
+    assert requested == [f"/series/{WORK_ID}", f"/series/{WORK_ID}/1", f"/series/{WORK_ID}/2"]
+    assert len(records) == TOTAL
+    assert [record.source.global_display_position for record in records] == list(range(TOTAL, 0, -1))
+    modes_by_position = {
+        record.source.global_display_position: record.source.access_mode for record in records
+    }
+    assert [modes_by_position[position] for position in range(1, 5)] == [
+        "free",
+        "unknown",
+        "quota",
+        "paid",
+    ]
+    assert records[-1].source.external_id == f"{WORK_ID}:{_episode_id(1)}"
+    assert adapter.complete_listing_inventory is not None
+
+
+async def test_incomplete_range_yields_no_records(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, omit_last=True)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    yielded = []
+
+    with pytest.raises(DiscoveryIncompleteError):
+        async for record in adapter.iter_records(browser_page, _target(), "incremental"):
+            yielded.append(record)
+
+    assert yielded == []
+
+
+async def test_redirected_main_document_is_blocked_before_following_route(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    requested = await _install_routes(
+        browser_page, redirect_path=f"/series/{WORK_ID}/1"
+    )
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    with pytest.raises(DiscoveryIncompleteError):
+        [record async for record in adapter.iter_records(browser_page, _target(), "full")]
+
+    assert requested == [f"/series/{WORK_ID}", f"/series/{WORK_ID}/1"]
+
+
+async def test_anonymous_visible_public_listing_ignores_empty_user_mirror(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, authenticated=False)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    records = [record async for record in adapter.iter_records(browser_page, _target(), "full")]
+
+    assert len(records) == TOTAL
+
+
+async def test_exact_missions_telemetry_post_is_aborted_without_stopping_listing(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, post_missions=True)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    records = [record async for record in adapter.iter_records(browser_page, _target(), "full")]
+
+    assert len(records) == TOTAL
+
+
+async def test_main_frame_post_to_missions_is_fatal_and_aborted(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, post_missions_main=True)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    yielded = []
+
+    with pytest.raises(DiscoveryIncompleteError):
+        async for record in adapter.iter_records(browser_page, _target(), "full"):
+            yielded.append(record)
+
+    assert yielded == []
+
+
+@pytest.mark.parametrize("access_drift", ["outside_free", "extra_access", "extra_text"])
+async def test_unscoped_or_unfamiliar_access_marker_stays_unknown(
+    browser_page, monkeypatch, access_drift
+) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, access_drift=access_drift)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    records = [record async for record in adapter.iter_records(browser_page, _target(), "full")]
+
+    position_one = next(record for record in records if record.source.global_display_position == 1)
+    assert position_one.source.access_mode == "unknown"
+
+
+async def test_loading_user_mirror_with_rows_never_becomes_an_inventory(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    monkeypatch.setattr(championcross_discovery, "DOM_TIMEOUT_MS", 50)
+    await _install_routes(browser_page, loading_user_rows=True)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    yielded = []
+
+    with pytest.raises(DiscoveryIncompleteError):
+        async for record in adapter.iter_records(browser_page, _target(), "full"):
+            yielded.append(record)
+
+    assert yielded == []
+
+
+async def test_discovery_waits_for_settled_authenticated_mirror(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, delayed_user_hydration=True)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    records = [record async for record in adapter.iter_records(browser_page, _target(), "full")]
+
+    assert len(records) == TOTAL
+
+
+async def test_discovery_paces_each_in_work_range_navigation(browser_page, monkeypatch) -> None:
+    await _install_routes(browser_page)
+    await _use_fixture_transport(monkeypatch)
+
+    events: list[tuple[str, str | int]] = []
+    original_navigate = championcross_discovery._navigate_document
+
+    async def record_wait(milliseconds: int) -> None:
+        events.append(("wait", milliseconds))
+
+    async def record_navigation(page, request_guard, url: str) -> None:
+        events.append(("navigate", url))
+        await original_navigate(page, request_guard, url)
+
+    monkeypatch.setattr(browser_page, "wait_for_timeout", record_wait)
+    monkeypatch.setattr(championcross_discovery, "_navigate_document", record_navigation)
+
+    records = [
+        record
+        async for record in ChampioncrossDiscoveryAdapter().iter_records(
+            browser_page, _target(), "full"
+        )
+    ]
+
+    paced_navigation_events = [
+        event
+        for event in events
+        if event[0] == "navigate"
+        or event == ("wait", championcross_discovery.RANGE_PACING_MS)
+    ]
+    assert len(records) == TOTAL
+    assert paced_navigation_events == [
+        ("navigate", f"{BASE}/series/{WORK_ID}"),
+        ("wait", 3_000),
+        ("navigate", f"{BASE}/series/{WORK_ID}/1"),
+        ("wait", 3_000),
+        ("navigate", f"{BASE}/series/{WORK_ID}/2"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status_path", "status_code", "challenge_marker"),
+    [
+        (f"/series/{WORK_ID}/1", 429, False),
+        (f"/series/{WORK_ID}/1", 200, True),
+    ],
+)
+async def test_rejection_or_challenge_stops_before_yield(
+    browser_page, monkeypatch, status_path, status_code, challenge_marker
+) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(
+        browser_page,
+        status_path=status_path if status_code != 200 else None,
+        status_code=status_code,
+        challenge_marker=challenge_marker,
+    )
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    yielded = []
+
+    with pytest.raises(DiscoveryIncompleteError):
+        async for record in adapter.iter_records(browser_page, _target(), "full"):
+            yielded.append(record)
+
+    assert yielded == []
+
+
+async def test_authenticated_public_mirror_identity_drift_fails_before_yield(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, mirror_mismatch=True)
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    yielded = []
+
+    with pytest.raises(DiscoveryIncompleteError):
+        async for record in adapter.iter_records(browser_page, _target(), "incremental"):
+            yielded.append(record)
+
+    assert yielded == []
+
+
+async def test_exclusion_preview_replays_the_same_complete_records(browser_page, monkeypatch) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page)
+    await _use_fixture_transport(monkeypatch)
+    excluded = f"{WORK_ID}:{_episode_id(2)}"
+    target = _target(scope=DiscoveryScope(excluded_external_ids=(excluded,)))
+    adapter = ChampioncrossDiscoveryAdapter()
+
+    preview = await adapter.prepare_exclusion_preview(browser_page, target)
+    records = [record async for record in adapter.iter_records(browser_page, target, "full")]
+
+    assert preview.ready
+    assert len(records) == TOTAL - 1
+    assert excluded not in {record.source.external_id for record in records}
+    assert adapter.complete_listing_inventory is not None
