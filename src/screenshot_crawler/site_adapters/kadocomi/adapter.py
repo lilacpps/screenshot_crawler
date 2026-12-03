@@ -59,6 +59,7 @@ _PR_SECONDARY_END_LAYOUTS = {
     _DIRECT_FIRST_PR_SECONDARY_END_LAYOUT, _PAIRED_FIRST_PR_SECONDARY_END_LAYOUT,
 }
 _DIRECT_FIRST_DOUBLE_END_LAYOUT = "direct_first_double_end"
+_PAIRED_SHORT_DOUBLE_END_LAYOUT = "paired_short_double_end"
 _DIRECT_FIRST_MIXED_FINAL_LAYOUT = "direct_first_mixed_final"
 _PAIRED_FIRST_MIXED_FINAL_LAYOUT = "paired_first_mixed_final"
 _DIRECT_FIRST_PAIRED_END_LAYOUT = "direct_first_paired_end"
@@ -75,6 +76,9 @@ _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT = "direct_first_pr_pair_double_end"
 _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT = "direct_first_pr_pair_recommendation"
 _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT = "direct_first_pr_pair_bridge"
 _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT = "paired_first_pr_pair_bridge"
+_DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT = "direct_first_two_pr_pairs"
+_DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "direct_first_final_pr_two_bridges"
+_PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "paired_first_final_pr_two_bridges"
 _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT = "content_first_pr_pair_end_bridge"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT = "direct_first_final_pr_bridge_secondary_end"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "direct_first_final_pr_bridge"
@@ -87,26 +91,31 @@ _EMPTY_BEGINNING_LAYOUTS = {
     _BEGINNING_PR_PAIRED_LAYOUT, _BEGINNING_PR_MIXED_FINAL_LAYOUT, _BEGINNING_PR_FINAL_PR_LAYOUT,
     *_BEGINNING_END_LAYOUTS,
 }
-_PR_SEQUENCE_FINAL_LAYOUTS = {
+_TWO_BRIDGE_FINAL_PR_LAYOUTS = {
+    _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT, _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT,
+}
+_SINGLE_BRIDGE_FINAL_PR_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
     _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT,
 }
-_PR_SEQUENCE_PAIRED_LAYOUTS = {
-    _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT,
-    _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT,
-}
+_PR_SEQUENCE_FINAL_LAYOUTS = {*_SINGLE_BRIDGE_FINAL_PR_LAYOUTS, *_TWO_BRIDGE_FINAL_PR_LAYOUTS}
 _SINGLE_PR_BRIDGE_LAYOUTS = {
-    *_PR_SEQUENCE_FINAL_LAYOUTS, _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_BRIDGE_LAYOUT,
+    *_SINGLE_BRIDGE_FINAL_PR_LAYOUTS, _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_BRIDGE_LAYOUT,
 }
-_PR_SEQUENCE_LAYOUTS = {*_SINGLE_PR_BRIDGE_LAYOUTS, *_PR_SEQUENCE_PAIRED_LAYOUTS}
+_TWO_PR_BRIDGE_LAYOUTS = {
+    _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT,
+    _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT, _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
+    *_TWO_BRIDGE_FINAL_PR_LAYOUTS,
+}
+_PR_SEQUENCE_LAYOUTS = {*_SINGLE_PR_BRIDGE_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS}
 
 
 def _pr_sequence_bridge_indexes(layout: str, end_index: int) -> tuple[int, ...]:
     if layout in _SINGLE_PR_BRIDGE_LAYOUTS:
         return (end_index - 1,)
-    if layout in _PR_SEQUENCE_PAIRED_LAYOUTS:
+    if layout in _TWO_PR_BRIDGE_LAYOUTS:
         return (end_index - 2, end_index - 1)
     return ()
 
@@ -118,6 +127,7 @@ _DIRECT_FIRST_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
     _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT,
 }
 _PR_END_LAYOUTS = {
     _PAIRED_FIRST_PR_END_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT,
@@ -1244,7 +1254,42 @@ class KadocomiAdapter(SiteAdapter):
         ):
             raise UnknownPageStateError("Kadocomi explicit end marker is missing or malformed")
         first_slots_for_profile = rows[0].get("contentSlots") if isinstance(rows[0], dict) else None
+        direct_first = snapshot.get("directFirstContent") is True
         if (
+            len(pr_markers) == 4 and marker_count == 3 and marker_numbers == ["2", "1", "2"]
+            and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2] >= 4
+            and (
+                len(rows) == marker_indexes[1] + 1
+                or (not direct_first and len(rows) == marker_indexes[1] + 2)
+            )
+        ):
+            # A final singleton with PR n=2 precedes a PR pair and then
+            # an empty PR n=1 / END n=2. The next paired END completes the episode.
+            layout = (
+                _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT if direct_first
+                else _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT
+            )
+            end_index = marker_indexes[1]
+            expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = [end_index + 1] if len(rows) == end_index + 2 else []
+            expected_prs = [
+                ("2", end_index - 3), ("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1),
+            ]
+        elif (
+            len(pr_markers) == 4 and direct_first
+            and marker_count == 2 and marker_numbers == ["1", "2"]
+            and marker_indexes[0] == marker_indexes[1] >= 3
+            and len(rows) == marker_indexes[0] + 2
+        ):
+            # Both PR pairs are empty, including when the first canvas is the entire body.
+            layout = _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT
+            end_index = marker_indexes[0]
+            expected_main_markers = [("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = [end_index + 1]
+            expected_prs = [
+                ("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1), ("2", end_index - 1),
+            ]
+        elif (
             len(pr_markers) == 2 and snapshot.get("directFirstContent") is True
             and marker_count == 1 and marker_numbers == ["2"]
             and marker_indexes[0] >= 3
@@ -1473,7 +1518,10 @@ class KadocomiAdapter(SiteAdapter):
                     layout = _DIRECT_FIRST_FINAL_PR_LAYOUT
                 elif snapshot.get("directFirstContent") is True and not pr_markers:
                     layout = _DIRECT_FIRST_PAIRED_END_LAYOUT
-                elif len(first_slots) == 2 and not beginning_markers and not pr_markers and trailing_count == 0:
+                elif (
+                    len(first_slots) == 2 and not beginning_markers and not pr_markers
+                    and (trailing_count == 0 or end_index == 1)
+                ):
                     layout = _PAIRED_FIRST_PAIRED_END_LAYOUT
                 else:
                     layout = _PAIRED_END_LAYOUT
@@ -1518,21 +1566,16 @@ class KadocomiAdapter(SiteAdapter):
                 # The shortest observed form has one canvas before the bridge
                 # and ends on the paired main END without a recommendation.
                 layout = _DIRECT_FIRST_PR_END_LAYOUT
-            # A direct-first mixed-final may have one verified recommendation after END.
-            elif not pr_markers and (
-                len(rows) == end_index + 1
-                or (snapshot.get("directFirstContent") is True and len(rows) == end_index + 2)
-            ) and (
-                snapshot.get("directFirstContent") is True or len(first_slots) == 2
-            ):
+            # A verified empty recommendation can follow the paired END.
+            elif not pr_markers and (direct_first or len(first_slots) == 2):
                 layout = (
                     _DIRECT_FIRST_MIXED_FINAL_LAYOUT
-                    if snapshot.get("directFirstContent") is True else _PAIRED_FIRST_MIXED_FINAL_LAYOUT
+                    if direct_first else _PAIRED_FIRST_MIXED_FINAL_LAYOUT
                 )
         elif (
             marker_count == 4
             and marker_numbers == ["1", "2", "1", "2"]
-            and marker_indexes[0] == marker_indexes[1] >= 2
+            and marker_indexes[0] == marker_indexes[1] >= 1
             and marker_indexes[2] == marker_indexes[3] == marker_indexes[0] + 1
             and len(rows) == marker_indexes[0] + 2
         ):
@@ -1543,7 +1586,15 @@ class KadocomiAdapter(SiteAdapter):
                 ("1", end_index + 1), ("2", end_index + 1),
             ]
             expected_secondary_indexes = []
-            if snapshot.get("directFirstContent") is True:
+            if (
+                end_index == 1 and not direct_first and not beginning_markers and not pr_markers
+                and isinstance(first_slots_for_profile, list) and len(first_slots_for_profile) == 2
+            ):
+                # Completion is on the first main END after the only body spread.
+                layout = _PAIRED_SHORT_DOUBLE_END_LAYOUT
+            elif end_index < 2:
+                raise UnknownPageStateError("Kadocomi double-END has an unsupported initial spread")
+            elif direct_first:
                 # Observed direct singleton, then pairs, then two empty main END slides;
                 # unlike paired_first_double_end, this profile has no PR or final singleton.
                 layout = _DIRECT_FIRST_DOUBLE_END_LAYOUT
@@ -1635,6 +1686,8 @@ class KadocomiAdapter(SiteAdapter):
         ):
             for marker in snapshot["secondaryEndMarkers"]:
                 box = marker.get("box")
+                if marker["slideIndex"] == end_index + 1 and marker.get("beginningOwnerIndex") != -1:
+                    raise UnknownPageStateError("Kadocomi recommendation END marker has unknown beginning ownership")
                 if marker.get("dataN") is None and self._marker_geometry_is_valid(box):
                     continue
                 # Give known secondary markers a short startup layout window.
@@ -1645,9 +1698,13 @@ class KadocomiAdapter(SiteAdapter):
                     and (
                         (layout in _BEGINNING_END_LAYOUTS and marker["slideIndex"] == 0
                          and self._marker_geometry_is_valid(box, allow_zero_height=True))
-                        or (layout in {_DIRECT_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT}
+                        or (
+                            layout in {
+                                _DIRECT_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT,
+                                _DIRECT_FIRST_PAIRED_END_LAYOUT,
+                            }
                             and marker["slideIndex"] == end_index + 1
-                            and marker.get("beginningOwnerIndex") == -1)
+                        )
                     )
                 ):
                     secondary_end_pending_reason = (
@@ -1659,6 +1716,7 @@ class KadocomiAdapter(SiteAdapter):
                 raise UnknownPageStateError("Kadocomi secondary END marker number or geometry is invalid")
         slide_slots: list[tuple[str, ...]] = []
         flattened: list[str] = []
+        bridges = _pr_sequence_bridge_indexes(layout, end_index)
         for index, row in enumerate(rows):
             if not isinstance(row, dict) or row.get("index") != index:
                 raise UnknownPageStateError("Kadocomi slide order is malformed")
@@ -1671,16 +1729,15 @@ class KadocomiAdapter(SiteAdapter):
                 or len(canvases) != len(slots)
             ):
                 raise UnknownPageStateError("Kadocomi content slot identity is incomplete")
-            if layout in _PR_SEQUENCE_LAYOUTS:
-                bridges = _pr_sequence_bridge_indexes(layout, end_index)
+            if bridges:
                 singleton_first = (
-                    layout in _DIRECT_FIRST_LAYOUTS or layout in _PR_SEQUENCE_FINAL_LAYOUTS
+                    layout in _DIRECT_FIRST_LAYOUTS or layout in _SINGLE_BRIDGE_FINAL_PR_LAYOUTS
                     or layout in {_CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT}
                 )
                 first_count = 1 if singleton_first else 2
                 if layout in _BEGINNING_END_LAYOUTS:
                     first_count = 0
-                final_singleton = layout in _PR_SEQUENCE_FINAL_LAYOUTS and index == end_index - 2
+                final_singleton = layout in _PR_SEQUENCE_FINAL_LAYOUTS and index == bridges[0] - 1
                 if (
                     (index == 0 and len(slots) != first_count)
                     or (0 < index < bridges[0] and len(slots) != (1 if final_singleton else 2))
@@ -1696,7 +1753,7 @@ class KadocomiAdapter(SiteAdapter):
                     or (index >= end_index and slots)
                 ):
                     raise UnknownPageStateError("Kadocomi no-PR mixed-final spread shape changed")
-            elif layout in _NO_PR_PAIRED_LAYOUTS:
+            elif layout in {*_NO_PR_PAIRED_LAYOUTS, _PAIRED_SHORT_DOUBLE_END_LAYOUT}:
                 if (
                     (index < end_index and len(slots) != (
                         1 if index == 0 and layout in _DIRECT_FIRST_LAYOUTS else 2
@@ -1787,7 +1844,7 @@ class KadocomiAdapter(SiteAdapter):
             raise UnknownPageStateError("Kadocomi content canvas inventory is duplicated or too large")
         first_content = int(layout in _EMPTY_BEGINNING_LAYOUTS)
         content_end = (
-            _pr_sequence_bridge_indexes(layout, end_index)[0] if layout in _PR_SEQUENCE_LAYOUTS
+            bridges[0] if bridges
             else (end_index - 1 if layout in _PR_END_LAYOUTS else end_index)
         )
         if (first_content and slide_slots[0]) or any(
@@ -2012,6 +2069,7 @@ class KadocomiAdapter(SiteAdapter):
                 _DIRECT_FIRST_PR_SECONDARY_END_LAYOUT,
                 _PAIRED_FIRST_PR_SECONDARY_END_LAYOUT,
                 _DIRECT_FIRST_DOUBLE_END_LAYOUT,
+                _PAIRED_SHORT_DOUBLE_END_LAYOUT,
                 *_NO_PR_LAYOUTS, *_PR_SEQUENCE_LAYOUTS,
             }
             or tuple(self._captured_slots) != self._all_slots
@@ -2034,7 +2092,10 @@ class KadocomiAdapter(SiteAdapter):
                 and snapshot.get("secondaryEndMarkerSlideIndexes") == [end_index]
                 and len(slide_slots) == end_index + 1
             )
-        if self._reader_layout in {_PAIRED_FIRST_DOUBLE_END_LAYOUT, _DIRECT_FIRST_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT}:
+        if self._reader_layout in {
+            _PAIRED_FIRST_DOUBLE_END_LAYOUT, _DIRECT_FIRST_DOUBLE_END_LAYOUT,
+            _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _PAIRED_SHORT_DOUBLE_END_LAYOUT,
+        }:
             return (
                 indexes == [end_index, end_index, end_index + 1, end_index + 1]
                 and numbers == ["1", "2", "1", "2"]
@@ -2090,6 +2151,7 @@ class KadocomiAdapter(SiteAdapter):
             _PAIRED_FIRST_FINAL_PR_LAYOUT,
             _DIRECT_FIRST_FINAL_PR_LAYOUT,
             *_NO_PR_PAIRED_LAYOUTS, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
+            _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
         }:
             return indexes == [end_index, end_index] and numbers == ["1", "2"]
         return (
@@ -2098,7 +2160,8 @@ class KadocomiAdapter(SiteAdapter):
             and (
                 bool(slide_slots[end_index - 1])
                 or self._reader_layout in {
-                    *_PR_END_LAYOUTS, *_PR_SEQUENCE_PAIRED_LAYOUTS, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+                    *_PR_END_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS,
+                    _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
                 }
             )
         )
@@ -2284,7 +2347,8 @@ class KadocomiAdapter(SiteAdapter):
             self._pending_next_index = 0
             return
         if (
-            layout in _PR_SEQUENCE_FINAL_LAYOUTS and active_index == end_index - 2
+            layout in _PR_SEQUENCE_FINAL_LAYOUTS
+            and active_index == _pr_sequence_bridge_indexes(layout, end_index)[0] - 1
         ):
             if tuple(self._captured_slots) != self._all_slots or len(self._last_capture_slots) != 1:
                 raise UnknownPageStateError("Kadocomi final PR-pair turn precedes complete capture")
