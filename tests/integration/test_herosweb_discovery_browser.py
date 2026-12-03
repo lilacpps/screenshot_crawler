@@ -224,6 +224,7 @@ def _page_html(*, base: bool, row_count: int, defer_rows: bool = False) -> str:
 
 def _authenticated_page_html(
     *, base: bool, delay_auth_header_ms: int = 0, rental_duration: str | None = None,
+    rented_paid: bool = False,
 ) -> str:
     latest = f'<a class="series-sort-link mode-new" href="{BASE}/new">最新話から</a>'
     selected_href = f"{BASE}/1" if base else BASE
@@ -268,6 +269,8 @@ def _authenticated_page_html(
         owner_html = row_html.replace(quota, rental.replace("2日+23時間", rental_duration), 1).replace(
             quota, rental.replace("2日+23時間", "57分"), 1
         )
+        if rented_paid:
+            owner_html = owner_html.replace(paid, rental.replace("2日+23時間", rental_duration), 1)
     canonical = BASE if base else f"{BASE}/1"
     listing = (
         '<div class="series-eplist mode-user mode-has-eps">'
@@ -697,15 +700,16 @@ async def test_herosweb_discovery_guard_blocks_real_local_redirect_before_target
 
 
 @pytest.mark.parametrize(
-    ("rental_duration", "conservative_hours"),
-    [(None, 0), ("2日+23時間", 70), ("22時間", 21)],
-    ids=["no-rental", "days-and-hours", "hours-only"],
+    ("rental_duration", "conservative_hours", "rented_paid"),
+    [(None, 0, False), ("2日+23時間", 70, False), ("22時間", 21, False), ("5日+17時間", 136, True)],
+    ids=["no-rental", "days-and-hours", "hours-only", "public-paid-rental"],
 )
 async def test_herosweb_authenticated_listing_checks_session_and_classifies_observed_access(
     browser_page: Page,
     tmp_path,
     rental_duration: str | None,
     conservative_hours: int,
+    rented_paid: bool,
 ) -> None:
     page = browser_page
     paths: list[str] = []
@@ -738,6 +742,7 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
                 status=200, headers={"content-type": "text/html"},
                 body=_authenticated_page_html(
                     base=False, delay_auth_header_ms=600, rental_duration=rental_duration,
+                    rented_paid=rented_paid,
                 ),
             )
         else:
@@ -764,7 +769,9 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         records = [
             record async for record in HeroswebDiscoveryAdapter().iter_records(page, target, "full")
         ]
-        assert [record.source.access_mode for record in records] == ["quota", "paid", "quota", "free"]
+        assert [record.source.access_mode for record in records] == [
+            "quota", "quota" if rented_paid else "paid", "quota", "free",
+        ]
         assert [record.source.global_display_position for record in records] == [4, 3, 2, 1]
         assert records[0].source.access_granted_until is None
         assert records[0].source.access_granted_until_observed
@@ -776,14 +783,14 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         else:
             assert source.access_granted_until is None
         assert source.access_granted_until_observed
+        assert records[1].source.access_granted_until == (source.access_granted_until if rented_paid else None)
         assert paths.count("/api/auth/session") == 2
         assert paths.count(f"/series/{WORK_ID}") == 1
         assert paths.count(f"/series/{WORK_ID}/1") == 1
         assert blocked_posts == ["/api/missions", "/api/missions"]
         assert fixture_posts == []
 
-        # Exercise actual reconciliation: a later complete quota observation
-        # explicitly clears a rental, including on Incremental, preserving Item state.
+        # A later complete public quota or paid observation clears the rental.
         catalog = CatalogService(tmp_path / "rental-catalog.sqlite")
         service = synthetic_discovery_service(catalog, _herosweb_registry())
         result = await service.discover(page, target, mode="full")
@@ -791,6 +798,9 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         saved = catalog.list_sources(site="herosweb")
         quota_source = next(s for s in saved if s.external_id.endswith("0000000000002"))
         assert bool(quota_source.access_granted_until) == bool(conservative_hours)
+        paid_source = next(s for s in saved if s.external_id.endswith("0000000000003"))
+        assert paid_source.access_mode == ("quota" if rented_paid else "paid")
+        assert bool(paid_source.access_granted_until) == rented_paid
         near_expiry_source = next(s for s in saved if s.external_id.endswith("0000000000004"))
         assert near_expiry_source.access_granted_until is None
         item_id = quota_source.item_id
@@ -801,6 +811,10 @@ async def test_herosweb_authenticated_listing_checks_session_and_classifies_obse
         assert refreshed.access_granted_until is None
         assert refreshed.quota_started_at is None
         assert catalog.get_item(item_id).status == "completed"
+        refreshed_paid = catalog.get_source(paid_source.id)
+        assert refreshed_paid.access_mode == "paid"
+        assert refreshed_paid.access_granted_until is None
+        assert refreshed_paid.quota_started_at is None
     finally:
         page.remove_listener("request", observe_request)
         await page.unroute("https://heros-web.com/**", fulfill)

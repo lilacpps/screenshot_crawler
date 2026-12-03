@@ -31,7 +31,7 @@ Authenticated range pages can contain a current owner and a duplicate mirror.
 The owner must be exactly one CSS-visible positive-size root. One zero-size
 mirror is accepted only beneath the observed plain `.series-eplist` parent
 with a `block / none / block` style chain and complete ordered row equality,
-apart from the exact authenticated rental/public-quota difference below.
+apart from the exact authenticated rental differences described below.
 The authenticated owner may instead be beneath the observed
 `.series-eplist.mode-user.mode-has-eps` wrapper. Anonymous roots are also
 under the plain `.series-eplist` wrapper, not direct children of
@@ -67,10 +67,12 @@ Access classification is exact-row scoped:
   Unknown evidence preserves them.
 
 For a positive current authenticated session, the visible owner can display
-this exact rental while the hidden public list retains its exact quota pair.
-Only that access difference is allowed; ordered identity, title, date and all
-other row metadata remain identical. Anonymous rental differences, malformed
-rental trees, unrelated differences and competing signals fail closed.
+this exact rental while the hidden public list retains its exact quota pair
+or paid coin-price structure. Ordered identity, title, date and all other row
+metadata must match. The visible rental stays `quota` and supplies the
+conservative grant. When a later complete scan sees the price on the visible
+owner, it records `paid` and clears the grant. Anonymous rental differences,
+malformed access trees, unrelated differences and competing signals fail closed.
 
 The adapter uses only naturally emitted site data. Presence in the complete
 listing supports `available=True`; only the explicit rental proof supplies a
@@ -224,6 +226,16 @@ scheduling grant. The browser regression covers a 21-hour scheduling bound
 for the `22時間` label and clearing the grant on a later complete observation
 of the quota badges.
 
+On 2026-12-03, an authenticated Full Discovery of the same Work stopped on
+range 3. Five visible `eliRentStat` rows showed `5日+17時間` while their hidden
+public rows showed the exact `eliPrice` and `eliCoinIcon` structure with a
+90-coin price. The corrected CLI Full Discovery completed across all three
+ranges and saved all 87 Sources in an isolated Catalog (5 free, 78 quota,
+4 paid). All five affected Sources were `quota` with finite grants and no
+recorded quota start. Verification opened only the Work and range listings.
+All 25 Discovery browser tests passed, including clearing the grant on a
+later paid observation in Incremental Discovery.
+
 Historical read-only Inventory verification on 2026-11-23 confirmed quota 66,
 paid 2 and unknown 0. Inventory/Policy Unit and Qt-offscreen model validation
 passed (74 tests in total); no real-site or Catalog write was performed for
@@ -247,13 +259,12 @@ not a full live END/ZIP acquisition of a rented episode. Synthetic coverage
 checks rental Batch through END/ZIP/Catalog. Local evidence is under
 `.tmp/hero-grant/` (`catalog-audit.json`, `rental-entry-proof.json`, CLI logs).
 
-Rental-change validation: Hero Discovery/Policy Unit, Inventory and both Hero
-browser Integration files ran together: 197 passed, 1 failed, 0 skipped.
-The existing
-`test_herosweb_discovery_aborts_real_redirect_before_followup_request` fails
-its final Page URL assertion when its mocked transport forwards a 302 to the
-browser. A separate process loading the unchanged HEAD Discovery reproduced
-the same failure (1 failed); this fixture/redirect issue remains unresolved.
+Earlier rental-change validation ran Hero Discovery/Policy Unit, Inventory
+and both Hero browser Integration files together (197 passed, 1 failed,
+0 skipped). The mocked 302 in
+`test_herosweb_discovery_aborts_real_redirect_before_followup_request` failed
+its final Page URL assertion then, including with the unchanged Discovery
+code. That test passed in the 2026-12-03 Discovery browser run.
 The production transport's separate real-local-HTTP redirect guard tests
 passed. Batch/Discovery boundary Unit files added 109 passing cases, with no
 skips. `ruff check src tests` passes. Full suite and Research/Probe were not

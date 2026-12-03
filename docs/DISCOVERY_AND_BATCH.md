@@ -38,10 +38,13 @@ grant; unknown observations preserve it. Full and Incremental both refresh
 every validated range and retain existing Item status/history.
 
 The visible authenticated owner may show this rental while the observed
-zero-area hidden public list retains the exact quota-icon pair. Only this
-access difference is accepted, with positive same-document auth and identical
-ordered episode identity/title/date/other metadata. All existing root, style,
-range, stability and navigation checks remain required.
+zero-area hidden public list retains the exact quota-icon pair or the exact
+paid coin-price structure. This access difference requires positive
+same-document auth and identical ordered episode identity, title, date and
+other row metadata. The visible rental supplies `quota` and the conservative
+grant. A later complete observation of the paid price on the visible owner
+classifies the Source as `paid` and clears the grant. Root, style, range,
+stability and navigation checks remain required.
 
 Site Policy admits an available quota Source only while its aware finite grant
 is future, selecting `direct` with no resource consumption. Expired/unproven

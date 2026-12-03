@@ -66,10 +66,10 @@ the hours field accepts 0–23 with or without days. Minute-only displays accept
 free/quota/paid observations explicitly clear or replace the old grant.
 Unknown evidence preserves it.
 
-Only for this positively authenticated rental may the zero-area hidden public
-list retain the exact quota pair while the visible owner shows the rental.
-Ordered identity and all non-access metadata must still match exactly;
-all root/style/stability/navigation checks remain enforced.
+For this positively authenticated rental the zero-area hidden public list may
+retain the exact quota pair or paid coin-price structure while the visible
+owner shows the rental. Ordered identity and all non-access metadata must
+match exactly. All root, style, stability and navigation checks still apply.
 
 The exact expected main-document GET is fetched with redirects and retries
 disabled, then the original non-redirect response is forwarded unchanged for

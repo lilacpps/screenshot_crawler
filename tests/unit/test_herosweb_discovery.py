@@ -768,17 +768,30 @@ def _authenticated_snapshot(*roots: dict[str, object]) -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize("rented", [False, True])
-def test_herosweb_authenticated_root_mirror_requires_exact_current_owner_and_records(rented) -> None:
+@pytest.mark.parametrize("mirror_access", ["free", "quota", "paid"])
+def test_herosweb_authenticated_root_mirror_requires_exact_current_owner_and_records(mirror_access) -> None:
+    rented = mirror_access != "free"
     row = _rental_row("レンタル中 閲覧期限 22時間") if rented else _snapshot_row()
-    public_row = {
-        **_snapshot_row(), "accessText": "", "freeLabels": [],
-        "accessChildren": _quota_access_children(),
-        "quotaIcons": [
-            {"class": "series-eplist-item-access-icon", "dataE2e": marker}
-            for marker in ("eliWfIcon", "eliIfIcon")
-        ],
-    } if rented else row
+    public_row = row
+    if mirror_access == "quota":
+        public_row = {
+            **_snapshot_row(), "accessText": "", "freeLabels": [],
+            "accessChildren": _quota_access_children(),
+            "quotaIcons": [
+                {"class": "series-eplist-item-access-icon", "dataE2e": marker}
+                for marker in ("eliWfIcon", "eliIfIcon")
+            ],
+        }
+    elif mirror_access == "paid":
+        public_row = {
+            **_snapshot_row(), "accessText": "60", "freeLabels": [],
+            "accessChildren": _paid_access_children("60"),
+            "paidParents": ["series-eplist-item-access-paid"],
+            "paidItems": [{
+                "parentClass": "series-eplist-item-access-paid", "directText": "60",
+                "images": [{"origin": "https://heros-web.com", "path": "/images/icons/coin.svg"}],
+            }],
+        }
     owner = _authenticated_root(width=578, height=2232.6, rows=[row])
     mirror = _authenticated_root(width=0, height=0, rows=[public_row], mirror=True)
     title, rows = _validate_snapshot(
@@ -798,6 +811,13 @@ def test_herosweb_authenticated_root_mirror_requires_exact_current_owner_and_rec
                 _authenticated_snapshot(owner, mirror), expected_url=f"{BASE}/3",
                 work_id=WORK_ID, first_position=61, authenticated=False,
             )
+        for unsupported in (_snapshot_row(), {**public_row, "accessChildren": []}):
+            invalid_mirror = _authenticated_root(width=0, height=0, rows=[unsupported], mirror=True)
+            with pytest.raises(DiscoveryIncompleteError, match="mirror diverges"):
+                _validate_snapshot(
+                    _authenticated_snapshot(owner, invalid_mirror), expected_url=f"{BASE}/3",
+                    work_id=WORK_ID, first_position=61, authenticated=True,
+                )
 
     duplicate_rendered = _authenticated_root(width=300, height=400, rows=[row], mirror=True)
     with pytest.raises(DiscoveryIncompleteError, match="owner is not unique"):
@@ -807,7 +827,7 @@ def test_herosweb_authenticated_root_mirror_requires_exact_current_owner_and_rec
         )
 
     divergent = _authenticated_root(
-        width=0, height=0, rows=[_snapshot_row(date="2026/05/19")], mirror=True
+        width=0, height=0, rows=[{**public_row, "date": "2026/05/19"}], mirror=True
     )
     with pytest.raises(DiscoveryIncompleteError, match="mirror diverges"):
         _validate_snapshot(

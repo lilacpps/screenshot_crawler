@@ -4369,8 +4369,10 @@ the existing Discovery, registration, AccessGuard, Runner and packaging
 contracts. It buffers every declared numeric range before yielding. Phase 03
 provides the site-local manual Viewer adapter, stable rendered-canvas PNG
 fallback and bounded source-native capture. Phase 04 registers the Batch
-adapter and direct-only `HeroswebSitePolicy`; only available `free` sources are
-eligible. No ticket, resource, grant-only or entitlement-mutation path exists.
+adapter and direct-only `HeroswebSitePolicy`. Available `free` Sources and
+available `quota` Sources with an active finite rental grant are eligible.
+Discovery reads existing grants from the authenticated listing. No ticket,
+resource, grant-only or entitlement-mutation path exists.
 Output metadata supplies comic genre while preserving explicit request
 precedence.
 

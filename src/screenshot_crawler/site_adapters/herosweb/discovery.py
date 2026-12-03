@@ -515,11 +515,11 @@ def _matching_mirror_rows(
     for current, hidden in zip(owner, mirror, strict=True):
         if current == hidden:
             continue
-        # The observed hidden public list retains quota icons for rented rows.
+        # The hidden public list can retain quota icons or a coin price for rented rows.
         # Identity, ordering and all non-access metadata must still match exactly.
         if (
             _rental_remaining(current, authenticated=authenticated) is None
-            or not _is_quota_badge(hidden)
+            or _classify_access(hidden) not in {"quota", "paid"}
             or {k: v for k, v in current.items() if k not in access_fields}
             != {k: v for k, v in hidden.items() if k not in access_fields}
         ):
