@@ -4407,3 +4407,11 @@ the existing Work editor's complete-list preview. No shared Core or Batch
 logic changed. Site-specific behavior, synthetic tests, and live limits are in
 `note/17_championcross.md` and
 `runbooks/championcross-free/PROGRESS.md`.
+
+## GUI scheduler / execution presets (PLANNED / NOT YET IMPLEMENTED, 2026-12-03)
+
+計画: `runbooks/gui-scheduler/README.md` と Stage 01–04。現時点でSchedulerは未実装。
+既存JobController/JobStore/Workerを利用し、サイト単位の定期・即時実行プリセット、編集/複製/削除、
+全体/個別ON/OFF、共通Dispatcher、管理DB v1→v2移行、安全停止・履歴を追加予定。
+GUI稼働中のみJST指定時刻に実行し、既存の排他・Resource/Scope/consent・fail-stopを維持する。
+Catalog/Watchlist/ZIP、Site Adapter、Batch内部並列は変更対象外。実装・テスト・実サイト確認は未実施。

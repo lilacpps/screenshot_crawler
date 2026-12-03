@@ -81,6 +81,10 @@ This avoids noisy rename diffs and broken instructions during an in-progress inv
   事前確認、永続ジョブ履歴、進捗、協調停止・再実行を実装する計画。
   P2安全性レビューをゲートとし、P3完了後にユーザーUIレビューで停止（planned）。
 
+- [Windows GUI — スケジュール実行・実行プリセット](gui-scheduler/README.md) —
+  サイト別Batch/Grant-only/Discoveryの定期・即時実行、編集/ON/OFF、共通キュー、
+  管理DB移行と安全停止・再起動の段階実装（planned）。
+
 - [Windows GUI — 常設実行モニターとサマリ](gui-live-monitor/README.md) —
   既存GUI上部を維持しつつ、CUI同等のログ逐次表示、スクロール固定、
   Discover/Batch/Grant-onlyの共通サマリ、ジョブ履歴表示の改善を段階実装（planned）。
