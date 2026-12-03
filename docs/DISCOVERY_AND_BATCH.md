@@ -3257,6 +3257,13 @@ These four use a small one-document guard with no redirect/subresource/POST
 dispatch and canonical plus site-owned native binding/title checks. They do not
 provide new complete-list preview capabilities or change existing Discovery.
 
+Championcross's optional title observation reads the exact canonical series
+document through the same guard. A unique `og:title` must agree with the series
+heading after removing its hidden site-name prefix. Verified titles prefill the
+registration label for human confirmation. Missing or ambiguous title evidence
+allows manual entry, while redirects and conflicting canonical URLs block the
+observation and candidate.
+
 Stage 06B adds Piccoma's exact product/episodes listing as an optional observed
 conversion input. The registration hook strips the exact `?etype=E` suffix from
 this listing form before deriving the query-free observation URL. Pure parse

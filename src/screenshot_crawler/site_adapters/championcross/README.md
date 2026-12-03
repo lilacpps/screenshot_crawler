@@ -154,7 +154,14 @@ continues to take precedence through the packager.
 ## Registration and preview
 
 The canonical Work URL is accepted by the existing URL resolver and normalized
-to `https://championcross.jp/series/<work-id>`. An episode URL is held as a
+to `https://championcross.jp/series/<work-id>`. With optional title lookup enabled,
+registration reads that canonical document through `registration_document`
+and prefills the label if one `og:title` agrees with one `h1.series-h-title`
+after excluding `.g-hidden` text. The user confirms the prefilled label.
+Unavailable or ambiguous title evidence allows manual entry. A redirect or
+conflicting canonical URL blocks the candidate.
+
+An episode URL is held as a
 blocked conversion candidate until the user opts into metadata/conversion.
 Conversion uses the existing `registration_document` guard for one exact
 canonical episode `GET`, with scripts and other requests denied. It requires
@@ -190,10 +197,11 @@ is not verified. Fixtures contain only synthetic HTML and generated colors;
 no real page content is stored.
 `tests/integration/test_championcross_registration_browser.py` covers one
 inert episode-to-Work conversion, canonical/header/link mismatch rejection,
-redirect rejection, and Watchlist preview/save with no Catalog write.
+redirect rejection, guarded series title lookup, and Watchlist preview/save
+with no Catalog write.
 `tests/unit/test_gui_url_registration.py` verifies the canonical Work URL
-uses the existing manual confirmation flow and that Championcross is marked
-preview-capable.
+uses the existing confirmation flow with a prefilled or manually entered label
+and that Championcross is marked preview-capable.
 
 Phase 06 synthetic E2E verified a 32-row listing preview with a saved
 exclusion, Full and Incremental Discovery through the CLI path, one direct

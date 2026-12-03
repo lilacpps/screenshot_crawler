@@ -32,6 +32,20 @@ def upstream(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             fault = state["fault"]
+            if self.path == "/work":
+                canonical = f"{BASE}/series/1111111111111" if fault == "wrong-canonical" else WORK_URL
+                heading = "別作品" if fault == "title-mismatch" else TITLE
+                title = "" if fault == "missing-title" else f'<meta property="og:title" content="{TITLE}">'
+                if fault == "duplicate-title":
+                    title += title
+                body = f'''<!doctype html><meta charset="utf-8">
+                    <link rel="canonical" href="{canonical}">{title}
+                    <h1 class="series-h-title"><span class="g-hidden">サイト名の</span>{heading}</h1>
+                    <script>window.__listingStarted = true; fetch("/listing");</script>
+                    <script src="{BASE}/listing.js"></script>'''
+                self.respond(body, canonical)
+                return
+
             canonical = f"{BASE}/episodes/{'1111111111111' if fault == 'wrong-canonical' else EPISODE_ID}"
             work_id = "2222222222222" if fault == "mismatched-work" else WORK_ID
             if fault == "mismatched-work":
@@ -58,9 +72,13 @@ def upstream(monkeypatch):
                 <div class="ep-main-content mode-viewer">This must not hydrate</div>
                 <script>window.__viewerStarted = true; fetch("/viewer");</script>
                 <script src="https://championcross.jp/viewer.js"></script>'''
-            self.send_response(302 if fault == "redirect" else 200)
-            if fault == "redirect":
-                self.send_header("Location", f"{BASE}/episodes/1111111111111")
+            self.respond(body, f"{BASE}/episodes/1111111111111")
+
+        def respond(self, body, redirect_url):
+            redirect = state["fault"] == "redirect"
+            self.send_response(302 if redirect else 200)
+            if redirect:
+                self.send_header("Location", redirect_url)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             self.wfile.write(body.encode("utf-8"))
@@ -76,13 +94,41 @@ def upstream(monkeypatch):
     async def supply(route, **kwargs):
         state["calls"].append((route.request.method, route.request.url))
         assert kwargs["max_redirects"] == 0
-        return await fetch(route, url=f"http://127.0.0.1:{server.server_port}/episode", **kwargs)
+        document = "work" if route.request.url == WORK_URL else "episode"
+        return await fetch(route, url=f"http://127.0.0.1:{server.server_port}/{document}", **kwargs)
 
     monkeypatch.setattr(Route, "fetch", supply)
     yield state
     server.shutdown()
     server.server_close()
     thread.join()
+
+
+@pytest.mark.parametrize(("fault", "status"), [
+    (None, "converted"),
+    ("missing-title", "converted"),
+    ("duplicate-title", "converted"),
+    ("title-mismatch", "converted"),
+    ("wrong-canonical", "blocked"),
+    ("redirect", "blocked"),
+])
+async def test_series_title_requires_matching_static_heading_and_metadata(browser_page, upstream, fault, status):
+    upstream["fault"] = fault
+    resolver = UrlResolver(_discovery_registry())
+    candidate = resolver.resolve(WORK_URL + "/")
+    assert candidate.title is None
+
+    observed = await resolver.observe(browser_page, candidate)
+
+    assert observed.status == status
+    assert observed.title == (TITLE if fault is None else None)
+    if status == "converted":
+        assert observed.discovery_url == WORK_URL
+        assert observed.site_work_identity == f"championcross-series:{WORK_ID}"
+        assert resolver.resolution_error(observed) is None
+        assert len(observed.warnings) == len(candidate.warnings) + (fault is not None)
+        assert await browser_page.evaluate("typeof window.__listingStarted") == "undefined"
+    assert upstream["calls"] == [("GET", WORK_URL)]
 
 
 async def test_episode_conversion_uses_one_inert_same_document_identity_proof(

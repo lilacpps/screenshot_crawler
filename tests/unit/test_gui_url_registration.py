@@ -215,10 +215,11 @@ def test_corrected_url_requires_reanalysis_and_retains_input(gui):
     assert "https://evil.test/old" in dialog.draft.raw_input
 
 
-def test_cdp_failure_leaves_safe_url_manual_candidate(gui):
+@pytest.mark.parametrize("url", [K, CHAMPIONCROSS])
+def test_cdp_failure_leaves_safe_url_manual_candidate(gui, url):
     dialog, _app = gui
     dialog.metadata.setChecked(True)
-    populate(dialog, K)
+    populate(dialog, url)
     row = dialog.draft.candidates["1"]
     assert row.resolution.status == "valid"
     assert any("synthetic CDP unavailable" in warning for warning in row.resolution.warnings)
@@ -509,7 +510,11 @@ def test_yanmaga_work_url_paste_confirm_preview_and_save(gui, metadata, encoded_
     assert len(full) == 1 and full[0][0] == frozenset({target.key})
 
 
-def test_ebookjapan_full_listing_url_prefills_title_and_saves(gui, monkeypatch):
+@pytest.mark.parametrize(("site", "url", "identity"), [
+    ("ebookjapan", "https://ebookjapan.yahoo.co.jp/books/all/128230/", "ebookjapan-series:128230"),
+    ("championcross", CHAMPIONCROSS, "championcross-series:e1aa05ff39ede"),
+])
+def test_work_url_prefills_title_and_saves(gui, monkeypatch, site, url, identity):
     from screenshot_crawler.core.browser import BrowserSession
     from screenshot_crawler.registration.observation import observed_title
     from screenshot_crawler.watchlist.service import WatchlistService
@@ -528,11 +533,10 @@ def test_ebookjapan_full_listing_url_prefills_title_and_saves(gui, monkeypatch):
         return MetadataSession()
 
     async def observe(_resolver, _page, resolution):
-        assert resolution.site_work_identity == "ebookjapan-series:128230"
+        assert resolution.site_work_identity == identity
         return observed_title(resolution, title, url)
 
     dialog, _app = gui
-    url = "https://ebookjapan.yahoo.co.jp/books/all/128230/"
     title = "人工作品２！"
     catalog_before = dialog.catalog.read_bytes()
     monkeypatch.setattr(BrowserSession, "connect", connect)
@@ -547,8 +551,8 @@ def test_ebookjapan_full_listing_url_prefills_title_and_saves(gui, monkeypatch):
     assert dialog.draft.readiness("1").status == "ready"
     preview_and_save(dialog)
 
-    target = WatchlistService(dialog.path).get("sample-work-ebookjapan")
-    assert (target.site, target.url, target.label) == ("ebookjapan", url, title)
+    target = WatchlistService(dialog.path).get(f"sample-work-{site}")
+    assert (target.site, target.url, target.label) == (site, url, title)
     assert dialog.catalog.read_bytes() == catalog_before
 
 

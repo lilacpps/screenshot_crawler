@@ -4396,10 +4396,11 @@ free rows through direct access and exposes no quota/resource or grant-only
 passes. `crawler.yaml` sets 10 s between Discovery targets, 1.5 s between Viewer
 turns, and 5 s between Batch candidates, with all configured access stop flags
 enabled. Championcross Discovery also waits 3 s before each in-Work numeric
-range navigation. The existing URL registration flow accepts canonical Work URLs and
-requires explicit guarded one-document evidence to convert an episode URL to
-its Work URL; scripts remain disabled and the exact header Work identity/link
-must agree. `registration/draft.PREVIEW_SITES` includes Championcross, allowing
+range navigation. The existing URL registration flow accepts canonical Work URLs.
+Optional title lookup prefills the label from one guarded canonical Work document
+when the series heading and title metadata agree. Episode conversion uses the
+same document guard and requires the header Work identity and link to agree.
+`registration/draft.PREVIEW_SITES` includes Championcross, allowing
 the existing Work editor's complete-list preview. No shared Core or Batch
 logic changed. Site-specific behavior, synthetic tests, and live limits are in
 `note/17_championcross.md` and

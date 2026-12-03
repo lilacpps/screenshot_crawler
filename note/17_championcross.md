@@ -191,9 +191,15 @@ Catalog/request metadata precedence remains in the packager.
 ## URL registration and GUI preview
 
 - A canonical Championcross Work URL resolves purely to itself and carries the
-  URL-derived identity `championcross-series:<work-id>`. Strict episode URLs
-  are blocked conversion candidates until the existing GUI's explicit metadata
-  action invokes `UrlResolver.observe_conversion`.
+  URL-derived identity `championcross-series:<work-id>`. With the GUI's title
+  lookup enabled, `UrlResolver.observe` reads only the exact canonical Work
+  document through `registration_document`. A unique `og:title` must match a
+  unique `h1.series-h-title` after excluding `.g-hidden` text. The label is
+  prefilled for user confirmation. Unavailable or ambiguous title evidence
+  allows manual entry. A redirect or conflicting canonical URL blocks the
+  candidate.
+- Strict episode URLs are blocked conversion candidates until the existing
+  GUI's explicit metadata action invokes `UrlResolver.observe_conversion`.
 - Conversion uses `registration_document` for one exact canonical episode
   document request. Scripts and all other requests remain blocked. The static
   document must have its exact canonical episode URL, one `header#xHeader`
@@ -210,6 +216,11 @@ Catalog/request metadata precedence remains in the packager.
   was added.
 
 ## Live evidence and limits
+
+A live GUI check through the shared Crawler Chrome prefilled the official Work
+title for `e1aa05ff39ede`, without the hidden site-name prefix. The draft still
+required confirmation, and the isolated Watchlist and Catalog were unchanged
+by URL analysis.
 
 Read-only public-page probes used an anonymous BrowserContext connected to the
 existing Crawler Chrome through CDP. No image data, screenshot, account
@@ -331,9 +342,10 @@ history, or protected source was read or saved.
   or ZIP.
 - `tests/integration/test_championcross_registration_browser.py` checks one
   inert episode conversion, exact identity binding, rejection of mismatched
-  Work/canonical/link data and redirects, and a registration preview/save that
-  stores the Work URL without changing Catalog. A targeted GUI test checks
-  manual confirmation and preview-site eligibility.
+  Work/canonical/link data and redirects, safe static Work-title observation,
+  and a registration preview/save that stores the Work URL without changing
+  Catalog. Targeted GUI tests check label prefill and save, manual confirmation,
+  unavailable CDP fallback, and preview-site eligibility.
 - Phase 06 synthetic E2E verified a 32-row listing preview with a saved
   exclusion, Full and Incremental Discovery through the CLI path, one direct
   eligible free source with quota skipped, and three verified PNG captures.

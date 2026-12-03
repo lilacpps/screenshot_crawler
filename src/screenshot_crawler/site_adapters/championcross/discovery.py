@@ -993,6 +993,36 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
             blockers=("Use a canonical Championcross Work or episode URL",),
         )
 
+    async def observe_registration_metadata(self, page: Page, resolution: UrlResolution) -> UrlResolution:
+        from screenshot_crawler.registration.observation import (
+            ObservationUnavailable,
+            observation_failure,
+            observed_title,
+            registration_document,
+            require_canonical,
+        )
+
+        work_url = resolution.discovery_url
+        try:
+            async with registration_document(page, work_url):
+                await require_canonical(page, work_url)
+                headings = await page.locator("h1.series-h-title").evaluate_all(
+                    """nodes => nodes.map(node => {
+                      const heading = node.cloneNode(true);
+                      heading.querySelectorAll('.g-hidden').forEach(hidden => hidden.remove());
+                      return heading.textContent;
+                    })"""
+                )
+                titles = await page.locator('meta[property="og:title"]').evaluate_all(
+                    "nodes => nodes.map(node => node.content)"
+                )
+                if len(headings) != 1 or len(titles) != 1 or headings[0].split() != titles[0].split():
+                    raise ObservationUnavailable("作品見出しと作品名メタデータが一致しません（手動確認可）")
+                result = observed_title(resolution, titles[0], work_url)
+            return result
+        except ObservationUnavailable as exc:
+            return observation_failure(resolution, exc)
+
     async def observe_registration_conversion(self, page, resolution):
         from screenshot_crawler.registration.observation import (
             ObservationRejected,
