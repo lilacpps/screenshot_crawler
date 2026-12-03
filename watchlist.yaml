@@ -3157,3 +3157,52 @@ targets:
     url: https://comic-walker.com/detail/KC_005096_S
     enabled: true
     label: 顔に出ない柏田さんと顔に出る太田君
+
+  - key: koe-gadasenai-shoujo-championcross
+    work_key: koe-gadasenai-shoujo
+    site: championcross
+    url: https://championcross.jp/series/e1aa05ff39ede
+    enabled: true
+    label: 声がだせない少女は「彼女が優しすぎる」と思っている
+
+  - key: saikyou-fuhai-no-shinken-tsukai-kadocomi
+    work_key: saikyou-fuhai-no-shinken-tsukai
+    site: kadocomi
+    url: https://comic-walker.com/detail/KC_002753_S
+    enabled: true
+    label: 最強不敗の神剣使い
+
+  - key: tenshou-shoujo-no-mitsuboshi-recipi-kadocomi
+    work_key: tenshou-shoujo-no-mitsuboshi-recipi
+    site: kadocomi
+    url: https://comic-walker.com/detail/KC_005412_S
+    enabled: true
+    label: 転生少女の三ツ星レシピ ～崖っぷち食堂の副料理長、はじめました～
+
+  - key: kiwamete-kenzenna-bishoujo-reberuappu-kadocomi
+    work_key: kiwamete-kenzenna-bishoujo-reberuappu
+    site: kadocomi
+    url: https://comic-walker.com/detail/KC_009483_S
+    enabled: true
+    label: 極めて健全な美少女レベルアップ
+
+  - key: hoshizora-no-karasu-hanayume
+    work_key: hoshizora-no-karasu
+    site: hanayume
+    url: https://hanayume.com/episodes/e4ea24fb56b53
+    enabled: true
+    label: 星空のカラス
+
+  - key: himegotokakushigoto-comicdays
+    work_key: himegotokakushigoto
+    site: comicdays
+    url: https://comic-days.com/episode/12207421983694456260
+    enabled: true
+    label: ひめごとかくしごと
+
+  - key: umi-ga-hashiru-endorooru-championcross
+    work_key: umi-ga-hashiru-endorooru
+    site: championcross
+    url: https://championcross.jp/series/d25778a8afa97
+    enabled: true
+    label: 海が走るエンドロール
