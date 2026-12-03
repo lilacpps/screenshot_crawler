@@ -102,6 +102,11 @@ operation.
   is ordered from its right wrapper to its left wrapper. The top `mode-top-pr`
   slot, comic-info, PR, prelast-ad, and tail markers are structural non-body
   slots and never become captures.
+- A desktop spread with `mode-has-top-emptypage` must start with the top PR
+  slot and one canvas-free `mode-empty` slot. The adapter advances past this
+  non-body spread by one normal seek step. Body slots then start at physical
+  index 2. A missing flag or blank, a blank elsewhere, or a canvas in the
+  lead-in fails closed.
 - Inactive future body wrappers may have no canvas yet. A current body wrapper
   is capturable only after it has `mode-loaded mode-rendered` and exactly one
   positive-size canvas. The adapter rewinds through the public range control,

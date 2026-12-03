@@ -133,8 +133,14 @@ access mode of existing in-scope Catalog sources.
   formula. In a spread the first active slot is on the right; capture order is
   ascending slot index (right page, then left page). The visible wrapper group
   must match the computed group and meet the witnessed horizontal overlap.
-- A body role is inferred only from its position among known markers: after an
-  optional top PR slot and before the comic-info/advertisement/tail sequence.
+- A body role is inferred only from its position among known markers: at the
+  start or after the top PR lead-in, before the comic-info/advertisement/tail
+  sequence. The desktop spread with `mode-has-top-emptypage` requires an
+  exact top PR slot at physical index 0 and a canvas-free `mode-empty` slot
+  at index 1. The flag and role map are bound to the layout signature. The
+  first spread is skipped by one normal public seek step, and body tracking
+  starts at index 2. A blank elsewhere, a flag/slot mismatch, or a canvas in
+  the lead-in causes an unknown state.
   Inactive body wrappers may have no mode classes or canvas yet; this static
   role map is frozen while dynamic loading classes and canvas presence are
   allowed to change. A current body slot is capturable only with
@@ -293,6 +299,16 @@ history, or protected source was read or saved.
   episode `39dbff981cfce` with 8 body slots. The harness substituted slot and
   identity proof for capture and suppressed pixel snapshots; it read and saved
   no real pixels.
+- The 2026-12-03 failure on free episode `5e051cb4d16fa` (Item 61949,
+  第35話②) exposed the desktop top-empty profile. The diagnostic HTML and a
+  guarded metadata-only check at 1920×945 showed 24 wrappers, seek 1–23 by 2,
+  and a top PR/blank spread at seek 23. With the fix, the adapter followed all
+  15 rendered body slots in order (physical indices 2–16) and verified END at
+  seek 1 on slots 22–23, using identity checks in place of pixel capture.
+  A synthetic Batch test verifies the corresponding 15-page ZIP and Catalog
+  completion. The browser regression tests reject an absent flag, absent
+  blank, interior blank, and a canvas inside the blank. The Championcross
+  Unit and browser Integration selection passed 98 tests with zero skips.
 - A follow-up draw-metadata probe of `9be2fa7797f29` observed an 844×1200
   source Canvas drawn to an 891×1267 Viewer Canvas. Both the first body and
   a prefetched body slot showed a full-source draw with identity transform.

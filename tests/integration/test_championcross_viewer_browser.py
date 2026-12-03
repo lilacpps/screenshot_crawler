@@ -74,10 +74,13 @@ def _fixture_html(
         if presentation == "spread"
         else "mode-single mode-sp mode-dir-rtl mode-nav-dir-rtl mode-h"
     )
+    if "top-empty" in page_roles:
+        mode += " mode-has-top-emptypage"
     slots = []
     for index, role in enumerate(page_roles):
         extra = {
             "top-pr": "mode-empty mode-pr mode-top-pr",
+            "top-empty": "mode-empty",
             "ci": "mode-ci",
             "pr": "mode-empty mode-pr",
             "prelast-ad": "mode-empty mode-prelast-ad",
@@ -527,13 +530,32 @@ async def test_core_runner_records_capture_provenance_and_exact_pixels(
                 assert rgb.tobytes() == expected_pixels.tobytes()
 
 
-@pytest.mark.parametrize("access_variant", ["ordinary", "campaign", "member", "omitted"])
+@pytest.mark.parametrize(
+    ("access_variant", "top_empty"),
+    [
+        ("ordinary", False),
+        ("campaign", False),
+        ("member", False),
+        ("omitted", False),
+        ("campaign", True),
+    ],
+    ids=["ordinary", "campaign", "member", "omitted", "campaign-top-empty"],
+)
 async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
-    browser_context, browser_page, monkeypatch, tmp_path, access_variant
+    browser_context, browser_page, monkeypatch, tmp_path, access_variant, top_empty
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
+    page_roles = None
+    expected_count = 3
+    if top_empty:
+        page_roles = [
+            "top-pr", "top-empty", *(["body"] * 15), "ci",
+            "pr", "pr", "pr", "prelast-ad", "good", "last",
+        ]
+        expected_count = 15
     document_urls = await _install_document_route(
-        browser_context, monkeypatch, native_source=True, access_variant=access_variant
+        browser_context, monkeypatch, native_source=True, access_variant=access_variant,
+        page_roles=page_roles,
     )
     catalog, executor, plan, sources = _make_batch(tmp_path)
 
@@ -554,11 +576,11 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
         candidate,
         output_root=tmp_path / "batch-output",
         library_dir=tmp_path / "Books",
-        max_pages=3,
+        max_pages=expected_count,
         now=NOW,
     )
 
-    assert result.page_count == 3
+    assert result.page_count == expected_count
     assert document_urls == [EPISODE_URL]
     assert result.stop_reason == "end"
     assert result.archive_path.is_file()
@@ -572,10 +594,35 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
     assert all(catalog.get_item(item.id).status == "pending" for item, _, _ in sources[1:])
     with zipfile.ZipFile(result.archive_path) as archive:
         names = archive.namelist()
-        assert len(names) == 3
+        assert len(names) == expected_count
         assert archive.testzip() is None
         assert all(name.endswith(".webp") for name in names)
         assert all(archive.read(name)[8:16] == b"WEBPVP8L" for name in names)
+        if top_empty:
+            expected_colors = [(225, 74, 81), (67, 137, 206), (50, 162, 113)]
+            for slot, name in enumerate(names, start=2):
+                with archive.open(name) as source, Image.open(source) as image:
+                    assert image.convert("RGB").getpixel((8, 12)) == expected_colors[(slot - 1) % 3]
+
+
+@pytest.mark.parametrize("mutation", ["missing-root-flag", "missing-blank", "interior-blank", "canvas"])
+async def test_top_empty_layout_requires_exact_canvas_free_lead_in(
+    browser_context, browser_page, monkeypatch, mutation
+):
+    await browser_page.set_viewport_size({"width": 800, "height": 600})
+    roles = ["top-pr", "top-empty", "body", "body", "ci", "pr", "good", "last"]
+    await _prepare_fixture(browser_context, browser_page, monkeypatch, page_roles=roles)
+    await browser_page.locator(".-cv-f-page-current").wait_for()
+    script = {
+        "missing-root-flag": """document.querySelector('.-cv').classList.remove('mode-has-top-emptypage')""",
+        "missing-blank": """document.querySelector('[data-slot="1"]').classList.remove('mode-empty')""",
+        "interior-blank": """document.querySelector('[data-slot="2"]').classList.add('mode-empty')""",
+        "canvas": """document.querySelector('[data-slot="1"]').append(document.createElement('canvas'))""",
+    }[mutation]
+    await browser_page.evaluate(f"() => {{ {script} }}")
+    raw = await browser_page.evaluate(championcross_adapter._VIEWER_SNAPSHOT_SCRIPT)
+    with pytest.raises(UnknownPageStateError, match="top empty|non-body slot"):
+        championcross_adapter._parse_snapshot(raw)
 
 
 async def test_viewer_without_current_row_requires_matching_campaign_listing(

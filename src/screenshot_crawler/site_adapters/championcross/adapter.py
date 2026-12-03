@@ -57,8 +57,10 @@ MAX_CANVAS_BYTES = 32 * 1024 * 1024
 MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CAPTURE_DATA_URL_CHARS = 4 * ((MAX_CAPTURE_BYTES + 2) // 3) + 2 * len("data:image/png;base64,")
 EXTERNAL_ID_PATTERN = re.compile(r"^(?P<work>[0-9a-f]{13}):(?P<episode>[0-9a-f]{13})$")
+_TOP_EMPTY_MODE = "mode-has-top-emptypage"
 _VIEWER_LAYOUT_MODES = frozenset(
     {
+        _TOP_EMPTY_MODE,
         "mode-h",
         "mode-dir-rtl",
         "mode-nav-dir-rtl",
@@ -148,6 +150,7 @@ _VIEWER_SNAPSHOT_SCRIPT = r"""() => {
     const canvases = [...node.querySelectorAll('canvas')];
     let role = 'unknown';
     if (JSON.stringify(modes) === JSON.stringify(['mode-empty', 'mode-pr', 'mode-top-pr'])) role = 'top-pr';
+    else if (modes.length === 1 && classSet.has('mode-empty')) role = 'top-empty';
     else if (JSON.stringify(modes) === JSON.stringify(['mode-ci'])) role = 'ci';
     else if (JSON.stringify(modes) === JSON.stringify(['mode-empty', 'mode-pr'])) role = 'pr';
     else if (JSON.stringify(modes) === JSON.stringify(['mode-empty', 'mode-prelast-ad'])) role = 'prelast-ad';
@@ -303,9 +306,7 @@ def _parse_snapshot(raw: object) -> _ViewerSnapshot:
     if not isinstance(root_modes, list) or not all(isinstance(item, str) for item in root_modes):
         raise UnknownPageStateError("Championcross Viewer direction markers are missing")
     required_modes = {"mode-h", "mode-dir-rtl", "mode-nav-dir-rtl"}
-    root_mode_allowlist = required_modes | _VIEWER_FEATURE_MODES | {
-        "mode-spread", "mode-pc", "mode-single", "mode-sp"
-    }
+    root_mode_allowlist = _VIEWER_LAYOUT_MODES | _VIEWER_FEATURE_MODES
     if not required_modes.issubset(root_modes) or not set(root_modes).issubset(root_mode_allowlist):
         raise UnknownPageStateError("Championcross Viewer direction is not a witnessed RTL layout")
     if raw["presentation"] == "spread":
@@ -335,7 +336,9 @@ def _parse_snapshot(raw: object) -> _ViewerSnapshot:
         raw_role = value.get("role")
         if raw_role == "pending":
             raise UnknownPageStateError("Championcross Viewer has a page slot that did not render")
-        if raw_role not in {"body", "body-pending", "top-pr", "ci", "pr", "prelast-ad", "good", "last"}:
+        if raw_role not in {
+            "body", "body-pending", "top-pr", "top-empty", "ci", "pr", "prelast-ad", "good", "last"
+        }:
             raise UnknownPageStateError("Championcross Viewer has an unfamiliar page slot")
         role = "body" if raw_role in {"body", "body-pending"} else raw_role
         modes = value.get("modes")
@@ -393,9 +396,17 @@ def _parse_snapshot(raw: object) -> _ViewerSnapshot:
     else:
         terminal_indices = (len(roles) - 1,)
         prefix_end = len(roles) - 1
-    body_start = 1 if roles and roles[0] == "top-pr" else 0
-    if body_start == 1 and roles[0] != "top-pr":
-        raise UnknownPageStateError("Championcross first-page marker is malformed")
+    body_start = 1 if roles[0] == "top-pr" else 0
+    has_top_empty = _TOP_EMPTY_MODE in root_modes
+    blank_indices = [index for index, role in enumerate(roles) if role == "top-empty"]
+    if has_top_empty:
+        # The viewer pairs the top PR with a blank on the first spread.
+        # Require that exact pair before excluding either slot from body tracking.
+        if presentation != "spread" or body_start != 1 or blank_indices != [1]:
+            raise UnknownPageStateError("Championcross Viewer top empty lead-in is malformed")
+        body_start = 2
+    elif blank_indices:
+        raise UnknownPageStateError("Championcross Viewer top empty marker is missing")
     cursor = body_start
     while cursor < prefix_end and roles[cursor] == "body":
         cursor += 1
@@ -721,10 +732,10 @@ class ChampioncrossAdapter(SiteAdapter):
         )
         if rewound.layout_signature != first.layout_signature:
             raise UnknownPageStateError("Championcross Viewer layout changed during rewind")
-        if not rewound.active_body_slots and not (
-            rewound.presentation == "single"
-            and tuple(rewound.slots[index].role for index in rewound.active_indices) == ("top-pr",)
-        ):
+        first_group_roles = tuple(rewound.slots[index].role for index in rewound.active_indices)
+        if not rewound.active_body_slots and first_group_roles not in {
+            ("top-pr",), ("top-pr", "top-empty")
+        }:
             raise UnknownPageStateError("Championcross rewound first spread has no body or observed top blank")
         self._layout = rewound
 
