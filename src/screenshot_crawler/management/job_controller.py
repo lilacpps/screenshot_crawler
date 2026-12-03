@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import secrets
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -22,9 +23,9 @@ from screenshot_crawler.maintenance.work_deletion_gate import (
 )
 from screenshot_crawler.management.execution import JobExecutionRequest, execution_request_payload
 from screenshot_crawler.management.jobs import (
-    ACTIVE_JOB_STATES,
     JobEvent,
     JobStore,
+    ManagementSchemaError,
     sanitize_text,
 )
 from screenshot_crawler.management.process_identity import process_is_alive, process_start_identity
@@ -32,6 +33,10 @@ from screenshot_crawler.management.process_identity import process_is_alive, pro
 
 def _pid_alive(pid: int | None) -> bool:
     return process_is_alive(pid) if pid is not None else False
+
+
+def _valid_start_identity(value: object) -> bool:
+    return isinstance(value, str) and value.isascii() and value.isdecimal() and int(value) > 0
 
 
 def _identity_matches(job_dir: Path, *, pid: int | None, token: str | None) -> bool:
@@ -117,7 +122,8 @@ class JobController:
         self._claimed_store_key = store_key
         self._claimed_stores.add(store_key)
         self._lease_token = secrets.token_urlsafe(16)
-        self._lease_path = store.path.with_suffix(store.path.suffix + ".controller.lock")
+        canonical_path = store.path.resolve()
+        self._lease_path = canonical_path.with_suffix(canonical_path.suffix + ".controller.lock")
         self._lease_handle = None
         try:
             self._lease_path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +134,7 @@ class JobController:
                 json.dumps({"pid": os.getpid(), "token": self._lease_token}).encode("utf-8")
             )
             self._lease_handle.flush()
-            self.store.initialize()
+            self.store.initialize(before_migration=self._verify_migration_idle)
         except BaseException:
             self._claimed_stores.discard(store_key)
             if self._lease_handle is not None:
@@ -154,11 +160,34 @@ class JobController:
         self._claimed_stores.discard(self._claimed_store_key)
         self._release_lease()
 
+    def _verify_migration_idle(self, connection: sqlite3.Connection) -> None:
+        """Check legacy worker evidence under the controller lease."""
+        rows = connection.execute(
+            """SELECT job_id, state, worker_pid, worker_start_token, started_at FROM jobs
+            WHERE state IN ('queued', 'planning', 'running', 'interrupted')"""
+        )
+        for row in rows:
+            try:
+                may_be_live = self._previous_worker_may_be_live(row, require_identity=row["state"] != "queued")
+            except (OSError, ValueError) as exc:
+                raise ManagementSchemaError(
+                    f"previous worker exit is unverified before migration (job {row['job_id']}): {exc}"
+                ) from exc
+            if may_be_live:
+                raise ManagementSchemaError(
+                    f"stop the previous management worker before migration (job {row['job_id']})"
+                )
+
     @property
     def supervision_error(self) -> str | None:
         """Return a latched controller health error for the active job."""
 
         return self._supervision_error
+
+    def acknowledge_supervision_failure(self) -> None:
+        if self.active_job_id is not None or self.orphaned_live_worker:
+            raise RuntimeError("cannot acknowledge an unverified worker exit")
+        self._supervision_error = None
 
     def _open_lease(self):
         handle = self._lease_path.open("a+b")
@@ -198,8 +227,15 @@ class JobController:
         self._lease_handle.close()
         self._lease_handle = None
 
-    def queue(self, request: JobExecutionRequest, *, original_job_id: str | None = None) -> str:
-        job_id, _ = self.store.create_job(request, original_job_id=original_job_id)
+    def queue(
+        self, request: JobExecutionRequest, *, original_job_id: str | None = None,
+        reservation: tuple[str, str] | None = None, reservation_note: str | None = None,
+        requested_at: str | None = None,
+    ) -> str:
+        job_id, _ = self.store.create_job(
+            request, original_job_id=original_job_id, reservation=reservation,
+            reservation_note=reservation_note, requested_at=requested_at,
+        )
         self._requests[job_id] = request
         self.store.append_event(JobEvent(
             job_id, "job_queued", event_id=f"{job_id}:controller:queued", sequence=-1
@@ -211,28 +247,77 @@ class JobController:
 
         self.orphaned_live_worker = False
         changed: list[str] = []
-        for row in self.store.list_jobs(limit=1000):
-            if row["state"] not in ACTIVE_JOB_STATES:
-                continue
-            identity_path = self.store.job_dir(row["job_id"]) / "worker.identity"
+        for row in self.store.unreconciled_jobs():
             try:
-                identity = json.loads(identity_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError, TypeError):
-                identity = {}
-            identity_pid = identity.get("pid")
-            identity_live = _pid_alive(identity_pid)
-            if identity_live or _pid_alive(row["worker_pid"]):
-                # The persisted PID must agree with the child-written token.
-                # We still do not reattach; a live unverified child blocks a
-                # second worker until an operator resolves it.
+                may_be_live = self._previous_worker_may_be_live(row)
+            except (OSError, ValueError):
+                may_be_live = True
+            if may_be_live:
                 self.orphaned_live_worker = True
                 continue
-            self.store.mark_interrupted(
-                row["job_id"],
-                reason="GUI restarted before worker identity could be verified",
-            )
-            changed.append(row["job_id"])
+            if row["state"] not in {"interrupted", "queued"}:
+                self.store.mark_interrupted(
+                    row["job_id"],
+                    reason="GUI restarted before worker identity could be verified",
+                )
+                changed.append(row["job_id"])
         return tuple(changed)
+
+    def _previous_worker_may_be_live(self, row: sqlite3.Row, *, require_identity: bool = False) -> bool:
+        """Check the persisted worker identities because either PID can be reused."""
+        job_id = row["job_id"]
+        if not job_id or job_id in {".", ".."} or any(char in job_id for char in ("/", "\\", ":")):
+            raise ValueError("invalid worker path")
+        token = row["worker_start_token"]
+        launcher_pid = row["worker_pid"]
+        may_have_started = require_identity or any(
+            value is not None for value in (token, launcher_pid, row["started_at"])
+        )
+        if may_have_started and (not isinstance(token, str) or not token
+                                 or type(launcher_pid) is not int or launcher_pid <= 0):
+            raise ValueError("missing persisted worker token or PID")
+        job_dir = self.store.job_dir(job_id)
+        worker = self._read_process_identity(job_dir / "worker.identity", token)
+        launcher = self._read_process_identity(job_dir / "launcher.identity", token)
+        if may_have_started and worker is None:
+            raise ValueError("missing identity for possibly started worker")
+        if launcher is not None and launcher_pid is not None and launcher["pid"] != launcher_pid:
+            raise ValueError("launcher identity PID does not match the job")
+        if self._could_be_live(worker) or self._could_be_live(launcher):
+            return True
+        if launcher is not None or worker is None or worker["pid"] == launcher_pid or not _pid_alive(launcher_pid):
+            return False
+        # Historical Windows jobs can lack launcher.identity. The original
+        # launcher was created before its recorded child. A newer creation
+        # time for the launcher PID proves that this is a different process.
+        observed = process_start_identity(launcher_pid)
+        child_start = worker.get("start_identity")
+        return not (
+            _valid_start_identity(observed) and _valid_start_identity(child_start)
+            and int(observed) > int(child_start)
+        )
+
+    @staticmethod
+    def _read_process_identity(path: Path, token: str | None) -> dict | None:
+        try:
+            identity = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        if (
+            not isinstance(identity, dict)
+            or type(identity.get("pid")) is not int or identity["pid"] <= 0
+            or (token is not None and identity.get("token") != token)
+        ):
+            raise ValueError("worker identity is invalid")
+        return identity
+
+    @staticmethod
+    def _could_be_live(identity: dict | None) -> bool:
+        if identity is None or not _pid_alive(identity["pid"]):
+            return False
+        expected = identity.get("start_identity")
+        actual = process_start_identity(identity["pid"])
+        return not (_valid_start_identity(expected) and _valid_start_identity(actual)) or actual == expected
 
     def start_next(self) -> str | None:
         if self.process is not None and self.process.poll() is None:
@@ -526,6 +611,15 @@ class JobController:
             return
         job_id = self.active_job_id
         child_pid = _verified_worker_pid(self.store.job_dir(job_id), self.worker_token)
+        unverified_child = False
+        if child_pid is None and self.worker_token:
+            try:
+                identity = self._read_process_identity(
+                    self.store.job_dir(job_id) / "worker.identity", self.worker_token,
+                )
+                unverified_child = identity is None or self._could_be_live(identity)
+            except (OSError, ValueError):
+                unverified_child = True
         child_terminated = child_pid is None or _terminate_pid(child_pid)
         self.process.kill()
         self.process.wait(timeout=10)
@@ -535,7 +629,7 @@ class JobController:
         self._mark_unverified(
             job_id, "worker force terminated; resource consumption unknown"
         )
-        if not child_terminated:
+        if unverified_child or not child_terminated:
             # We could not prove that the real child exited; block a new job
             # until the operator resolves the live worker identity.
             self.orphaned_live_worker = True

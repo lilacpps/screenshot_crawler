@@ -192,12 +192,37 @@ the lock. Previously persisted plan-bound requests retain their legacy validatio
 The worker passes the request's limit independently to each site; candidate events
 never reduce the next site's capacity. The GUI resolves its common Grant-only
 Resource and expandable site overrides into the existing exact per-site request
-mapping before fingerprinting. No queue schema or Site Policy change is required.
+mapping before fingerprinting with the existing Site Policy registry.
 Cooperative stop, force interruption with unknown consumption,
 heartbeat/OS-start identity checks, and explicit post-restart Resume are distinct
 operations. See [GUI contract](GUI_INVENTORY.md),
 [Windows launch instructions](GUI_README.md), and
 [P2/P3 progress](../runbooks/gui-execution-p2-p3/PROGRESS.md).
+
+### GUI scheduler and reservation admission
+
+`ScheduleStore` adds bound settings, revisioned presets and reservation
+history to management schema v2. The controller lease precedes migration
+and worker identity checks. SQLite backup precedes the additive transaction.
+Existing history and log paths remain in place. Work deletion's read-only
+job-layout checks support both management versions.
+
+`Scheduler` converts today's fixed JST slot to UTC and inserts it once per
+preset. A reservation keeps its configuration, revision and acceptance
+order. `JobDispatcher` merges it with queued manual jobs, checks GUI state
+and Catalog availability, and uses the shared request factory. Qt prepares
+preset requests from the current Watchlist in a background runnable. Before
+admission it rechecks the bound environment and the selected reservation.
+JobStore commits the job, tasks and reservation association in one SQLite
+transaction. The worker starts behind the existing controller start gate.
+
+The GUI's 5-second occurrence timer and 500-ms supervisor poll have separate
+responsibilities. A durable dispatch pointer and pause reason protect
+the interval between a launch and verified completion. Earlier session
+reservations move to held, and an explicit single start leaves the
+automatic dispatch pause in place. Cancelled and skipped reservations are
+visible even without a Job. A Job's actual start time comes from its
+imported `job_started` event.
 
 ## Phase 4A status
 

@@ -21,9 +21,11 @@ from screenshot_crawler.batch import BatchPlanner
 from screenshot_crawler.catalog import CatalogError, CatalogService
 from screenshot_crawler.catalog.schema import validate_existing_schema
 from screenshot_crawler.core.browser import resolve_cdp_endpoint
+from screenshot_crawler.discovery.validation import discovery_capability_error
 from screenshot_crawler.management.inventory import InventoryService
 from screenshot_crawler.management.models import InventorySnapshot, KeyInventory
 from screenshot_crawler.site_policies import SitePolicyRegistry
+from screenshot_crawler.watchlist.models import WatchlistTarget
 from screenshot_crawler.watchlist.service import WatchlistService
 
 ExecutionAction = Literal["discover", "batch", "grant_only"]
@@ -186,6 +188,68 @@ class JobExecutionRequest:
     allow_quota_access: bool = False
 
 
+def build_execution_request(
+    action: ExecutionAction,
+    selection: Iterable[tuple[str, WatchlistTarget]],
+    *,
+    paths: Mapping[str, str],
+    mode: str | None = None,
+    resources_by_site: Mapping[str, str] | None = None,
+    limit: int | None = None,
+    approve_quota_access: bool,
+    discovery_registry=None,
+    watchlist_revision: str | None = None,
+) -> JobExecutionRequest:
+    """Sign a concrete, nonempty set of selected keys for the existing worker."""
+    by_site: dict[str, list[str]] = {}
+    selected: set[str] = set()
+    if action not in {"discover", "batch", "grant_only"}:
+        raise ValueError("unknown execution action")
+    for identity, target in sorted(selection, key=lambda pair: pair[0]):
+        if identity != target.key or identity in selected:
+            raise ValueError(f"invalid Watchlist key selection: {identity}")
+        selected.add(identity)
+        by_site.setdefault(target.site, []).append(identity)
+        if action == "discover" and target.enabled:
+            if discovery_registry is None:
+                from screenshot_crawler.cli import _discovery_registry
+
+                discovery_registry = _discovery_registry()
+            try:
+                problem = discovery_capability_error(discovery_registry.create(target.site), target, str(mode))
+            except (KeyError, ValueError) as exc:
+                raise ValueError(f"{identity}: Discovery capability is unavailable: {exc}") from exc
+            if problem:
+                raise ValueError(f"{identity}: {problem}")
+    if not selected:
+        raise ValueError("no managed Watchlist keys selected")
+    resources = dict(resources_by_site or {})
+    if action == "grant_only" and set(by_site) != resources.keys():
+        raise ValueError("Grant-only requires a resource for every selected site")
+    if action == "discover" and mode not in {"incremental", "full"}:
+        raise ValueError("invalid Discovery mode")
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("limit must be at least 1")
+    consent_required = _piccoma_ticket_consent_required(action, by_site, resources_by_site=resources)
+    if consent_required and not approve_quota_access:
+        raise ValueError("explicit approval of free ticket consumption is required")
+    request = JobExecutionRequest(
+        action=action,
+        selected_keys=frozenset(selected),
+        sites=tuple(sorted(by_site)),
+        keys_by_site=tuple((site, tuple(by_site[site])) for site in sorted(by_site)),
+        mode=mode,
+        resources_by_site=tuple(sorted(resources.items())),
+        limit=limit,
+        fingerprint_kind="inputs-v2" if consent_required else "inputs-v1",
+        allow_quota_access=consent_required,
+        **paths,
+    )
+    service = ExecutionPlanService()
+    fingerprint = service.input_fingerprint_v2 if consent_required else service.input_fingerprint
+    return replace(request, plan_fingerprint=fingerprint(request, watchlist_revision=watchlist_revision))
+
+
 def execution_request_payload(request: JobExecutionRequest) -> dict[str, object]:
     """Return the JSON-safe worker payload for one confirmed request."""
 
@@ -268,7 +332,7 @@ class ExecutionPlanService:
     INPUT_FINGERPRINT_V2_PREFIX = "inputs-v2:"
 
     def input_fingerprint(
-        self, request: JobExecutionRequest | Mapping[str, object]
+        self, request: JobExecutionRequest | Mapping[str, object], *, watchlist_revision: str | None = None,
     ) -> str:
         """Fingerprint execution inputs without reading Catalog contents.
 
@@ -328,6 +392,9 @@ class ExecutionPlanService:
 
         paths = _effective_request_paths(values)
         env_file = paths["env"]
+        watchlist_input = _file_fingerprint(paths["watchlist"])
+        if watchlist_revision is not None and watchlist_input[1] != watchlist_revision:
+            raise ValueError("Watchlist changed while preparing the execution request")
         payload = {
             "version": self.INPUT_FINGERPRINT_PREFIX.removesuffix(":"),
             "action": values.get("action"),
@@ -346,7 +413,7 @@ class ExecutionPlanService:
                 # Catalog identity is signed, but its contents are intentionally
                 # excluded so current Catalog planning remains authoritative.
                 "catalog": _path_identity(paths["catalog"]),
-                "watchlist": _file_fingerprint(paths["watchlist"]),
+                "watchlist": watchlist_input,
                 "runtime": _file_fingerprint(paths["runtime"]),
                 "env": _file_fingerprint(env_file),
                 "output_root": _path_identity(paths["output_root"]),
@@ -371,7 +438,7 @@ class ExecutionPlanService:
         return f"{self.INPUT_FINGERPRINT_PREFIX}{digest}"
 
     def input_fingerprint_v2(
-        self, request: JobExecutionRequest | Mapping[str, object]
+        self, request: JobExecutionRequest | Mapping[str, object], *, watchlist_revision: str | None = None,
     ) -> str:
         """Fingerprint the v1 contract plus the signed Piccoma queue-consent bit."""
 
@@ -384,7 +451,7 @@ class ExecutionPlanService:
         allow_quota_access = values.get("allow_quota_access", False)
         if type(allow_quota_access) is not bool:
             raise TypeError("request allow_quota_access must be a boolean")
-        v1 = self.input_fingerprint(request)
+        v1 = self.input_fingerprint(request, watchlist_revision=watchlist_revision)
         payload = {
             "version": self.INPUT_FINGERPRINT_V2_PREFIX.removesuffix(":"),
             "inputs_v1": v1.removeprefix(self.INPUT_FINGERPRINT_PREFIX),

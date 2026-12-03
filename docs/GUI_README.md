@@ -534,7 +534,7 @@ site/key/item/source、Resource消費のyes/no/unknownも表示されます。�
 Resource消費を強制中断しません。
 メイン画面右上の赤い「緊急停止」は、確認なしで実行中workerを強制終了します。
 画面をスクロールしてもボタンは上部に残り、実行中だけ有効になります。
-待機ジョブの自動開始も止めます。待機ジョブ自体は取消せず、履歴から明示的に開始できます。
+待機ジョブの自動開始も止め、安全停止の理由を管理DBに保存します。待機ジョブは履歴に残ります。
 共有Chromeは終了しません。停止したジョブの状態は`interrupted`、
 消費状態は不明として自動再試行しません。GUI再起動時にqueued Jobは自動実行せず、
 前回workerの同一性を確認できない実行中Jobも再接続・再実行しません。
@@ -547,7 +547,11 @@ workerはPIDだけでなくtoken・OS開始identity・heartbeatを記録しま�
 終了済みJobの「最新状態で再計画」は現在の選択と設定で新しいJobを作成します。
 古い候補をそのまま再利用しません。
 
-管理DBはschema v1です。未知のschemaや破損DBを自動移行・上書きしません。
+管理DBはschema v2です。v1のDBはJobControllerが排他所有権を取得し、旧workerの停止を確認した後で移行します。
+旧ジョブのPIDが再利用された場合は、保存した起動情報と現在のOS開始identityを照合して判定します。
+旧workerの終了を確認できない場合は、対象JobのIDを示して移行を停止します。
+同じディレクトリの `management.sqlite.v1-<ID>.bak` に移行前のSQLiteバックアップを作成し、既存ジョブとログ参照を維持します。
+旧版GUIはv2を開けません。未知のschemaや破損DBを自動移行・上書きしません。
 バックアップはアプリとworkerの終了後に管理DBと同じ場所の`logs/`を保存してください。
 標準配置では`output/management/`全体を保存します。プログラムからは既存ファイルを
 上書きしない`JobStore.backup_to()`も利用できます。
@@ -556,7 +560,7 @@ workerはPIDだけでなくtoken・OS開始identity・heartbeatを記録しま�
 
 実行要求の作成は設定を読み取るだけです。実行開始後は既存のCrawler、Chrome/CDP、Catalog job lock、
 Site Policyに従ってworkerを動かします。management DBはCatalogとは別に管理されます。
-Rename and scheduler remain outside the P2/P3 execution contract. Watchlist編集
+Rename remains outside the P2/P3 execution contract. Watchlist編集
 and Scope apply are provided by the separate Watchlist management section above.
 
 直近履歴はItemごとの最大Run ID、ArtifactはItem/種別/形式/backendごとの最新記録です。
@@ -570,6 +574,26 @@ WAL形式のCatalogはP1ではエラーにします。SQLiteはread-only接続�
 
 設計は[GUI_INVENTORY.md](GUI_INVENTORY.md)、P2/P3の測定・テスト・独立レビュー結果は
 [P2/P3 PROGRESS](../runbooks/gui-execution-p2-p3/PROGRESS.md)を参照してください。
+
+## スケジュール実行とプリセット
+
+1. ツールバーの **スケジュール** を開きます。初回は **実行環境を紐付け** で、現在のCatalog、Watchlist、runtime、環境ファイル、保存先、ライブラリ、metricsのパスを確認します。
+2. **追加** から、名前、時刻（24時間表記のJST）、曜日、処理、対象サイトを選びます。処理はBatch Run、Grant-only、Incremental Discovery、Full Discoveryから選択します。Batch RunとGrant-onlyの上限はサイトごとに適用され、空欄は無制限です。
+3. 定期実行する行を有効にし、**全体 ON** にします。初回は全体OFFです。管理画面を閉じても、本体GUIが起動している間は約5秒ごとに予定を確認します。
+
+**今すぐ実行** は、全体OFF・個別OFFでも保存済みの設定で手動予約を追加します。同じ設定の予約または実行中のJobがある場合は、別予約として追加する前に確認します。通常手動、定期、プリセット手動は共通のWorkerで順番に動きます。同時刻の定期予約は一覧順です。編集はダブルクリックでも開けます。複製は個別OFFで追加し、削除後も履歴に実行時の設定が残ります。
+
+対象keyは実行できる段階で最新Watchlistから解決します。全サイト設定には今後の対応サイトも含まれます。Grant-onlyのResourceはSite Policyに従い、保存済みの明示Resourceを使えない場合は停止します。対象が空なら履歴に記録します。Batch RunとGrant-onlyは無料チケットなどを消費する可能性があるため、設定保存時と今すぐ実行時に確認します。定期発火時は保存済みの承認を使います。
+
+全体OFF、個別OFF、設定変更、削除は該当する未開始の定期予約を取り消します。実行中のJobと手動予約は継続します。**実行履歴** から未開始予約を個別に取り消し、関連Jobの開始時刻、結果、ログを確認できます。「前回セッション / 要確認」の予約は自動開始されません。
+
+実行失敗、途中終了、取消、消費結果不明、緊急停止では **安全停止** になります。安全停止と全体ON/OFFは別の状態です。理由と未開始予約を見て **自動実行を再開** を選びます。Workerの終了を確認できない間は解除できません。停止中に確認して行った単発の実行が成功しても安全停止は維持されます。停止期間の定期予定は再開後にまとめて実行されません。
+
+同じGUIがONのままPCからスリープ復帰した場合は復帰当日の予定だけを補完します。GUI終了中は発火せず、起動し直した時点から将来の予定を確認します。GUIの通常終了では未開始の定期予約を取り消します。別の実行環境を開くと適用を停止し、**実行環境を変更** を確認した場合は旧環境の未開始プリセットを取り消して全体OFFで保存します。
+
+移行時は既存の管理DBと同じディレクトリにv1バックアップを作成します。戻す場合はGUIとWorkerを終了し、必要なv2履歴も退避してから、v1バックアップと対応する `logs/` を旧版用の管理ディレクトリに配置してください。管理DB一つを旧版と新版で共用できません。
+
+画面は[管理一覧](gui-screenshots/gui-scheduler-list.png)、[編集](gui-screenshots/gui-scheduler-editor.png)、[実行待ち](gui-screenshots/gui-scheduler-waiting.png)、[安全停止](gui-screenshots/gui-scheduler-paused.png)、[履歴](gui-screenshots/gui-scheduler-history.png)を参照してください。検証記録は [GUI Scheduler PROGRESS](../runbooks/gui-scheduler/PROGRESS.md) にあります。
 10万SourceのWindows非同期読込の測定は[性能結果](gui-performance.json)にあります。
 初期ロード約3.9秒、表示切替約53ms、検索約32msでした。ロード中には最大約0.58秒の
 タイマー遅延があり、大量データの初期処理に短い待ちが生じます。

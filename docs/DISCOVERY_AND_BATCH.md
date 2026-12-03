@@ -3147,7 +3147,6 @@ migrationで足せる境界を維持する。
 work_relations       # 通常版 / カラー版等
 item_relations       # 合本のcontains関係等
 artifact_locations   # 同一Artifactの複数copy
-schedules            # app内schedulerを採用する場合
 crawl_pages          # page単位履歴が本当に必要になった場合
 ```
 
@@ -3190,6 +3189,15 @@ rerun creating a fresh request from current selection and configuration.
 The implementation, tests, Windows screenshot command, and non-live limitations
 are recorded in [P2/P3 PROGRESS](../runbooks/gui-execution-p2-p3/PROGRESS.md).
 
+The GUI scheduler stores its configuration and reservations in the management
+DB. At dispatch it turns the bound site selection into an exact key set from
+the latest Watchlist and builds the same signed execution request as manual
+selection. Archived Works are excluded. Watchlist `enabled` applies to
+Discovery, and acquisition eligibility remains governed by the existing
+Planner and Site Policy. Explicit unsupported resources stop preparation.
+For all-site presets, unsupported sites are excluded with a recorded reason.
+See [GUI scheduler operation](GUI_README.md#スケジュール実行とプリセット).
+
 ## 18. 初期実装の非対象
 
 - 全site・全作品の無制限Discovery
@@ -3203,7 +3211,6 @@ are recorded in [P2/P3 PROGRESS](../runbooks/gui-execution-p2-p3/PROGRESS.md).
 - 複数site parallel batch
 - 自動購入
 - CAPTCHA / MFA回避
-- schedulerそのものの実装
 - BookWalkerの10分を秒単位で使い切る複数冊最適化
 - BookWalkerの途中停止巻を翌日同じrunへresumeする機能
 

@@ -1,6 +1,6 @@
 # Windows GUI — スケジュール実行・実行プリセット
 
-Status: PLANNED / NOT YET IMPLEMENTED (2026-12-03).
+Status: IMPLEMENTED. See [PROGRESS.md](PROGRESS.md) for verification status.
 Baseline main: `d1e239b8cda47e54b3d7f3b2bff43420c0280ceb`。実装開始時に最新HEADとの差分を確認する。
 本書は実装契約。進捗・検証証拠は [PROGRESS.md](PROGRESS.md) に記録する。
 

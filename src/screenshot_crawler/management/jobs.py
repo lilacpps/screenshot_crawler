@@ -12,6 +12,8 @@ import os
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,8 +24,9 @@ from screenshot_crawler.management.execution import (
     JobExecutionRequest,
     execution_request_payload,
 )
+from screenshot_crawler.management.schedule_schema import SCHEDULE_SCHEMA
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 TERMINAL_JOB_STATES = frozenset(
     {"succeeded", "partial", "failed", "cancelled", "interrupted"}
 )
@@ -193,33 +196,61 @@ class JobStore:
     def logs_root(self) -> Path:
         return self.path.parent / "logs"
 
-    def initialize(self) -> None:
+    def initialize(
+        self,
+        *,
+        before_migration: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> None:
+        """Open the store. Only the controller lease owner supplies a migration guard."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        exists = self.path.is_file()
         try:
-            connection = sqlite3.connect(self.path)
-        except sqlite3.Error as exc:
-            raise ManagementSchemaError(f"management DB is not a SQLite database: {self.path}") from exc
-        with connection:
-            connection.row_factory = sqlite3.Row
-            if exists:
-                try:
-                    row = connection.execute(
-                        "SELECT schema_version FROM management_meta LIMIT 1"
-                    ).fetchone()
-                except sqlite3.Error as exc:
-                    raise ManagementSchemaError(
-                        f"management DB schema is invalid: {self.path}"
-                    ) from exc
-                if row is None or int(row[0]) != SCHEMA_VERSION:
-                    raise ManagementSchemaError(
-                        f"unsupported management DB schema in {self.path}"
+            with self.path.open("xb"):
+                new = True
+        except FileExistsError:
+            new = False
+        try:
+            with closing(self._connect()) as connection, connection:
+                if new:
+                    connection.executescript(
+                        "BEGIN IMMEDIATE;\n" + self._JOB_SCHEMA + SCHEDULE_SCHEMA
+                        + f"INSERT INTO management_meta VALUES ({SCHEMA_VERSION});"
                     )
-                return
-            connection.executescript(
-                """
+                    return
+                version = self._schema_version(connection)
+                if version == SCHEMA_VERSION:
+                    return
+                if version != 1:
+                    raise ManagementSchemaError(f"unsupported management DB schema in {self.path}")
+                if before_migration is None:
+                    raise ManagementSchemaError("management DB v1 requires migration by the GUI controller")
+                connection.execute("BEGIN IMMEDIATE")
+                before_migration(connection)
+                if [row[0] for row in connection.execute("PRAGMA quick_check")] != ["ok"]:
+                    raise ManagementSchemaError(f"management DB is corrupt: {self.path}")
+                for table in ("jobs", "job_tasks", "job_events"):
+                    connection.execute(f"SELECT * FROM {table} LIMIT 0")
+                self._backup_to(self.path.with_name(f"{self.path.name}.v1-{uuid.uuid4().hex}.bak"))
+                self._install_schedule_schema(connection)
+                connection.execute("UPDATE management_meta SET schema_version=?", (SCHEMA_VERSION,))
+        except sqlite3.Error as exc:
+            raise ManagementSchemaError(f"management DB schema is invalid: {self.path}") from exc
+
+    @staticmethod
+    def _schema_version(connection: sqlite3.Connection) -> int:
+        rows = connection.execute("SELECT schema_version FROM management_meta").fetchall()
+        if len(rows) != 1 or type(rows[0][0]) is not int:
+            raise ManagementSchemaError("management DB schema version is invalid")
+        return rows[0][0]
+
+    @staticmethod
+    def _install_schedule_schema(connection: sqlite3.Connection) -> None:
+        # executescript would commit the migration transaction before running DDL.
+        for statement in SCHEDULE_SCHEMA.split(";"):
+            if statement.strip():
+                connection.execute(statement)
+
+    _JOB_SCHEMA = """
                 CREATE TABLE management_meta(schema_version INTEGER NOT NULL);
-                INSERT INTO management_meta(schema_version) VALUES (1);
                 CREATE TABLE jobs(
                     job_id TEXT PRIMARY KEY,
                     action TEXT NOT NULL,
@@ -284,27 +315,25 @@ class JobStore:
                 CREATE INDEX idx_jobs_state ON jobs(state);
                 CREATE INDEX idx_task_job ON job_tasks(job_id);
                 CREATE INDEX idx_events_job_seq ON job_events(job_id, sequence);
-                """
-            )
+    """
 
     def backup_to(self, destination: str | Path) -> Path:
         """Create a one-shot management DB backup without overwriting files."""
 
         self.initialize()
-        target = Path(destination)
-        if target.exists():
-            raise FileExistsError(f"refusing to overwrite management backup: {target}")
+        return self._backup_to(Path(destination))
+
+    def _backup_to(self, target: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
-        source = self._connect()
+        with target.open("xb"):
+            pass
         try:
-            backup = sqlite3.connect(target)
-            try:
+            with closing(self._connect()) as source, closing(sqlite3.connect(target)) as backup:
                 source.backup(backup)
                 backup.commit()
-            finally:
-                backup.close()
-        finally:
-            source.close()
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
         return target
 
     def _connect(self) -> sqlite3.Connection:
@@ -321,6 +350,9 @@ class JobStore:
         *,
         management_root: str | Path | None = None,
         original_job_id: str | None = None,
+        reservation: tuple[str, str] | None = None,
+        reservation_note: str | None = None,
+        requested_at: str | None = None,
     ) -> tuple[str, tuple[str, ...]]:
         from screenshot_crawler.maintenance.work_deletion_gate import (
             assert_work_deletion_gate_clear,
@@ -337,7 +369,10 @@ class JobStore:
             assert_work_deletion_gate_clear(catalog_path)
             self.initialize()
             register_management_store(catalog_path, self.path)
-            return self._create_job_unlocked(effective_request, management_root=management_root, original_job_id=original_job_id)
+            return self._create_job_unlocked(
+                effective_request, management_root=management_root, original_job_id=original_job_id,
+                reservation=reservation, reservation_note=reservation_note, requested_at=requested_at,
+            )
 
     def _create_job_unlocked(
         self,
@@ -345,22 +380,37 @@ class JobStore:
         *,
         management_root: str | Path | None = None,
         original_job_id: str | None = None,
+        reservation: tuple[str, str] | None = None,
+        reservation_note: str | None = None,
+        requested_at: str | None = None,
     ) -> tuple[str, tuple[str, ...]]:
-        self.initialize()
         job_id = str(uuid.uuid4())
         root = Path(management_root) if management_root else self.path.parent
         job_dir = root / "logs" / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
         payload = _redact(execution_request_payload(request))
         now = _now()
         tasks = tuple(sorted(request.sites))
-        with self._lock, self._connect() as connection:
+        with self._lock, closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if reservation is not None:
+                run_id, session_id = reservation
+                run = connection.execute(
+                    """SELECT requested_at FROM schedule_runs
+                    WHERE run_id=? AND session_id=? AND state='waiting' AND job_id IS NULL""",
+                    (run_id, session_id),
+                ).fetchone()
+                if run is None:
+                    raise JobStateError("reservation is no longer pending")
+                requested_at = run["requested_at"]
+            # A failed/ambiguous DB commit can leave this UUID directory behind.
+            # Never reuse it or delete it based on an unconfirmed commit.
+            job_dir.mkdir(parents=True, exist_ok=False)
             connection.execute(
                 """INSERT INTO jobs(job_id, action, selected_keys_json, request_json,
                    planned_fingerprint, state, requested_at, confirmed_at, original_job_id)
                    VALUES(?,?,?,?,?,?,?,?,?)""",
                 (job_id, request.action, _json(sorted(request.selected_keys)), _json(payload),
-                 request.plan_fingerprint, "queued", now, now, original_job_id),
+                 request.plan_fingerprint, "queued", requested_at or now, now, original_job_id),
             )
             for site in tasks:
                 keys = dict(request.keys_by_site).get(site, ())
@@ -373,6 +423,11 @@ class JobStore:
                     (task_id, job_id, site, _json(list(keys)), resource, request.mode,
                      request.limit, "not_started", str(Path(request.metrics_root or root / "metrics") / site),
                      str(job_dir / "stdout.log"), str(job_dir / "stderr.log")),
+                )
+            if reservation is not None:
+                connection.execute(
+                    "UPDATE schedule_runs SET job_id=?, state='admitted', reason=? WHERE run_id=?",
+                    (job_id, reservation_note, run_id),
                 )
         return job_id, tasks
 
@@ -388,10 +443,13 @@ class JobStore:
 
     def set_worker_identity(self, job_id: str, *, pid: int, token: str) -> None:
         with self._connect() as connection:
-            connection.execute(
-                "UPDATE jobs SET worker_pid=?, worker_start_token=?, heartbeat_at=?, state='running' WHERE job_id=? AND state='queued'",
+            changed = connection.execute(
+                """UPDATE jobs SET worker_pid=?, worker_start_token=?, heartbeat_at=?, state='running'
+                WHERE job_id=? AND state='queued' AND cancel_requested=0""",
                 (pid, token, _now(), job_id),
             )
+            if not changed.rowcount:
+                raise JobStateError("worker start was cancelled or the job has already started")
 
     def heartbeat(self, job_id: str, *, token: str) -> bool:
         with self._connect() as connection:
@@ -494,6 +552,11 @@ class JobStore:
                  sanitize_text(str(value.get("reason"))) if value.get("reason") is not None else None,
                  value.get("error_type"), _json(_redact(value.get("payload") or {}))),
             )
+            if cursor.rowcount == 1 and value.get("event_type") == "job_started":
+                connection.execute(
+                    "UPDATE jobs SET started_at=COALESCE(started_at, ?) WHERE job_id=?",
+                    (str(value.get("observed_at") or _now()), job_id),
+                )
             if cursor.rowcount == 1 and value.get("task_id"):
                 task_id = value["task_id"]
                 event_type = value.get("event_type")
@@ -721,6 +784,28 @@ class JobStore:
             return tuple(connection.execute(
                 "SELECT * FROM jobs WHERE state='queued' ORDER BY requested_at, job_id"
             ).fetchall())
+
+    def unreconciled_jobs(self) -> tuple[sqlite3.Row, ...]:
+        with closing(self._connect()) as connection:
+            return tuple(connection.execute(
+                """SELECT * FROM jobs WHERE state IN ('planning','running')
+                OR (state='interrupted' AND worker_pid IS NOT NULL)
+                OR (state='queued' AND (worker_pid IS NOT NULL OR job_id=(
+                    SELECT dispatch_job_id FROM scheduler_settings WHERE singleton=1
+                )))"""
+            ))
+
+    def has_unknown_consumption(self, job_id: str) -> bool:
+        with closing(self._connect()) as connection:
+            return connection.execute(
+                """SELECT 1 FROM job_tasks WHERE job_id=? AND unknown_count>0
+                UNION ALL SELECT 1 FROM job_events WHERE job_id=? AND event_type='grant_unknown' LIMIT 1""",
+                (job_id, job_id),
+            ).fetchone() is not None
+
+    def schedule_origin(self, job_id: str) -> sqlite3.Row | None:
+        with closing(self._connect()) as connection:
+            return connection.execute("SELECT * FROM schedule_runs WHERE job_id=?", (job_id,)).fetchone()
 
 
 __all__ = [

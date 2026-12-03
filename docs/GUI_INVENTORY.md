@@ -211,14 +211,24 @@ keys and warnings. It does not compute or display candidate counts or a plan has
 
 The fixed main-window header exposes a red `緊急停止` button, enabled only for an
 active job. It calls the existing identity-checked `JobController.force_stop()`
-without confirmation. Session queue dispatch and pending automatic launch intents
-are cleared before termination, including on failure. Persisted queued jobs are
-retained for explicit start. Forced results remain interrupted/consumption-unknown;
+without confirmation. Before termination the GUI persists the automatic
+dispatch pause and clears deferred editor/rerun intents. Persisted queued jobs
+stay available for explicit start or reviewed resumption. Forced results remain interrupted/consumption-unknown;
 shared Chrome and existing output files are not closed or cleaned up. Stop failures
 remain visible and retryable while a job is active. An unverified surviving child
 continues to block new execution. Monitor/editor controls refresh after the call;
 passive-view failures cannot prevent termination. Jobs history retains its existing
 confirmation-based force-stop operation.
+
+The `スケジュール` toolbar opens a nonmodal manager for site presets. It
+shows fixed JST next slots, pending reservations, recent outcomes and
+automatic dispatch health. Schedule ordering uses the up/down buttons, and
+the history tab retains cancelled, skipped and deleted-preset snapshots.
+Related Jobs open in the existing history monitor. The running application
+owns scheduling and supervision even while the manager is hidden.
+The editor gets supported sites and Resource choices from the production
+registries. The global enable flag, safety pause and individual enable flags
+are persisted independently.
 
 ## Verification contract
 

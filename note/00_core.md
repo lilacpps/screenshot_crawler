@@ -1470,9 +1470,9 @@ Site Policy, Adapter/DOM or Catalog schema changes. No live tickets were used.
 The fixed header now has a red `緊急停止` button outside the scrollable Inventory
 and monitor. Active jobs enable it; idle/queued-only states leave it disabled.
 One click calls the existing `JobController.force_stop()` without a confirmation.
-Before stopping, the GUI clears session queue dispatch and deferred rerun/editor
-Full launch intents, so a stop failure or completion race cannot start the next
-queued job. Persisted queue entries remain for explicit start. The controller
+Before stopping, the GUI latches automatic queue dispatch and clears deferred
+rerun/editor Full launch intents. Persisted queue entries remain available for
+explicit start or acknowledged resumption. The controller
 retains identity/token/OS-start checks, bounded termination, interrupted status,
 unknown resource consumption and the orphaned-child new-job guard. The GUI never
 assigns controller state or kills Chrome, deletes partial output or retries the
@@ -4408,10 +4408,26 @@ logic changed. Site-specific behavior, synthetic tests, and live limits are in
 `note/17_championcross.md` and
 `runbooks/championcross-free/PROGRESS.md`.
 
-## GUI scheduler / execution presets (PLANNED / NOT YET IMPLEMENTED, 2026-12-03)
+## GUI scheduler / execution presets
 
-計画: `runbooks/gui-scheduler/README.md` と Stage 01–04。現時点でSchedulerは未実装。
-既存JobController/JobStore/Workerを利用し、サイト単位の定期・即時実行プリセット、編集/複製/削除、
-全体/個別ON/OFF、共通Dispatcher、管理DB v1→v2移行、安全停止・履歴を追加予定。
-GUI稼働中のみJST指定時刻に実行し、既存の排他・Resource/Scope/consent・fail-stopを維持する。
-Catalog/Watchlist/ZIP、Site Adapter、Batch内部並列は変更対象外。実装・テスト・実サイト確認は未実施。
+管理DBをv2に移行し、設定と予約の永続化、JSTの予定計算を提供する。
+JobControllerの所有権取得後に旧workerの状態を確認し、移行直前のSQLiteバックアップを管理DBの隣に保存する。
+移行前のWorker確認と起動時のreconcileは同じ判定を使う。保存された子／ランチャーのtokenとOS開始identityを
+照合し、PID再利用が確認できた記録を終了済みとして扱う。旧形式でランチャー情報がない場合は、記録済みの
+子より現在のランチャーPIDのプロセスが後に作られたことをOS開始identityで証明できた場合に限って再利用とする。
+子の終了を確認できない場合は移行や後続起動を停止する。
+既存のjobs/tasks/eventsとログを保持する。設定は正規化した実行パスにbindし、全体有効化は初期OFF。
+同時刻は設定順で予約し、定期の予定はUTCで一意に保存する。未開始定期予約がある回は抑止理由を記録する。
+未開始定期分はOFF・編集・削除で取消し、手動予約は作成時の設定を保持する。
+通常手動とプリセットの自動開始は共通Dispatcherへ集約する。待機プリセットは開始可能なときに
+最新Watchlistから明示keyを抽出して既存形式の実行要求を作り、Jobと予約を同じSQLite transactionで関連付ける。
+開始・停止・ログは既存JobControllerとWorkerが管理する。異常終了、消費結果不明、緊急停止は
+永続化した安全停止で後続の自動開始を止める。前回セッションの未開始プリセットは要確認として保留する。
+ツールバーの「スケジュール」から非モーダル画面を開き、環境の紐付け、全体/個別ON/OFF、登録・編集・
+複製・削除・上下移動・今すぐ実行・予約取消・安全停止からの再開を操作する。管理画面を閉じていても
+GUI起動中の5秒タイマーが予定を判定し、500msのWorker監視が待機からの開始を判定する。
+当日の同一セッションのみ補完し、起動以前の予定と前日以前の予定は遡及しない。
+履歴の起動元、予定、実開始、遅延、設定、関連Jobは予約とWorker開始イベントに基づく。
+CLIは既存のGUI起動引数とWorkerのBatch/Grant/Discoveryを使用する。デーモンやOSタスクは導入しない。
+隔離DBと疑似Workerで検証した。用途・操作手順は [GUI README](../docs/GUI_README.md)、
+検証結果と制約は [PROGRESS](../runbooks/gui-scheduler/PROGRESS.md) に記録する。

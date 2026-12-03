@@ -131,14 +131,16 @@ def test_event_import_updates_task_progress_once(tmp_path: Path) -> None:
     store.initialize()
     job_id, _ = store.create_job(_request())
     sink = JsonlEventSink(store.job_dir(job_id) / "events.jsonl", job_id)
+    started = sink.emit(JobEvent(job_id, "job_started"))
     task_id = f"{job_id}:mangaone"
     sink.emit(JobEvent(job_id, "task_started", task_id=task_id, site="mangaone"))
     sink.emit(JobEvent(job_id, "candidate_started", task_id=task_id, site="mangaone"))
     sink.emit(JobEvent(job_id, "candidate_finished", task_id=task_id, site="mangaone", result="succeeded"))
     sink.emit(JobEvent(job_id, "task_finished", task_id=task_id, site="mangaone", result="succeeded"))
-    assert store.import_events(job_id) == 4
+    assert store.import_events(job_id) == 5
     assert store.import_events(job_id) == 0
     task = next(item for item in store.list_tasks(job_id) if item["task_id"] == task_id)
+    assert store.get_job(job_id)["started_at"] == started["observed_at"]
     assert task["state"] == "succeeded"
     assert task["observed_attempts"] == 1
     assert task["success_count"] == 1

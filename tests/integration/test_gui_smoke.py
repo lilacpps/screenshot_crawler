@@ -453,7 +453,10 @@ def test_execution_monitor_keeps_queue_terminal_and_missing_db_nonfatal(qt_app, 
     monitor.close()
 
 
-def test_monitor_failure_does_not_block_queue_advance(qt_app):
+def test_monitor_failure_does_not_block_queue_advance(qt_app, tmp_path, monkeypatch):
+    from screenshot_crawler.management.execution import JobExecutionRequest
+    from screenshot_crawler.management.job_controller import JobController
+
     class FailingMonitor:
         def refresh_jobs(self):
             raise RuntimeError("synthetic monitor failure")
@@ -464,39 +467,38 @@ def test_monitor_failure_does_not_block_queue_advance(qt_app):
         def refresh(self):
             raise RuntimeError("synthetic monitor failure")
 
-    class FakeStore:
-        def get_job(self, job_id):
-            return {"job_id": job_id, "state": "queued"}
-
-    class FakeController:
-        active_job_id = None
-
-        def __init__(self):
-            self.started = []
-
-        def poll(self):
-            return "succeeded"
-
-        def start_job(self, job_id):
-            self.started.append(job_id)
-
-        def close(self):
-            return None
-
-    window = MainWindow("synthetic.sqlite", "synthetic.yaml", auto_load=False)
-    controller = FakeController()
-    window._job_controller = controller
-    window._job_store = FakeStore()
-    window._session_job_ids = ["next-job"]
+    catalog = tmp_path / "catalog.sqlite"
+    window = MainWindow(catalog, tmp_path / "watchlist.yaml", auto_load=False,
+                        management_path=tmp_path / "management.sqlite")
+    monkeypatch.setattr(window, "_job_block_reason", lambda **kwargs: "")
+    monkeypatch.setattr(window, "_execution_context", lambda: _test_dispatch_context(tmp_path))
+    started = []
+    monkeypatch.setattr(JobController, "start_job", lambda self, job_id: started.append(job_id))
+    dispatcher = window._ensure_jobs()
+    request = JobExecutionRequest(
+        action="discover", selected_keys=frozenset({"key-a"}), sites=("mangaone",),
+        keys_by_site=(("mangaone", ("key-a",)),), catalog_path=str(catalog),
+    )
+    job_id = dispatcher.queue(request)
+    window._session_job_ids = [job_id]
     window.execution_monitor = FailingMonitor()
     window.reload = lambda: None
     window._poll_jobs()
-    assert controller.started == ["next-job"]
+    assert started == [job_id]
     window.close()
 
 
-def test_start_execution_starts_after_monitor_follow_failure(qt_app):
+def _test_dispatch_context(tmp_path):
+    from screenshot_crawler.management.schedule_store import ScheduleContext
+
+    return ScheduleContext(*(str(tmp_path / filename) for filename in (
+        "catalog.sqlite", "watchlist.yaml", "crawler.yaml", ".env", "batch", "library", "metrics",
+    )))
+
+
+def test_start_execution_starts_after_monitor_follow_failure(qt_app, tmp_path, monkeypatch):
     from screenshot_crawler.management.execution import JobExecutionRequest
+    from screenshot_crawler.management.job_controller import JobController
 
     class FailingMonitor:
         def clear_manual_selection(self):
@@ -505,35 +507,23 @@ def test_start_execution_starts_after_monitor_follow_failure(qt_app):
         def follow_job(self, _job_id):
             raise RuntimeError("synthetic monitor failure")
 
-    class FakeController:
-        active_job_id = None
-
-        def __init__(self):
-            self.queued = []
-            self.started = []
-
-        def queue(self, request, *, original_job_id=None):
-            self.queued.append((request, original_job_id))
-            return "queued-job"
-
-        def start_job(self, job_id):
-            self.started.append(job_id)
-
-        def close(self):
-            return None
-
-    window = MainWindow("synthetic.sqlite", "synthetic.yaml", auto_load=False)
-    controller = FakeController()
-    window._job_controller = controller
-    window._session_job_ids = []
+    catalog = tmp_path / "catalog.sqlite"
+    window = MainWindow(catalog, tmp_path / "watchlist.yaml", auto_load=False,
+                        management_path=tmp_path / "management.sqlite")
+    monkeypatch.setattr(window, "_job_block_reason", lambda **kwargs: "")
+    monkeypatch.setattr(window, "_execution_context", lambda: _test_dispatch_context(tmp_path))
+    started = []
+    monkeypatch.setattr(JobController, "start_job", lambda self, job_id: started.append(job_id))
+    window._ensure_jobs()
     window.execution_monitor = FailingMonitor()
     request = JobExecutionRequest(
         action="discover", selected_keys=frozenset({"key-a"}), sites=("mangaone",),
         keys_by_site=(("mangaone", ("key-a",)),), plan_fingerprint="synthetic",
+        catalog_path=str(catalog),
     )
     window._start_execution(request)
-    assert controller.started == ["queued-job"]
-    assert window._session_job_ids == ["queued-job"]
+    assert len(started) == 1
+    assert window._session_job_ids == started
     window.close()
 
 
@@ -572,9 +562,11 @@ def test_batch_button_shows_controller_conflict_and_retries_without_selection_lo
         window.close()
 
 
-def test_batch_start_failure_shows_already_queued_job_and_never_claims_success(qt_app, tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", ["spawn", "queue_read"])
+def test_batch_start_failure_shows_already_queued_job_and_never_claims_success(qt_app, tmp_path, monkeypatch, failure):
     from screenshot_crawler.management.inventory import InventoryService
     from screenshot_crawler.management.job_controller import JobController
+    from screenshot_crawler.management.job_dispatch import JobDispatcher
     from tools.gui_sample import create_sample
 
     db, watchlist = create_sample(tmp_path / "inputs")
@@ -582,9 +574,12 @@ def test_batch_start_failure_shows_already_queued_job_and_never_claims_success(q
     window = MainWindow(db, watchlist, runtime, auto_load=False, management_path=tmp_path / "management.sqlite")
     window.set_snapshot(InventoryService().load(db, watchlist, runtime_path=runtime))
     window.model.set_checked_keys({"sample-0004"})
-    def fail_start(self, id_):
+    def fail_start(*args, **kwargs):
         raise OSError("synthetic worker spawn failure")
-    monkeypatch.setattr(JobController, "start_job", fail_start)
+    if failure == "spawn":
+        monkeypatch.setattr(JobController, "start_job", fail_start)
+    else:
+        monkeypatch.setattr(JobDispatcher, "next_entry", fail_start)
     try:
         window.batch_run_button.click()
         assert len(window._session_job_ids) == 1
@@ -592,6 +587,9 @@ def test_batch_start_failure_shows_already_queued_job_and_never_claims_success(q
         assert "登録済み" in window.error_label.text() and "synthetic worker spawn failure" in window.error_label.text()
         assert "キューに登録しました" not in window.statusBar().currentMessage()
         assert len(window._job_store.list_jobs()) == 1
+        assert window._dispatcher.store.settings()["paused_reason"]
+        window._poll_jobs()
+        assert window._job_store.list_jobs()[0]["state"] == "queued"
     finally:
         window.close()
 
@@ -912,11 +910,11 @@ def test_selected_multi_site_request_keeps_hidden_key_and_serializes_resources(
     captured = []
     monkeypatch.setattr(window, "_start_execution", captured.append)
     monkeypatch.setattr(
-        "screenshot_crawler.gui.main_window.ExecutionPlanService.preview_batch",
+        "screenshot_crawler.management.execution.ExecutionPlanService.preview_batch",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview_batch called")),
     )
     monkeypatch.setattr(
-        "screenshot_crawler.gui.main_window.ExecutionPlanService.preview",
+        "screenshot_crawler.management.execution.ExecutionPlanService.preview",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview called")),
     )
     window._show_execution_preview("grant_only")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 from screenshot_crawler.management.inventory import display_time
 from screenshot_crawler.management.job_controller import JobController
 from screenshot_crawler.management.jobs import TERMINAL_JOB_STATES, JobStore
+from screenshot_crawler.management.scheduler import display_jst
 
 from .execution_monitor import ExecutionMonitor
 
@@ -51,6 +53,9 @@ class JobsPage(QWidget):
     """Read-only job history plus explicit cooperative stop controls."""
 
     rerunRequested = Signal(str)
+    startRequested = Signal(str)
+    forceStopRequested = Signal()
+    cancelRequested = Signal(str)
 
     def __init__(self, store: JobStore, controller: JobController, parent=None) -> None:
         super().__init__(parent)
@@ -96,12 +101,15 @@ class JobsPage(QWidget):
         root.addLayout(controls)
         self._rows: tuple[object, ...] = ()
         self._row_signature: tuple[tuple[object, ...], ...] = ()
+        self._pinned_job_id: str | None = None
         self._details_text = ""
         self.refresh()
 
     def refresh(self) -> None:
         try:
             rows = self.store.list_jobs()
+            if self._pinned_job_id and not any(row["job_id"] == self._pinned_job_id for row in rows):
+                rows = (*rows, self.store.get_job(self._pinned_job_id))
         except Exception as exc:  # noqa: BLE001 - show management DB health
             self.health_label.setText(f"管理DB unavailable: {exc}")
             return
@@ -157,6 +165,14 @@ class JobsPage(QWidget):
         except Exception:  # noqa: BLE001 - history must remain available
             self.health_label.setText(self.health_label.text() + " / monitor unavailable")
 
+    def show_job(self, job_id: str) -> None:
+        self._pinned_job_id = job_id
+        self.refresh()
+        index = next((i for i, row in enumerate(self._rows) if row["job_id"] == job_id), -1)
+        if index >= 0:
+            self.list_widget.setCurrentRow(index)
+            self.execution_monitor.set_job(job_id, manual=True)
+
     def _show_selected(self, index: int) -> None:
         if index < 0 or index >= len(getattr(self, "_rows", ())):
             self.details.clear()
@@ -165,6 +181,7 @@ class JobsPage(QWidget):
         tasks = self.store.list_tasks(row["job_id"])
         events = self.store.list_events_latest(row["job_id"], limit=100)
         request = json.loads(row["request_json"])
+        origin = self.store.schedule_origin(row["job_id"])
         lines = [
             f"Job: {row['job_id']}",
             f"Action: {row['action']}",
@@ -178,6 +195,20 @@ class JobsPage(QWidget):
             f"Fingerprint: {row['planned_fingerprint'][:16]}",
             "Tasks:",
         ]
+        if origin is not None:
+            config = json.loads(origin["config_json"])
+            mode = "定期" if origin["trigger_type"] == "scheduled" else "プリセット手動"
+            delay = ""
+            if origin["scheduled_at"] and row["started_at"]:
+                elapsed = datetime.fromisoformat(row["started_at"]) - datetime.fromisoformat(origin["scheduled_at"])
+                delay = f" / 遅延 {max(0, int(elapsed.total_seconds()))} 秒"
+            lines[1:1] = [
+                f"起動元: {mode} / {config['name']} / {origin['schedule_id']} / 版 {origin['revision']}",
+                f"予定: {display_jst(origin['scheduled_at'])} / 開始: {display_jst(row['started_at'])}{delay}",
+                f"設定: {json.dumps(config, ensure_ascii=False)}",
+            ]
+        else:
+            lines.insert(1, "起動元: 手動 / 旧履歴")
         for task in tasks:
             lines.append(
                 f"  {task['site']}: {task['state']}  success={task['success_count']} "
@@ -252,7 +283,7 @@ class JobsPage(QWidget):
             if self.controller.active_job_id == job_id:
                 self.controller.request_stop()
             else:
-                self.store.request_cancel(job_id)
+                self.cancelRequested.emit(job_id)
             self.refresh()
 
     def _force_stop(self) -> None:
@@ -268,7 +299,8 @@ class JobsPage(QWidget):
             QMessageBox.StandardButton.No,
         )
         if answer == QMessageBox.StandardButton.Yes:
-            self.controller.force_stop()
+            if self.controller.active_job_id == job_id:
+                self.forceStopRequested.emit()
             self.refresh()
 
     def _request_rerun(self) -> None:
@@ -284,10 +316,7 @@ class JobsPage(QWidget):
         job_id = self._selected_job_id()
         if job_id is None or self.controller.active_job_id is not None:
             return
-        try:
-            self.controller.start_job(job_id)
-        except (KeyError, RuntimeError) as exc:
-            self.health_label.setText(f"ジョブ開始不可: {exc}")
+        self.startRequested.emit(job_id)
         self.refresh()
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from screenshot_crawler.management.log_tail import LogTailReader
 from screenshot_crawler.management.result_presenter import JobResult, JobResultPresenter
+from screenshot_crawler.management.scheduler import display_jst
 
 
 class ExecutionMonitor(QWidget):
@@ -38,6 +40,7 @@ class ExecutionMonitor(QWidget):
         self.store = store
         self._presenter = JobResultPresenter(store) if store is not None else None
         self.job_id: str | None = None
+        self._origin_text = ""
         self._reader: LogTailReader | None = None
         self._manual_job_selection = False
         self._stream = "stdout"
@@ -198,6 +201,15 @@ class ExecutionMonitor(QWidget):
             self._stream_buffers.clear()
             if self._presenter is not None:
                 self._presenter.reset(job_id)
+            self._origin_text = ""
+            origin_reader = getattr(self.store, "schedule_origin", None)
+            if job_id and origin_reader is not None and (origin := origin_reader(job_id)) is not None:
+                config = json.loads(origin["config_json"])
+                mode = "定期" if origin["trigger_type"] == "scheduled" else "プリセット手動"
+                self._origin_text = (
+                    f"起動元: {mode} / {config['name']} / {origin['schedule_id']}\n"
+                    f"予定: {display_jst(origin['scheduled_at'])}\n"
+                )
         self.job_id = job_id
         self._reader = (
             LogTailReader(self.store, job_id)
@@ -371,7 +383,7 @@ class ExecutionMonitor(QWidget):
             f"progress: attempts={attempts} success={success} failed={failed} "
             f"skipped={skipped} unknown={unknown}"
         )
-        summary_text = _summary_text(result)
+        summary_text = self._origin_text + _summary_text(result)
         bounded_summary = _bounded_text(summary_text, 50_000)
         if bounded_summary != self._last_summary_text:
             self._last_summary_text = _set_bounded_text(self.summary_view, bounded_summary, 50_000)

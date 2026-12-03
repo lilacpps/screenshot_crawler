@@ -8,7 +8,7 @@ import logging
 import os
 import subprocess
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -39,12 +39,15 @@ from PySide6.QtWidgets import (
 )
 
 from screenshot_crawler.management.execution import (
-    ExecutionPlanService,
     JobExecutionRequest,
-    _piccoma_ticket_consent_required,
+    build_execution_request,
     execution_request_payload,
 )
 from screenshot_crawler.management.inventory import InventoryService
+from screenshot_crawler.management.job_dispatch import DispatchEntry, JobDispatcher
+from screenshot_crawler.management.schedule_requests import PreparedSchedule
+from screenshot_crawler.management.schedule_store import ScheduleContext, ScheduleStore
+from screenshot_crawler.management.scheduler import Scheduler
 
 from .details import DetailPane
 from .discovery_toggle import DiscoverySaveWorker, DiscoverySwitchDelegate, ToggleResult
@@ -63,6 +66,7 @@ from .model import (
     StatusFilter,
     ViewMode,
 )
+from .schedules_page import SchedulesPage
 from .watchlist_editor import WatchlistEditorPage
 from .work_archive import WorkArchiveSaveWorker
 from .work_deletion import WorkDeletionDialog
@@ -101,6 +105,26 @@ class _LoadWorker(QRunnable):
 class _ExecutionSignals(QObject):
     succeeded = Signal(str)
     failed = Signal(str)
+
+
+class _SchedulePrepareSignals(QObject):
+    finished = Signal(object, object, object)
+
+
+class _SchedulePrepareWorker(QRunnable):
+    def __init__(self, entry: DispatchEntry, context: ScheduleContext) -> None:
+        super().__init__()
+        self.entry = entry
+        self.context = context
+        self.signals = _SchedulePrepareSignals()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            result = JobDispatcher.prepare(self.entry, self.context)
+        except Exception as exc:  # noqa: BLE001 - relay failures to the supervision boundary
+            result = exc
+        self.signals.finished.emit(self.entry, self.context, result)
 
 
 class _ExecutionWorker(QRunnable):
@@ -213,6 +237,7 @@ class MainWindow(QMainWindow):
         self.management_path = str(management_path)
         self.finalized_output = Path(finalized_output)
         self._closed = False
+        self._closing = False
         self._loading = False
         self._inventory_stale = False
         self._discovery_save_worker = None
@@ -224,7 +249,10 @@ class MainWindow(QMainWindow):
         self._worker: _LoadWorker | None = None
         self._job_store = None
         self._job_controller = None
+        self._dispatcher: JobDispatcher | None = None
+        self._preparing_schedule = False
         self._jobs_page: JobsPage | None = None
+        self._schedules_page: SchedulesPage | None = None
         self._rerun_original_id: str | None = None
         self._pending_rerun: tuple[str, frozenset[str], str] | None = None
         self._pending_editor_full: str | None = None
@@ -240,6 +268,9 @@ class MainWindow(QMainWindow):
         self._job_poll_timer = QTimer(self)
         self._job_poll_timer.setInterval(500)
         self._job_poll_timer.timeout.connect(self._poll_jobs)
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.setInterval(5_000)
+        self._schedule_timer.timeout.connect(self._schedule_tick)
         # Keep the model owned by the window.  This gives Qt a GUI-thread
         # lifetime for all model resets while a worker may still be delivering
         # its queued load result.
@@ -284,6 +315,7 @@ class MainWindow(QMainWindow):
         self.resize(1400, 850)
         self.setMinimumSize(980, max(600, self.minimumHeight()))
         if auto_load:
+            QTimer.singleShot(0, self._start_scheduler_session)
             self.reload()
 
     def _build_ui(self) -> None:
@@ -377,6 +409,10 @@ class MainWindow(QMainWindow):
         self.jobs_button.setObjectName("jobs_button")
         self.jobs_button.clicked.connect(self._open_jobs)
         toolbar.addWidget(self.jobs_button)
+        self.schedules_button = QPushButton("スケジュール")
+        self.schedules_button.setObjectName("schedules_button")
+        self.schedules_button.clicked.connect(self._open_schedules)
+        toolbar.addWidget(self.schedules_button)
         self.watchlist_button = QPushButton("Watchlist管理")
         self.watchlist_button.setObjectName("watchlist_button")
         self.watchlist_button.setToolTip("Watchlistの基本項目・scope・archive_orderを編集")
@@ -730,7 +766,7 @@ class MainWindow(QMainWindow):
         editor = getattr(self, "_registration_editor", None)
         return editor is not None and editor.isVisible()
 
-    def _discovery_block_reason(self) -> str:
+    def _discovery_block_reason(self, *, allow_active: bool = False) -> str:
         if self._registration_open():
             return "URL登録の編集を完了または閉じてください"
         if self._closed or self._discovery_busy():
@@ -744,7 +780,7 @@ class MainWindow(QMainWindow):
             return "現在の入力ファイルを再読込してから変更してください"
         controller = self._job_controller
         if controller is not None and (
-            controller.active_job_id is not None
+            (controller.active_job_id is not None and not allow_active)
             or getattr(controller, "orphaned_live_worker", False)
             or getattr(controller, "supervision_error", False)
         ):
@@ -762,6 +798,25 @@ class MainWindow(QMainWindow):
             if getattr(editor, "task", None) is not None:
                 return "作品編集の処理完了を待ってください"
         return ""
+
+    def _execution_context(self) -> ScheduleContext | None:
+        snapshot = self.model.snapshot
+        if (self._loading or self._inventory_stale or snapshot is None
+                or Path(snapshot.catalog_path).resolve() != Path(self.catalog_path).resolve()
+                or Path(snapshot.watchlist_path).resolve() != Path(self.watchlist_path).resolve()):
+            return None
+        return ScheduleContext(
+            snapshot.catalog_path, snapshot.watchlist_path, self.runtime_path,
+            ".env", "output/batch", "output/Books", "output/metrics",
+        )
+
+    def _job_block_reason(self, *, allow_active: bool = False) -> str:
+        if self._closing or self._closed:
+            return "GUI is closing"
+        if (QApplication.activeModalWidget() is not None
+                or self._work_deletion_dialog is not None or self._work_finalization_dialog is not None):
+            return "Waiting for the open dialog"
+        return self._discovery_block_reason(allow_active=allow_active)
 
     def _refresh_discovery_controls(self) -> None:
         if self._closed:
@@ -1355,67 +1410,20 @@ class MainWindow(QMainWindow):
             self.error_label.setText("; ".join(blockers))
             return
 
-        mode = None
-        if action == "discover":
-            mode = "full" if force_full else self.discover_mode_combo.currentData()
-            try:
-                from screenshot_crawler.cli import _discovery_registry
-                from screenshot_crawler.discovery.validation import discovery_capability_error
-
-                registry = _discovery_registry()
-                for identity in sorted(selected_identities):
-                    key = key_map.get(identity)
-                    if key is None or key.target is None:
-                        continue
-                    if key.target.enabled is not True:
-                        continue
-                    capability_error = discovery_capability_error(
-                        registry.create(key.site), key.target, str(mode)
-                    )
-                    if capability_error is not None:
-                        blockers.append(f"{identity}: {capability_error}")
-            except (KeyError, ValueError) as exc:
-                blockers.append(f"Discovery capability is unavailable: {exc}")
-            if blockers:
-                self.error_label.setText("; ".join(blockers))
-                return
-        # Retained signed field: normal Piccoma Batch and grant-only all/binge
-        # requests need consent because they can use free tickets. Work-only
-        # grant-only explicitly selects waitfree/¥0+ and needs no new marker.
-        allow_quota_access = _piccoma_ticket_consent_required(
-            action,
-            by_site,
-            resources_by_site=dict(resources_by_site),
-        )
-        request = JobExecutionRequest(
-            action=action,
-            selected_keys=selected_identities,
-            sites=tuple(sorted(by_site)),
-            keys_by_site=tuple(
-                (site, tuple(sorted(keys))) for site, keys in sorted(by_site.items())
-            ),
-            mode=mode,
-            resources_by_site=resources_by_site,
-            limit=limit,
-            catalog_path=snapshot.catalog_path,
-            watchlist_path=snapshot.watchlist_path,
-            runtime_path=str(Path(self.runtime_path).resolve()),
-            env_file=str(Path('.env').resolve()),
-            output_root=str(Path('output/batch').resolve()),
-            library_dir=str(Path('output/Books').resolve()),
-            metrics_root=str(Path('output/metrics').resolve()),
-            fingerprint_kind='inputs-v2' if allow_quota_access else 'inputs-v1',
-            allow_quota_access=allow_quota_access,
-        )
-        fingerprint_service = ExecutionPlanService()
-        request = replace(
-            request,
-            plan_fingerprint=(
-                fingerprint_service.input_fingerprint_v2(request)
-                if allow_quota_access
-                else fingerprint_service.input_fingerprint(request)
-            ),
-        )
+        mode = ("full" if force_full else self.discover_mode_combo.currentData()) if action == "discover" else None
+        context = self._execution_context()
+        if context is None:
+            self.error_label.setText("Load the current Catalog and Watchlist before execution")
+            return
+        try:
+            request = build_execution_request(
+                action, ((identity, key_map[identity].target) for identity in selected_identities),
+                paths=asdict(context), mode=mode, resources_by_site=dict(resources_by_site),
+                limit=limit, approve_quota_access=True,
+            )
+        except (KeyError, ValueError) as exc:
+            self.error_label.setText(str(exc))
+            return
         if not after_watchlist_save:
             if self._submit_execution(request):
                 self.statusBar().showMessage('実行ジョブをキューに登録しました')
@@ -1483,8 +1491,13 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(request, JobExecutionRequest):
             return
-        controller = self._ensure_jobs()
-        job_id = controller.queue(request, original_job_id=self._rerun_original_id)
+        reason = self._job_block_reason(allow_active=True)
+        if reason:
+            raise RuntimeError(reason)
+        self._ensure_jobs()
+        dispatcher = self._dispatcher
+        assert dispatcher is not None
+        job_id = dispatcher.queue(request, original_job_id=self._rerun_original_id)
         self._session_job_ids.append(job_id)
         self._rerun_original_id = None
         # Queueing and worker start are the safety boundary.  A passive view
@@ -1495,9 +1508,8 @@ class MainWindow(QMainWindow):
             self.execution_monitor.follow_job(job_id)
         except Exception:
             LOGGER.debug("execution monitor follow failed", exc_info=True)
-        if controller.active_job_id is None:
-            controller.start_job(job_id)
-        self._monitor_followed_active_id = controller.active_job_id
+        self._dispatch_jobs(explicit_job=job_id)
+        self._monitor_followed_active_id = dispatcher.controller.active_job_id
         self._refresh_emergency_controls()
         self.statusBar().showMessage(f"ジョブをキューしました: {job_id}")
 
@@ -1518,14 +1530,21 @@ class MainWindow(QMainWindow):
             return
         # Pause session dispatch even if termination fails or races with normal
         # completion. Persisted queued jobs remain available for explicit start.
-        self._session_job_ids.clear()
+        if self._dispatcher is not None:
+            try:
+                self._dispatcher.pause(f"emergency stop — {controller.active_job_id}")
+            except Exception:
+                LOGGER.exception("could not persist the automatic dispatch stop")
         self._pending_rerun = None
         self._rerun_original_id = None
         self._pending_work_full = None
         self._pending_editor_full = None
         self.emergency_stop_button.setEnabled(False)
         try:
+            job_id = controller.active_job_id
             controller.force_stop()
+            if self._dispatcher is not None and controller.active_job_id is None:
+                self._dispatcher.observe(job_id, "interrupted")
         except Exception as exc:
             LOGGER.exception("emergency worker stop failed")
             self.error_label.setText(f"緊急停止失敗（停止未確認）: {exc}")
@@ -1571,11 +1590,13 @@ class MainWindow(QMainWindow):
             store = JobStore(self.management_path)
             controller = JobController(store)
             try:
-                controller.reconcile()
+                dispatcher = JobDispatcher(controller, Scheduler(ScheduleStore(store)))
+                dispatcher.startup(controller.reconcile())
             except Exception:
                 controller.close()
                 raise
             self._job_store, self._job_controller = store, controller
+            self._dispatcher = dispatcher
             try:
                 self.execution_monitor.set_store(self._job_store)
             except Exception:
@@ -1584,13 +1605,144 @@ class MainWindow(QMainWindow):
                 self._jobs_page = JobsPage(self._job_store, self._job_controller, self)
                 self._jobs_page.set_start_blocked(self._discovery_busy())
                 self._jobs_page.rerunRequested.connect(self._rerun_job)
+                self._jobs_page.startRequested.connect(self._resume_history_job)
+                self._jobs_page.forceStopRequested.connect(self._emergency_stop)
+                self._jobs_page.cancelRequested.connect(self._cancel_queued_job)
             except Exception:
                 self._jobs_page = None
                 LOGGER.debug("jobs page initialization failed", exc_info=True)
             self._job_poll_timer.start()
+            self._schedule_timer.start()
         return self._job_controller
 
-    def _open_jobs(self) -> None:
+    @Slot()
+    def _start_scheduler_session(self) -> None:
+        if self._closed or self._closing or not Path(self.management_path).is_file():
+            return
+        try:
+            self._ensure_jobs()
+        except Exception as exc:  # noqa: BLE001 - show initialization/migration failure
+            self._report_job_error(exc)
+
+    @Slot()
+    def _schedule_tick(self) -> None:
+        dispatcher = self._dispatcher
+        if dispatcher is None or self._closed or self._closing or dispatcher.storage_error:
+            return
+        try:
+            dispatcher.scheduler.tick(self._execution_context())
+            self._dispatch_jobs()
+        except Exception as exc:  # noqa: BLE001 - no automatic retry after storage failure
+            if not dispatcher.storage_error:
+                dispatcher.fail_closed(exc)
+            self._report_job_error(exc)
+
+    @Slot()
+    def _open_schedules(self) -> None:
+        try:
+            self._ensure_jobs()
+            if self._schedules_page is None:
+                self._schedules_page = SchedulesPage(self._dispatcher, self)
+                self._schedules_page.runRequested.connect(self._dispatch_preset_now)
+                self._schedules_page.jobRequested.connect(self._open_jobs)
+            self._schedules_page.refresh()
+            self._schedules_page.show()
+            self._schedules_page.raise_()
+            self._schedules_page.activateWindow()
+        except Exception as exc:  # noqa: BLE001 - show ownership/storage errors
+            self._report_job_error(exc)
+
+    @Slot(str)
+    def _dispatch_preset_now(self, run_id: str) -> None:
+        try:
+            self._dispatch_jobs(explicit_run=run_id)
+        except Exception as exc:  # noqa: BLE001 - manual reservation is already saved
+            self._report_job_error(exc)
+
+    def _dispatch_jobs(self, *, explicit_job: str | None = None, explicit_run: str | None = None) -> None:
+        dispatcher = self._dispatcher
+        if dispatcher is None or dispatcher.storage_error or self._preparing_schedule:
+            return
+        reason = self._job_block_reason()
+        dispatcher.wait_reason = reason
+        context = self._execution_context()
+        if reason or context is None:
+            return
+        try:
+            entry = dispatcher.next_entry(
+                context, self._session_job_ids, explicit_job=explicit_job, explicit_run=explicit_run,
+            )
+            if entry is None:
+                return
+            if entry.job_id is not None:
+                dispatcher.launch(entry, context)
+                self._refresh_emergency_controls()
+                return
+            if not dispatcher.catalog_available(context.catalog_path):
+                return
+            self._preparing_schedule = True
+            worker = _SchedulePrepareWorker(entry, context)
+            worker.signals.finished.connect(self._schedule_prepared, Qt.ConnectionType.QueuedConnection)
+            self.thread_pool.start(worker)
+        except Exception as exc:
+            dispatcher.fail_closed(exc)
+            raise
+
+    @Slot(object, object, object)
+    def _schedule_prepared(self, previous: DispatchEntry, context: ScheduleContext, result: object) -> None:
+        self._preparing_schedule = False
+        dispatcher = self._dispatcher
+        if dispatcher is None or self._job_block_reason() or context != self._execution_context():
+            return
+        run_id = previous.run["run_id"]
+        try:
+            entry = dispatcher.next_entry(
+                context, self._session_job_ids, explicit_run=run_id if previous.explicit else None,
+            )
+            if entry is None or entry.run is None or entry.run["run_id"] != run_id:
+                return
+            if isinstance(result, Exception):
+                dispatcher.store.skip(run_id, f"configuration error: {type(result).__name__}")
+                dispatcher.pause(f"schedule preparation failed — {run_id}: {result}")
+                self._report_job_error(result)
+                return
+            assert isinstance(result, PreparedSchedule)
+            dispatcher.launch(entry, context, result)
+            self._refresh_emergency_controls()
+        except Exception as exc:  # noqa: BLE001 - Qt callback must latch ambiguous admission
+            dispatcher.fail_closed(exc)
+            self._report_job_error(exc)
+
+    @Slot(str)
+    def _resume_history_job(self, job_id: str) -> None:
+        if self._job_block_reason():
+            return
+        answer = QMessageBox.question(
+            self, "選択ジョブを開始",
+            "保存された対象と設定で選択ジョブを開始しますか？先に受け付けた実行可能な予約を優先します。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            try:
+                self._dispatch_jobs(explicit_job=job_id)
+            except Exception as exc:  # noqa: BLE001 - operator start error
+                self._report_job_error(exc, queued_job_id=job_id)
+
+    @Slot(str)
+    def _cancel_queued_job(self, job_id: str) -> None:
+        if self._dispatcher is None:
+            return
+        try:
+            run = self._dispatcher.store.run_for_job(job_id)
+            if run is None:
+                self._dispatcher.controller.store.request_cancel(job_id)
+            else:
+                self._dispatcher.store.cancel(run["run_id"])
+        except Exception as exc:  # noqa: BLE001 - operator cancellation error
+            self._report_job_error(exc)
+
+    def _open_jobs(self, job_id: str | None = None) -> None:
         try:
             self._ensure_jobs()
         except Exception as exc:  # noqa: BLE001 - keep ownership errors visible in GUI
@@ -1599,7 +1751,10 @@ class MainWindow(QMainWindow):
         if self._jobs_page is None:
             self.error_label.setText("Job history view unavailable; supervisor remains active")
             return
-        self._jobs_page.refresh()
+        if isinstance(job_id, str):
+            self._jobs_page.show_job(job_id)
+        else:
+            self._jobs_page.refresh()
         self._jobs_page.resize(900, 650)
         self._jobs_page.show()
         self._jobs_page.raise_()
@@ -1710,9 +1865,18 @@ class MainWindow(QMainWindow):
 
     def _poll_jobs(self) -> None:
         self._refresh_emergency_controls()
-        if self._job_controller is None:
+        if self._job_controller is None or self._closed:
             return
-        state = self._job_controller.poll()
+        active = self._job_controller.active_job_id
+        try:
+            state = self._job_controller.poll()
+            if self._dispatcher is not None and not self._dispatcher.storage_error:
+                self._dispatcher.observe(active, state)
+        except Exception as exc:  # noqa: BLE001 - fail closed on supervision failure
+            if self._dispatcher is not None:
+                self._dispatcher.fail_closed(exc)
+            self._report_job_error(exc)
+            return
         if self._registration_editor is not None:
             self._registration_editor.set_active_job(self._job_controller.active_job_id is not None
                 or self._discovery_busy() or getattr(self._job_controller, "orphaned_live_worker", False)
@@ -1737,6 +1901,7 @@ class MainWindow(QMainWindow):
             LOGGER.debug("execution monitor refresh failed", exc_info=True)
         try:
             if self._jobs_page is not None:
+                self._jobs_page.set_start_blocked(bool(self._job_block_reason()))
                 self._jobs_page.refresh()
         except Exception:
             LOGGER.debug("jobs page refresh failed", exc_info=True)
@@ -1744,26 +1909,15 @@ class MainWindow(QMainWindow):
             self._on_checked_changed(self.model.selected_keys)
             self.statusBar().showMessage(f"ジョブ終了: {state}")
             self.reload()
-            # A failed/partial/interrupted job may have an unknown resource
-            # outcome. Never advance the session queue into an automatic retry;
-            # the operator must explicitly review and re-plan it.
-            if state != "succeeded":
-                self.statusBar().showMessage(f"ジョブ停止: {state}（自動再試行なし）")
-                return
-            if self._job_controller.active_job_id is None and not self._discovery_busy() and not self._registration_open():
-                for queued_id in tuple(self._session_job_ids):
-                    try:
-                        if self._job_store is not None and self._job_store.get_job(queued_id)["state"] == "queued":
-                            self._job_controller.start_job(queued_id)
-                            self._refresh_emergency_controls()
-                            self._monitor_followed_active_id = queued_id
-                            try:
-                                self.execution_monitor.follow_job(queued_id)
-                            except Exception:
-                                LOGGER.debug("execution monitor follow failed", exc_info=True)
-                            break
-                    except (KeyError, RuntimeError):
-                        continue
+        try:
+            self._dispatch_jobs()
+        except Exception as exc:  # noqa: BLE001 - QTimer cannot retry unknown admission
+            self._report_job_error(exc)
+        if self._schedules_page is not None and self._schedules_page.isVisible():
+            try:
+                self._schedules_page.refresh()
+            except Exception:
+                LOGGER.debug("schedule history refresh failed", exc_info=True)
 
     def _rerun_job(self, job_id: str) -> None:
         if self._discovery_busy():
@@ -1787,6 +1941,18 @@ class MainWindow(QMainWindow):
         self.model._emit_check_updates()
 
     def closeEvent(self, event: Any) -> None:
+        self._closing = True
+        try:
+            self._close_window(event)
+        finally:
+            self._closing = False
+            if self._closed:
+                self._job_poll_timer.stop()
+                self._schedule_timer.stop()
+                if self._schedules_page is not None:
+                    self._schedules_page.close()
+
+    def _close_window(self, event: Any) -> None:
         if self._work_finalization_dialog is not None:
             self._work_finalization_dialog.reject()
             if self._work_finalization_dialog is not None:
@@ -1836,15 +2002,27 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             self._job_controller.request_stop()
+            if self._dispatcher is not None:
+                try:
+                    self._dispatcher.pause(f"GUI closed while a worker was running — {self._job_controller.active_job_id}")
+                except Exception:
+                    LOGGER.exception("could not persist the automatic dispatch stop on close")
             self._closed = True
             # Keep the OS lease while the child is draining.  A newly opened
             # GUI will inspect the persisted identity and refuse a second
             # worker, even if this window is already gone.
         elif self._job_controller is not None:
             self._closed = True
-            self._job_controller.close()
         else:
             self._closed = True
+        if self._dispatcher is not None:
+            try:
+                scheduler = self._dispatcher.scheduler
+                scheduler.store.cancel_session_scheduled(scheduler.session_id)
+            except Exception:
+                LOGGER.exception("could not expire pending scheduled reservations")
+        if self._job_controller is not None and self._job_controller.active_job_id is None:
+            self._job_controller.close()
         # QThreadPool owns the runnable; waiting here would make closing a
         # large catalog block the GUI.  Its queued signals are ignored above.
         event.accept()

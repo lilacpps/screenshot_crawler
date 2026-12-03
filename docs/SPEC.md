@@ -123,9 +123,30 @@ Resource settings do not affect normal Batch Run.
 Watchlist-save Full Discovery retains one compact target/warning Yes/No prompt.
 Legacy persisted plan-bound jobs retain their previous verification.
 The main-window emergency button force-stops the active worker without a second
-confirmation, pauses session queue dispatch and preserves interrupted/unknown
-consumption semantics. Shared Chrome remains open; queued jobs require explicit
-start afterward. Unverified worker survival blocks new execution.
+confirmation, latches automatic dispatch and preserves interrupted/unknown
+consumption semantics. Shared Chrome remains open. Automatic dispatch resumes
+only after explicit acknowledgement and fresh worker-exit checks.
+Unverified worker survival blocks new execution.
+
+## GUI schedule execution (2026-12-03)
+
+The running Windows GUI can save time-and-weekday presets for Batch Run,
+Grant-only and both Discovery modes. Scheduled times use fixed JST. A saved
+preset is bound to one management DB execution environment and the approved
+site selection, action, resources and per-site limit. Both scheduled and
+operator-triggered preset runs use the same serial supervisor as manual jobs.
+At admission a preset resolves exact managed keys from the latest Watchlist.
+The worker retains its input fingerprint, Catalog job lock and existing
+readiness, Scope, ownership, resource and cancellation checks.
+
+Schedule switches and edits cancel unstarted automatic reservations only.
+Started work continues and operator-triggered presets remain usable while
+automatic scheduling is OFF. The GUI starts checking future slots on startup.
+A same-session interruption in polling can catch up today's JST slots. Old
+reservations require review. Failed, partial, interrupted, cancelled or
+consumption-unknown runs latch automatic dispatch. Explicitly starting one
+job leaves that latch in place. Failure and skip evidence come from the
+management DB and Worker events.
 
 ## Watchlist Discovery switches (2026-10-31)
 

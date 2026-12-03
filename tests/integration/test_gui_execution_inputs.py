@@ -15,7 +15,10 @@ from screenshot_crawler.gui.main_window import MainWindow
 from screenshot_crawler.management.execution import ExecutionPlanService, JobExecutionRequest
 from screenshot_crawler.management.inventory import InventoryService
 from screenshot_crawler.management.job_controller import JobController
+from screenshot_crawler.management.job_dispatch import JobDispatcher
 from screenshot_crawler.management.jobs import JobStore
+from screenshot_crawler.management.schedule_store import ScheduleStore
+from screenshot_crawler.management.scheduler import Scheduler
 from screenshot_crawler.watchlist.service import WatchlistService
 
 sys.path.insert(0, str(Path(__file__).parents[2]))
@@ -65,6 +68,7 @@ def test_emergency_stop_terminates_active_job_and_pauses_dispatch(
     controller.active_job_id = active
     window._job_controller = controller
     window._job_store = store
+    window._dispatcher = JobDispatcher(controller, Scheduler(ScheduleStore(store)))
     window._session_job_ids = [active, queued]
     window._pending_rerun = (queued, frozenset({"sample-0000"}), "batch")
     work_states, key_states = [], []
@@ -94,7 +98,8 @@ def test_emergency_stop_terminates_active_job_and_pauses_dispatch(
         assert window.emergency_stop_button.isEnabled()
         window.emergency_stop_button.click()
         assert killed == [active]
-        assert window._session_job_ids == []
+        assert window._session_job_ids == [active, queued]
+        assert "emergency stop" in window._dispatcher.store.settings()["paused_reason"]
         assert window._pending_rerun is None
         assert store.get_job(queued)["state"] == "queued"
         assert "未確認" in window.error_label.text() or "確認できません" in window.error_label.text()
@@ -159,11 +164,11 @@ def test_normal_actions_queue_without_preview_or_confirmation(
     captured = []
     monkeypatch.setattr(window, "_start_execution", captured.append)
     monkeypatch.setattr(
-        "screenshot_crawler.gui.main_window.ExecutionPlanService.preview",
+        "screenshot_crawler.management.execution.ExecutionPlanService.preview",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview called")),
     )
     monkeypatch.setattr(
-        "screenshot_crawler.gui.main_window.ExecutionPlanService.preview_batch",
+        "screenshot_crawler.management.execution.ExecutionPlanService.preview_batch",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("preview_batch called")),
     )
     monkeypatch.setattr(
