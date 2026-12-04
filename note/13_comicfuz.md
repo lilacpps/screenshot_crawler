@@ -57,8 +57,9 @@ the public Work page tried the viewer API when scripts were enabled, which is
 why the preview keeps scripts disabled.
 
 The related Unit and local Chromium selections passed 301 tests with zero
-skips. Scoped Ruff and `git diff --check` passed. Repository-wide Ruff still
-reports the two existing `DTZ001` findings in the ComicFUZ policy tests.
+skips. The ComicFUZ policy tests explicitly remove timezone information from
+their inputs when checking that the planning clock and ticket consumption
+timestamp require a timezone. Repository-wide Ruff and `git diff --check` pass.
 
 ## Relative rentals after rediscovery (2026-11-30)
 

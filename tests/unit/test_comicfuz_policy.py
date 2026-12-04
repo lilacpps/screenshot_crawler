@@ -233,7 +233,8 @@ def test_comicfuz_policy_supports_only_work_ticket() -> None:
 def test_comicfuz_policy_requires_timezone_aware_now() -> None:
     with pytest.raises(SitePolicyError, match="now must be timezone-aware"):
         ComicFuzSitePolicy().evaluate(
-            _source(), now=datetime(2026, 10, 13, 12),
+            _source(),
+            now=NOW.replace(tzinfo=None),
             quota_available=None,
         )
 
@@ -290,7 +291,7 @@ def test_comicfuz_ticket_reset_rejects_naive_state_and_future_state_blocks_safel
     with pytest.raises(SitePolicyError, match="last_consumed_at must be timezone-aware"):
         policy.grant_only_retry_at(
             resource="work_ticket",
-            last_consumed_at=datetime(2026, 11, 23, 9),
+            last_consumed_at=datetime(2026, 11, 23, 9, tzinfo=JST).replace(tzinfo=None),
             cooldown_hours=None,
         )
     future = datetime(2026, 11, 25, 12, tzinfo=JST)
