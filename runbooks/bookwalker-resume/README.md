@@ -25,7 +25,7 @@
   SPEC §19、ARCHITECTURE §14、DECISIONS D-009の明示resume方針と、
   DISCOVERY_AND_BATCH §10.4のresume非対応を、本書の限定例外へ変更した。
   production変更前に計画として同期し、実装後は該当上位仕様とnoteの本文も更新する。
-- BookWalkerの05:00 JST区切りsite-wide capacity=1、entry前のlocal quota記録、
+- BookWalkerの05:00 JST区切りsite-wideの初回枠1件、entry前のlocal quota記録、
   同windowの自動refund／再試行禁止、source-local grantを仮定しない契約は維持する。
 - source-native capture / JPEG・PNG判定の変更は対象外。既存のcapture proofと終端判定を弱めない。
 
@@ -33,7 +33,7 @@
 
 ### 2.1 通常実行と対象範囲
 
-- 本番の自動resume・590秒制限は、BookWalkerの `access_strategy=quota` にだけ適用する。
+- 本番の自動resume・Batch合計590秒制限は、BookWalkerの `access_strategy=quota` にだけ適用する。
   `source.access_mode` と混同しない。通常の `direct` / `auto`、他site、grant-onlyは対象外。
 - CLIとGUIの通常Batchから同じ処理を使う。利用者にrun-idの検索・指定を要求しない。
 - Watchlist選択・除外・取得無効化・Source availability等の既存条件を適用した後、
@@ -92,7 +92,7 @@ catalog.sqlite.resume/
   「次」をcounterの単純な `+1`、画像連番、時刻、見た目の類似だけから決めない。
 - それ以外の復元位置は、P1で確認した手段と上限内でだけ補正する。
   補正不能、CID／総数不整合、stale描画は停止する。保存時と表示寸法が異なる場合は次の
-  source-native見開き照合だけを使う。
+  source-native表示の照合だけを使う。
   cross-sessionの一時canvas ID一致や小さなsignatureだけを書籍・ページ照合の証明にしない。
 - P1の観測に基づく初期対応: 保存済み境界へ最大8回の前後キー操作で合わせ、
   counterだけ先行した状態を避けるためcanvas identity/content versionとsignatureの変化を待つ。
@@ -100,20 +100,21 @@ catalog.sqlite.resume/
   同じcounterでもcapture分割数・解像度・codecが変わった実測があるため、
   同じ表示寸法での再開は、既存の有界位置復元とframe joinを使う。
   保存済みartifactを再取得結果で置換・mergeせず、各回の既存capture proofを維持する。
-- 表示寸法が異なる場合、最後の確定groupはsource-nativeの2枚で、各SHA-256は保存済み
-  manifest内で一意であることを要求する。新しい寸法を位置復元と照合中に固定し、境界を
-  描き直してから既存capture hookで見開きを取得する。両方のSHA-256が読み順で一致するか、
-  各partの寸法・復号後のRGBAが読み順で完全一致し、同じframeに留まる場合だけ次の送りを許可する。
+- 表示寸法が異なる場合、最後の確定groupはsource-nativeの1枚または2枚で、各SHA-256は
+  保存済みmanifest内で一意であることを要求する。新しい寸法を位置復元と照合中に固定し、
+  境界を描き直してから既存capture hookで表示全体を取得する。枚数と安定したframeを維持し、
+  全画像のSHA-256、または各partの寸法・復号後のRGBAが読み順で完全一致した場合に限り
+  次の送りを許可する。
   復号比較では保存ファイルのSHA-256をmanifestと再照合し、各画像を最大16 MiB・800万画素の
   単一フレームJPEG／PNG／WebPに限る。色プロファイルや回転の扱いが明確でない画像、
   高精度PNG、復号後に同一の2枚も拒否する。
-  2枚の一致後に同一CID・総数・位置・寸法でcanvas置換またはcontent version増加を確認した場合は、
-  照合結果を破棄し、隣の表示を経由して一度だけ境界を描き直し、2枚とも再取得して照合する。
+  全画像の一致後に同一CID・総数・位置・寸法でcanvas置換またはcontent version増加を確認した場合は、
+  照合結果を破棄し、隣の表示を経由して一度だけ境界を描き直し、全画像を再取得して照合する。
   往復は従来の最大8操作に含み、初回照合時に開始したpage-change timeoutを共有する。
-  位置・寸法の変化、描画更新の証拠不足、2回目の変動、または左右の不一致は停止する。
+  位置・寸法の変化、描画更新の証拠不足、2回目の変動、または画像の不一致は停止する。
   最初の送りと入力再試行の直前も照合したframeを再確認する。次が本文なら同じ本・総数・新しい
   寸法のままcounterが前進したことを確認する。照合結果は追記に使わず、保存済み
-  groupは保持する。単ページ、rendered fallback、片側差分、順序逆転、重複hashでは停止する。
+  groupは保持する。取得枚数の変化、rendered fallback、画素差分、順序逆転、重複hashでは停止する。
   照合には既存のpage-change timeoutと全体の590秒制限が適用される。
 - manifestへの確定後・再開参照更新前の中断は、取得IDとmanifestの対応を検証して回復する。
   manifest未登録画像は自動採用しない。必要なら未確定取得として扱い、既存画像を無条件に消さない。
@@ -124,7 +125,11 @@ catalog.sqlite.resume/
 
 - 計時開始は **strictなまる読みボタンを押す直前**。monotonic clockを使う。
   reader遷移、login redirect、読み込み、位置照合／補正も含み、同一attempt内でリセットしない。
-- **590秒を、取得を終了して専用readerタブを閉じる時刻の目安**とする。
+- **590秒を、同じ通常Batchで使う閲覧時間の合計**とする。
+  正常完了した巻は専用readerのcloseまでを計り、残り時間で次の対象を1件ずつ再計画する。
+  新しい冊にも同じ選択範囲・途中巻優先・`--limit`・strictまる読み入口確認を適用する。
+  失敗、計測不明、残時間なし、05:00 JST window変更では次の巻を開かない。
+  CLIとGUIは同じ動作で、残時間は別Batchへ引き継がない。
   580秒での停止準備など、二段階の時間制限は追加しない。
 - checkpointは毎表示の保存時に確定済みである。期限到達時は新規capture／advanceを止め、
   確定済み情報を保全して専用タブを速やかに閉じる。終了のために新しい見開きを取りに行かない。

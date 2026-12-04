@@ -19,9 +19,28 @@ CAPTURE_BUDGET_SECONDS = 590
 
 
 class BookWalkerResumeManager:
-    def __init__(self, catalog):
+    def __init__(self, catalog, *, track_batch_time: bool = False):
         self.catalog = catalog
         self.root = plain_path(catalog.path.with_name(catalog.path.name + ".resume") / "bookwalker")
+        self.track_batch_time = track_batch_time
+        self._remaining_seconds = CAPTURE_BUDGET_SECONDS
+        self.completed_source_ids: set[int] = set()
+
+    @property
+    def continuation_seconds(self) -> float:
+        return self._remaining_seconds if self.completed_source_ids else 0
+
+    def configure_reader_budget(self, session: CaptureSession) -> None:
+        if self._remaining_seconds <= 0:
+            raise ResumeError("BookWalker batch reader time budget reached")
+        session.seconds = self._remaining_seconds
+
+    def record_successful_capture(self, session: CaptureSession) -> None:
+        if self.track_batch_time:
+            self.completed_source_ids.add(session.binding["source_id"])
+            # The runner records close before packaging, so only reader time is debited.
+            elapsed = session.reader_elapsed_seconds
+            self._remaining_seconds = max(0, self._remaining_seconds - elapsed) if elapsed else 0
 
     def binding(self, source, target) -> dict:
         parsed = urlparse(target.locator)

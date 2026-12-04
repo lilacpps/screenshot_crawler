@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING
 
 from screenshot_crawler.catalog.models import Source
 from screenshot_crawler.catalog.service import JST
@@ -13,6 +14,9 @@ from screenshot_crawler.site_policies.base import (
     SitePolicyError,
 )
 
+if TYPE_CHECKING:
+    from screenshot_crawler.site_adapters.bookwalker.resume import BookWalkerResumeManager
+
 QUOTA_CAPACITY = 1
 RESET_HOUR = 5
 
@@ -20,27 +24,42 @@ RESET_HOUR = 5
 class BookWalkerSitePolicy(SitePolicy):
     """Conservative site-wide BookWalker quota policy.
 
-    The local safety policy models one quota book per half-open window.  It is
-    deliberately independent of BookWalker's server-side trial timer.
+    The first quota start requires a free local slot in the current window.
+    A running Batch may continue after its own completed readers while it has
+    measured local time left. BookWalker still owns the server-side timer.
     """
 
     site = "bookwalker"
     quota_capacity = QUOTA_CAPACITY
     reset_hour = RESET_HOUR
 
-    def capture_session_manager(self, catalog):
+    def __init__(self) -> None:
+        self._batch_capture_manager: BookWalkerResumeManager | None = None
+
+    def begin_timed_capture_batch(self, catalog) -> BookWalkerResumeManager:
         from screenshot_crawler.site_adapters.bookwalker.resume import BookWalkerResumeManager
 
-        return BookWalkerResumeManager(catalog)
+        self._batch_capture_manager = BookWalkerResumeManager(catalog, track_batch_time=True)
+        return self._batch_capture_manager
+
+    def capture_session_manager(self, catalog) -> BookWalkerResumeManager:
+        from screenshot_crawler.site_adapters.bookwalker.resume import BookWalkerResumeManager
+
+        return self._batch_capture_manager or BookWalkerResumeManager(catalog)
 
     def available_quota(self, sources: Collection[Source], now: datetime) -> int:
         window_start, window_end = self.quota_window(now)
-        used = 0
+        used: set[int] = set()
         for source in sources:
             started_at = _parse_aware(source.quota_started_at, "quota_started_at")
             if started_at is not None and window_start <= started_at < window_end:
-                used += 1
-        return max(0, QUOTA_CAPACITY - used)
+                used.add(source.id)
+        manager = self._batch_capture_manager
+        if manager is not None and manager.completed_source_ids:
+            # Only this Batch's successful readers may account for the current
+            # window's reservations. A changed window or unknown attempt stops it.
+            return int(manager.continuation_seconds > 0 and used == manager.completed_source_ids)
+        return max(0, QUOTA_CAPACITY - len(used))
 
     def access_grant_until(self, started_at: datetime) -> None:
         """BookWalker has no source-local grant window in this model."""

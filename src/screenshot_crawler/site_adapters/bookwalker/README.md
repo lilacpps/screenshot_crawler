@@ -69,6 +69,11 @@ waits only for render readiness.
 
 Normal quota Batch additionally supports Catalog-bound capture sessions; see
 [the resume runbook](../../../../runbooks/bookwalker-resume/README.md).
+Within a normal Batch, the 590-second reader budget is shared by its quota
+books. A successful acquisition and a closed reader permit selection of the
+next book with the remaining time. The start of each quota reader still
+requires the exact maruyomi control. Packaging and pacing occur outside the
+reader timer.
 The Batch policy resolves `<Catalog filename>.resume/bookwalker/<CID>.json` and
 keeps its data under `data/<acquisition UUID>/`. Deleting the reference while
 stopped starts a separate acquisition next time; it does not refund quota or
@@ -76,13 +81,14 @@ delete old output. Arbitrary nonempty output directories are still rejected.
 Fresh sessions retain the Home guard. Continuing sessions rejoin the saved
 counter through at most eight actual ArrowRight/ArrowLeft operations, witness
 a redraw and stable frame join, then advance normally past the saved group.
-If the viewport layout differs from the checkpoint, the adapter compares both
-parts of a freshly drawn source-native spread against the saved boundary.
-The book, total, counter, frame and distinct saved parts must all validate.
-The ordered pair must match by file SHA-256 or by exact decoded RGBA at equal
-dimensions. If the renderer repaints at the same boundary during comparison,
-the adapter can redraw and compare both parts once more within the original
-comparison deadline and movement limit. Comparison captures stay in memory.
+If the viewport layout differs from the checkpoint, the adapter compares the
+freshly drawn source-native group against the saved single page or spread.
+The book, total, counter, frame and saved fingerprints must all validate.
+The part count must match and every part must match in reading order by file
+SHA-256 or by exact decoded RGBA at equal dimensions. If the renderer repaints
+at the same boundary during comparison, the adapter can redraw and compare the
+whole group once more within the original deadline and movement limit.
+Comparison captures stay in memory.
 The runner then appends from the next actual display.
 
 Checkpoint creation requires two equal complete frame keys after render readiness.

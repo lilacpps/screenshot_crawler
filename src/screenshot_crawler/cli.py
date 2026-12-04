@@ -2266,13 +2266,20 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
     grant_only = getattr(args, "grant_only", None)
     watchlist = WatchlistService(args.watchlist)
     policies = _batch_policy_registry()
+    policy = policies.create(args.site)
+    begin_timed_capture = getattr(policy, "begin_timed_capture_batch", None)
+    timed_capture = None
+    if grant_only is None and callable(begin_timed_capture):
+        timed_capture = begin_timed_capture(catalog)
+        # Planning and execution must share this invocation's timed policy.
+        policies = SitePolicyRegistry()
+        policies.register(args.site, lambda: policy)
     planner = BatchPlanner(
         catalog, policies, watchlist=watchlist, library_dir=args.library_dir
     )
     runtime_settings = load_runtime_settings(args.crawler_config).for_site(args.site)
     grant_only_all = grant_only == "all"
     limit = getattr(args, "limit", None)
-    policy = policies.create(args.site)
     defer_quota = _policy_defers_quota_access(policy)
     resolve_grant_work = getattr(policy, "resolve_grant_only_per_work", lambda resource=None: False)
     resolve_batch_work = getattr(policy, "resolve_batch_quota_per_work", lambda resource=None: False)
@@ -2351,8 +2358,16 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
         phase="metrics",
         payload={"metrics_path": str(metrics.path)},
     )
+    timed_quota_skips = {}
     if plan is not None:
-        metrics.record_planned_skips(plan.skipped)
+        if timed_capture is not None and any(c.consumes_quota for c in candidates):
+            timed_quota_skips = {
+                skip.item_id: skip for skip in plan.skipped if skip.reason == "quota_exhausted"
+            }
+        metrics.record_planned_skips(
+            [skip for skip in plan.skipped if skip.reason != "quota_exhausted"]
+            if timed_quota_skips else plan.skipped
+        )
     print("Batch run:")
     print(f"  site: {args.site}")
     print(
@@ -2387,7 +2402,9 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
             print(f"  direct: {sum(item.access_strategy == 'direct' for item in candidates)}")
             print(f"  quota: {sum(item.access_strategy == 'quota' for item in candidates)}")
     if plan is not None and plan.skipped:
-        print(f"  skipped: {len(plan.skipped)}")
+        print(f"  skipped: {len(plan.skipped) - len(timed_quota_skips)}")
+    if timed_quota_skips:
+        print(f"  quota candidates waiting for remaining time: {len(timed_quota_skips)}")
     has_deferred_normal_work = (
         grant_only is None and not grant_only_all and bool(deferred_candidates)
     )
@@ -2677,8 +2694,30 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
             remaining_limit = (
                 None if limit is None else max(0, limit - processed)
             )
+            while timed_capture is not None and remaining_limit != 0:
+                seconds = timed_capture.continuation_seconds
+                if seconds <= 0:
+                    break
+                _execution_checkpoint(args)
+                continuation_plan = _planner_plan(planner, args)
+                next_quota = next((c for c in continuation_plan.candidates if c.consumes_quota), None)
+                if next_quota is None:
+                    break
+                _print_batch_warnings(continuation_plan, warning_seen=warning_seen)
+                print(f"  quota reader time remaining in batch: {seconds:.1f}s")
+                timed_quota_skips.pop(next_quota.item_id, None)
+                pass_processed, should_continue = await _execute_batch_candidates(
+                    args, session, executor, [next_quota], phase="remaining quota time",
+                    inter_candidate_delay_ms=runtime_settings.inter_candidate_delay_ms,
+                    delay_before_first_ms=runtime_settings.inter_candidate_delay_ms,
+                    metrics=metrics,
+                )
+                if remaining_limit is not None:
+                    remaining_limit -= pass_processed
+                if not should_continue or timed_capture.continuation_seconds >= seconds:
+                    break
             for quota_resource in _additional_access_resource_passes(policy):
-                if remaining_limit == 0:
+                if not should_continue or remaining_limit == 0:
                     break
                 # Re-plan from Catalog after direct and Work Ticket execution.
                 resource_plan = _planner_plan(
@@ -2723,6 +2762,9 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
         if grant_report is not None:
             grant_report.finish(reason="stopped")
         access_stop = getattr(exc, "access_stop", None)
+        if timed_quota_skips:
+            metrics.record_planned_skips(timed_quota_skips.values())
+            timed_quota_skips.clear()
         metrics.finish(
             stop_reason=(
                 getattr(access_stop, "reason", None)
@@ -2738,6 +2780,8 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
         )
         raise
     finally:
+        if timed_quota_skips:
+            metrics.record_planned_skips(timed_quota_skips.values())
         if grant_report is not None:
             grant_report.finish(reason=(
                 "stopped" if primary_error is not None
@@ -3392,7 +3436,8 @@ async def _execute_batch_candidates(
                             has_future_access = False
                     else:
                         has_future_access = any(
-                            still_selected(future) for future in candidates[index:]
+                            not getattr(future, "local_completion", False) and still_selected(future)
+                            for future in candidates[index:]
                         )
                     if has_future_access:
                         await asyncio.sleep(inter_candidate_delay_ms / 1000)

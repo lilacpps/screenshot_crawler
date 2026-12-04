@@ -4425,23 +4425,14 @@ async def test_capture_page_automatically_returns_direct_cover_jpeg(
     ]
 
 
+@pytest.mark.parametrize("resume", [False, True], ids=["capture", "resume-single"])
 async def test_capture_page_default_proves_executed_clear_scaled_reconstruction(
-    browser_page: Page,
+    browser_page: Page, resume: bool,
 ) -> None:
     """The normal adapter path accepts a complete executed-clear chain."""
 
-    class ScaledAdapter(BookWalkerAdapter):
-        async def get_capture_target(self, page: Page):
-            return page.locator("#scaled-renderer")
-
-        async def _page_draw_rectangles(self, page: Page, canvas):
-            return [{"x": 0, "y": 0, "width": 1200, "height": 800}]
-
-        async def _is_first_page(self, page: Page) -> bool:
-            return False
-
     jpeg = _solid_large_jpeg()
-    adapter = ScaledAdapter()
+    adapter = BookWalkerAdapter()
     adapter._initial_content_id = "synthetic-executed-clear"
     adapter.capture_mode = "native"
     adapter.enable_original_jpeg_capture = True
@@ -4468,7 +4459,7 @@ async def test_capture_page_default_proves_executed_clear_scaled_reconstruction(
     encoded = base64.b64encode(jpeg).decode("ascii")
     await browser_page.evaluate(
         """
-        async encoded => {
+        async ({encoded, resume}) => {
           document.body.innerHTML = `
             <div id="pageSliderCounter">2/3</div>
             <div id="renderer"><div class="currentScreen">
@@ -4479,18 +4470,8 @@ async def test_capture_page_default_proves_executed_clear_scaled_reconstruction(
           );
           const upstream = document.createElement('canvas');
           upstream.width = 1443; upstream.height = 2048;
-          const upstreamContext = upstream.getContext('2d');
-          upstreamContext.fillStyle = 'rgb(1,2,3)';
-          upstreamContext.fillRect(0, 0, upstream.width, upstream.height);
-          upstreamContext.clearRect(0, 0, upstream.width, upstream.height);
-          upstreamContext.drawImage(
-            source, 0, 0, 1448, 2048, 0, 0, 1448, 2048,
-          );
           const intermediate = document.createElement('canvas');
-          intermediate.width = 722; intermediate.height = 1024;
-          intermediate.getContext('2d').drawImage(
-            upstream, 0, 0, 1443, 2048, 0, 0, 722, 1024,
-          );
+          intermediate.height = 1024;
           const renderer = document.querySelector('#scaled-renderer');
           renderer.width = 1200;
           renderer.height = 800;
@@ -4498,12 +4479,22 @@ async def test_capture_page_default_proves_executed_clear_scaled_reconstruction(
             'data-bookwalker-trace-id',
             String(window.__bookwalkerCanvasIdentity(renderer)),
           );
-          renderer.getContext('2d').drawImage(
-            intermediate, 0, 0, 722, 1024, 0, 0, 1200, 800,
-          );
+          renderer.redrawNativePage = () => {
+            const upstreamContext = upstream.getContext('2d');
+            upstreamContext.fillStyle = 'rgb(1,2,3)';
+            upstreamContext.fillRect(0, 0, upstream.width, upstream.height);
+            upstreamContext.clearRect(0, 0, upstream.width, upstream.height);
+            upstreamContext.drawImage(source, 0, 0, 1448, 2048, 0, 0, 1448, 2048);
+            intermediate.width = 722;
+            intermediate.getContext('2d').drawImage(upstream, 0, 0, 1443, 2048, 0, 0, 722, 1024);
+            renderer.getContext('2d').drawImage(
+              intermediate, 0, 0, 722, 1024, resume ? 600 : 0, 0, resume ? 600 : 1200, 800,
+            );
+          };
+          renderer.redrawNativePage();
         }
         """,
-        encoded,
+        {"encoded": encoded, "resume": resume},
     )
     captures = await adapter.capture_page(browser_page)
     assert captures is not None
@@ -4529,6 +4520,20 @@ async def test_capture_page_default_proves_executed_clear_scaled_reconstruction(
     assert parts[0]["cropped_chain_pixel_comparison"]["p4b_atomic_current_roi"][
         "exact"
     ] is True
+    if resume:
+        saved = await adapter.get_resume_checkpoint(browser_page)
+        await adapter._arm_native_capture(browser_page)
+        await browser_page.locator("#scaled-renderer").evaluate(
+            "c => {c.style.height = '760px'; c.redrawNativePage();}"
+        )
+        actual = await adapter.get_resume_checkpoint(browser_page)
+        assert actual["layout"] != saved["layout"]
+        assert await adapter._verify_resume_native_group(
+            browser_page, actual, ({"fingerprint": fingerprint_bytes(captures[0].data)},),
+        )
+        boundary = adapter._capture_debug["bookwalker_resume_boundary"]
+        assert boundary["comparison"] == "file_sha256"
+        assert boundary["saved_part_count"] == boundary["captured_part_count"] == 1
 
 
 @pytest.mark.parametrize(
@@ -4820,7 +4825,7 @@ async def test_capture_page_default_proves_exact_two_spread_jpegs_and_fails_clos
         )
         actual = await adapter.get_resume_checkpoint(browser_page)
         assert actual["layout"] != saved["layout"]
-        await adapter._verify_resume_spread(
+        await adapter._verify_resume_native_group(
             browser_page, actual,
             ({"fingerprint": fingerprint_bytes(captures[0].data)},
              {"fingerprint": fingerprint_bytes(captures[1].data)}),

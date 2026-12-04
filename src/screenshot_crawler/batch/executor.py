@@ -465,6 +465,8 @@ class BatchExecutor:
                 and (local_completion or callable(getattr(adapter, "configure_capture_session", None)))):
                 if session is None:
                     session = capture_manager.create(source, target, current)
+                if not local_completion:
+                    capture_manager.configure_reader_budget(session)
                 session.record_attempt(run_id)
                 output_dir = session.directory
                 print(f"  capture={'local completion' if local_completion else 'resume' if session.checkpoint else 'new'} "
@@ -592,6 +594,8 @@ class BatchExecutor:
                 ),
             )
             if session is not None:
+                if not local_completion:
+                    capture_manager.record_successful_capture(session)
                 try:
                     capture_manager.clear(session)
                     capture_manager.cleanup(session)

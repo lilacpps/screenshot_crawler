@@ -14,6 +14,7 @@ from screenshot_crawler.core.errors import (
     UnknownPageStateError,
 )
 from screenshot_crawler.core.models import ContentContext, ContentIdentity, RunConfig
+from screenshot_crawler.core.resume import CaptureSession
 from screenshot_crawler.core.runner import CrawlerRunner
 from screenshot_crawler.core.state import PageState
 from screenshot_crawler.site_adapters.base import SiteAdapter
@@ -303,6 +304,48 @@ async def test_runner_local_dom_state_flows(
     assert result.stop_state is expected_stop
     assert len(result.pages) == expected_pages
     assert len(list((tmp_path / "run").glob("page-*.png"))) == expected_pages
+
+
+async def test_capture_session_records_reader_time_through_browser_close(
+    browser_page: Page, tmp_path: Path,
+) -> None:
+    url = "http://fixture.test/viewer"
+    await install_route(browser_page, url, local_viewer_html([
+        {"state": "content", "identity": "p1"}, {"state": "end"},
+    ]))
+    clock = 10.0
+    output_dir = tmp_path / "run"
+    session = CaptureSession(
+        output_dir, "fixture", {}, source_url=url, site="fixture", seconds=590,
+        clock=lambda: clock,
+    )
+
+    class TimedViewer(LocalViewerAdapter):
+        async def configure_capture_session(self, page: Page, capture_session: CaptureSession) -> None:
+            assert capture_session is session
+
+        async def initialize(self, page: Page) -> None:
+            session.start()
+            await super().initialize(page)
+
+        async def get_resume_checkpoint(self, page: Page) -> dict[str, str]:
+            position = (await self.get_content_identity(page)).page_id
+            assert position is not None
+            return {"position": position}
+
+    def reader_closed(_page: Page) -> None:
+        nonlocal clock
+        clock = 15.0
+
+    browser_page.on("close", reader_closed)
+    result = await CrawlerRunner(RunConfig(
+        "fixture", url, output_dir, tmp_path / "diagnostics",
+        page_turn_delay_ms=0, capture_session=session,
+    )).run(browser_page, TimedViewer())
+
+    assert result.stop_state is PageState.END
+    assert browser_page.is_closed()
+    assert session.reader_elapsed_seconds == 5
 
 
 async def test_runner_local_dom_saves_spread_parts_with_same_pixels(

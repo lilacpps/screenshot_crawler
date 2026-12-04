@@ -263,6 +263,7 @@ class CrawlerRunner:
             operation.cancel()
             # Closing only this Page also unblocks pending browser operations.
             await asyncio.wait_for(page.close(), timeout=_CLEANUP_TIMEOUT_SECONDS)
+            session.mark_reader_closed()
             await asyncio.wait_for(asyncio.gather(operation, return_exceptions=True), timeout=_CLEANUP_TIMEOUT_SECONDS)
             return RunResult(tuple(session.saved_pages()), PageState.UNKNOWN, "quota_time_budget")
         finally:
@@ -273,6 +274,7 @@ class CrawlerRunner:
                 await asyncio.wait_for(asyncio.gather(operation, deadline, return_exceptions=True), timeout=_CLEANUP_TIMEOUT_SECONDS)
                 if not page.is_closed():
                     await asyncio.wait_for(page.close(), timeout=_CLEANUP_TIMEOUT_SECONDS)
+                session.mark_reader_closed()
             except BaseException:
                 session.invalidate("reader_close_or_cancellation_failed")
                 raise

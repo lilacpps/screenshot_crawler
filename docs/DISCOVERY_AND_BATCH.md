@@ -1242,7 +1242,8 @@ source with an observed, future `access_granted_until` using `direct` and
 `consumes_quota=False`; other `quota`, `paid`, `unknown`, and unverified
 `owned` sources are skipped. `batch plan` reads pending Catalog items
 and creates candidates; it never runs the Crawler or changes Catalog state.
-BookWalker uses a site-wide capacity of one quota start per 05:00 JST window.
+BookWalker admits the first quota start from a free site-wide 05:00 JST window.
+A normal Batch can then admit successive books using its measured remaining reader time.
 Magapoke does not implement quota capacity or ticket consumption. Its displayed
 whole-hour rental countdown is converted at observation time to a conservative
 lower bound, not an exact rental expiry.
@@ -2187,31 +2188,33 @@ Site Policyの `daily_limit` やreset ruleそのものをCrawlerへ渡さない�
 途中取得を自動継続し、eligibleな途中巻をquota割当より前に優先する。
 再開参照の削除は新しい取得への切替であり、local quota履歴や過去出力を消さない。
 終端確認済みのローカル完了再試行はreader・新規quotaを必要としない。
-05:00 JST/capacity=1、同windowの自動refund禁止、strict quota entryは変更しない。
-約590秒はまる読み押下直前から専用reader closeまでで、ZIP化はその後に行う。
+05:00 JST区切り、同windowの自動refund禁止、strict quota entryを維持する。
+通常Batchは590秒を、各冊のまる読み押下直前から専用reader closeまでの合計で使う。
 再開参照はCatalogごとのnamespaceに置き、read-only planで検証・優先し、execute時は
 参照IDとmanifest revisionを再検証する。通常のCLI／GUI Batchから自動適用し、追加CLIは不要。
 詳細・進捗・実quota未検証の限界はrunbookで管理する。
 
-BookWalker公式の「まる読み10分」はsite-wideで1日合計10分であるが、
-Batch実装では秒単位のサーバー残時間最適化を行わない。
-安全運用として**1 quota book / 05:00 JST window**をlocal policyとする。
+BookWalker公式の「まる読み10分」は1日合計10分である。
+通常Batchは最初のquota開始に空きlocal枠を要求し、正常完了後は残りのローカル閲覧予算で続行できる。
 
 window:
 
 ```text
 05:00 JST <= now < 翌日05:00 JST
-capacity = 1 quota start
+initial capacity = 1 quota start
 scope = BookWalker site-wide
 ```
 
 05:00より前は前日05:00から当日05:00までをcurrent windowとする。
-同じwindow内のBookWalker `quota_started_at` を数え、1件記録済みなら
-新しいquota candidateを選ばない。終端確認済みのローカル完了再試行はquotaを割り当てない。
+別Batchの予約が1件でもあれば新しいquota candidateを選ばない。実行中の通常Batchは、
+現windowの `quota_started_at` がそのBatchで正常完了した巻に限られ、残り秒数が確認できる場合、
+Watchlistの選択・除外、途中巻の優先順とBatch件数上限に従い、次のquota candidateを1件ずつ再計画する。
+終端確認済みのローカル完了再試行はquotaを割り当てない。
 
-このcapacity=1はBookWalker側の上限そのものではなく、Crawler側の
-conservative local safety policyである。manual browser、別client、別端末での
-まる読み利用はCatalogから観測できない。
+各冊は前の専用タブのcloseから先に進む。close後のZIP/Catalog処理と冊間待機は予算を使わない。
+費やした秒数はそのBatchだけに保持する。別ブラウザ・端末の消費やサーバー側残時間は観測できないため、
+毎回厳密にまる読み入口を確認し、利用できない場合はそこで停止する。
+期限に達した巻は通常の `quota_time_budget` として確定済み画像を保存し、次の巻に進まない。
 
 BookWalker quota candidateは、実readerを開く前に `quota_started_at` を
 永続化する。以後のcrawl / packagingが失敗しても同じwindow内では自動refundせず、
@@ -2720,7 +2723,7 @@ DiscoveryResultのoptional `error` は捕捉した `DiscoveryIncompleteError` �
 - run開始前からquota/ownedだった既知sourceをstable boundaryとしてincremental停止できる
 - quota/ownedをtrial/unknown観測だけでdowngradeしない
 - same external_id / different discovery_key conflictを黙って上書きしない
-- BookWalker Policyは05:00 JST区切りでlocal quota 1冊/日を選択する
+- BookWalker Policyは05:00 JST区切りで最初のlocal quota 1冊を選択し、同じBatch内の正常完了後は残り閲覧時間で続行する
 - quota attemptはcrawl前に記録し、失敗しても同windowで自動再試行しない
 - BookWalkerで `access_granted_until` をdirect根拠にしない
 - `quota` strategyはまる読み10分以外をclickしない
@@ -3211,7 +3214,7 @@ See [GUI scheduler operation](GUI_README.md#スケジュール実行とプリセ
 - 複数site parallel batch
 - 自動購入
 - CAPTCHA / MFA回避
-- BookWalkerの10分を秒単位で使い切る複数冊最適化
+- BookWalkerのサーバー残時間の計測、別Batchへの残秒数の引継ぎ
 - BookWalkerの途中停止巻を翌日同じrunへresumeする機能
 
 

@@ -237,6 +237,9 @@ It:
 - is also applied once before the single fresh-page normal Batch retry; this
   is a separate acquisition attempt, with no duplicate inter-candidate sleep.
 
+Sequential BookWalker quota continuations use the same inter-candidate delay.
+The delay occurs after reader close, outside the site's local reader budget.
+
 Explicit deferred grant-only runs and normal Batch deferred grant phases sequence
 their resolver and entry by Work,
 retaining the same Page/adapter/guard from snapshot through confirmed entry.

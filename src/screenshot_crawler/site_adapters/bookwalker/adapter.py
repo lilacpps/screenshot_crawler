@@ -7462,7 +7462,7 @@ class BookWalkerAdapter(SiteAdapter):
         deadline = time.monotonic() + self.page_change_timeout_ms / 1000
         redraw_started = False
         live_layout = None
-        saved_spread = None
+        saved_group = None
         repaint_retry = None
         for attempt in range(9):
             if repaint_retry is None:
@@ -7472,28 +7472,28 @@ class BookWalkerAdapter(SiteAdapter):
                     async with asyncio.timeout_at(deadline):
                         actual = await self.get_resume_checkpoint(page)
                 except TimeoutError as exc:
-                    raise ResumeError("BookWalker resume native spread redraw retry timed out") from exc
+                    raise ResumeError("BookWalker resume native boundary redraw retry timed out") from exc
             if (not self._content_ids_match(actual["cid"], expected.get("cid"))
                 or actual["total"] != expected.get("total")):
                 raise ResumeError("BookWalker resume book/total/layout changed")
             if live_layout is None:
                 live_layout = actual["layout"]
                 if live_layout != expected.get("layout"):
-                    saved_spread = self._saved_native_spread()
+                    saved_group = self._saved_native_resume_group()
             elif actual["layout"] != live_layout:
                 raise ResumeError("BookWalker resume layout changed during position restore")
             target = expected.get("current")
             if type(target) is not int or not 1 <= target <= actual["total"]:
                 raise ResumeError("Invalid saved BookWalker position")
             if actual["current"] == target and redraw_started:
-                if saved_spread is None:
+                if saved_group is None:
                     return
                 if repaint_retry is None:
                     # The first comparison and any repaint recovery share one deadline.
                     deadline = time.monotonic() + self.page_change_timeout_ms / 1000
                 try:
-                    verified = await self._verify_resume_spread(
-                        page, actual, saved_spread, deadline=deadline,
+                    verified = await self._verify_resume_native_group(
+                        page, actual, saved_group, deadline=deadline,
                         allow_repaint_retry=repaint_retry is None and attempt <= 6,
                     )
                 finally:
@@ -7513,7 +7513,7 @@ class BookWalkerAdapter(SiteAdapter):
             except TimeoutError as exc:
                 if repaint_retry is None:
                     raise
-                raise ResumeError("BookWalker resume native spread redraw retry timed out") from exc
+                raise ResumeError("BookWalker resume native boundary redraw retry timed out") from exc
             redraw_started = True
         raise ResumeError("BookWalker resume position could not be restored within its bound")
 
@@ -7554,7 +7554,7 @@ class BookWalkerAdapter(SiteAdapter):
         "native_lossless_webp", "native_png",
     })
 
-    def _saved_native_spread(self) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _saved_native_resume_group(self) -> tuple[dict[str, Any], ...]:
         from screenshot_crawler.core.resume import ResumeError
 
         if self.capture_mode != "native":
@@ -7562,19 +7562,18 @@ class BookWalkerAdapter(SiteAdapter):
         store = self._capture_session.store
         group = store.manifest["capture_groups"][-1]
         parts = store.pages[group["start"] - 1:group["end"]]
-        if len(parts) != 2 or any(
+        if len(parts) not in (1, 2) or any(
             (part.get("metadata", {}).get("bookwalker_capture") or {}).get("returned_path")
             not in self._NATIVE_RESUME_PATHS
             for part in parts
         ):
-            raise ResumeError("BookWalker resume layout changed without a saved native spread")
-        first, second = (part["fingerprint"] for part in parts)
-        if first == second or any(
+            raise ResumeError("BookWalker resume layout changed without a saved native capture group")
+        if any(
             sum(row["fingerprint"] == digest for row in store.pages) != 1
-            for digest in (first, second)
+            for digest in (part["fingerprint"] for part in parts)
         ):
-            raise ResumeError("BookWalker resume saved spread fingerprints are ambiguous")
-        return parts[0], parts[1]
+            raise ResumeError("BookWalker resume saved native fingerprints are ambiguous")
+        return tuple(parts)
 
     @staticmethod
     def _decode_resume_rgba(image: CaptureResult) -> bytes:
@@ -7610,7 +7609,7 @@ class BookWalkerAdapter(SiteAdapter):
             raise ResumeError("BookWalker resume native image could not be decoded") from exc
 
     def _verify_resume_pixels(
-        self, saved: tuple[dict[str, Any], dict[str, Any]], captures: tuple[CaptureResult, ...],
+        self, saved: tuple[dict[str, Any], ...], captures: tuple[CaptureResult, ...],
         debug: dict[str, Any],
     ) -> None:
         from screenshot_crawler.core.resume import ResumeError, plain_path
@@ -7624,7 +7623,7 @@ class BookWalkerAdapter(SiteAdapter):
             debug["parts"].append(part_debug)
             width, height = row.get("width"), row.get("height")
             if (width, height) != (captured.width, captured.height):
-                raise ResumeError(f"BookWalker resume native spread dimensions differ (part={part})")
+                raise ResumeError(f"BookWalker resume native dimensions differ (part={part})")
             try:
                 path = plain_path(self._capture_session.directory / row["file"])
                 with path.open("rb") as artifact:
@@ -7639,19 +7638,22 @@ class BookWalkerAdapter(SiteAdapter):
                 CaptureResult(data, width, height, row.get("mime_type", ""))
             )
             if self._decode_resume_rgba(captured) != expected:
-                raise ResumeError(f"BookWalker resume native spread pixels differ (part={part})")
+                raise ResumeError(f"BookWalker resume native pixels differ (part={part})")
             part_debug["match"] = True
             matched_pages.append((width, height, fingerprint_bytes(expected)))
-        if matched_pages[0] == matched_pages[1]:
+        if len(matched_pages) == 2 and matched_pages[0] == matched_pages[1]:
             raise ResumeError("BookWalker resume decoded spread parts are ambiguous")
 
-    async def _verify_resume_spread(
-        self, page: Page, boundary: dict[str, Any], saved: tuple[dict[str, Any], dict[str, Any]],
+    async def _verify_resume_native_group(
+        self, page: Page, boundary: dict[str, Any], saved: tuple[dict[str, Any], ...],
         *, deadline: float | None = None, allow_repaint_retry: bool = False,
     ) -> bool:
         from screenshot_crawler.core.resume import ResumeError
 
-        debug: dict[str, Any] = {"current": boundary["current"], "layout": boundary["layout"]}
+        debug: dict[str, Any] = {
+            "current": boundary["current"], "layout": boundary["layout"],
+            "saved_part_count": len(saved),
+        }
         expected = (boundary["cid"].casefold(), boundary["current"], boundary["total"],
                     *boundary["layout"])
         if deadline is None:
@@ -7662,12 +7664,16 @@ class BookWalkerAdapter(SiteAdapter):
                 before = self._initial_frame_join_key(observed)
                 if (before is None or before[:3] + before[5:9] != expected
                     or observed["signature"][1] <= 0):
-                    raise ResumeError("BookWalker resume native spread boundary changed before capture")
+                    raise ResumeError("BookWalker resume native boundary changed before capture")
                 captures = await self.capture_page(page)
                 path = self._capture_debug["bookwalker_capture"].get("returned_path")
                 debug["returned_path"] = path
-                if captures is None or len(captures) != 2 or path not in self._NATIVE_RESUME_PATHS:
-                    raise ResumeError("BookWalker resume requires a fresh two-part native spread")
+                debug["captured_part_count"] = len(captures) if captures is not None else 0
+                if captures is None or path not in self._NATIVE_RESUME_PATHS:
+                    raise ResumeError("BookWalker resume requires a fresh native capture group")
+                # Advancing skips the whole display. Every part must already be saved.
+                if len(captures) != len(saved):
+                    raise ResumeError("BookWalker resume native capture part count changed")
                 if tuple(fingerprint_bytes(part.data) for part in captures) == tuple(
                     row["fingerprint"] for row in saved
                 ):
@@ -7695,13 +7701,13 @@ class BookWalkerAdapter(SiteAdapter):
                             return False
                     else:
                         debug["changed_fields"] = ["frame_unavailable"]
-                    raise ResumeError("BookWalker resume native spread boundary changed during capture")
+                    raise ResumeError("BookWalker resume native boundary changed during capture")
                 self._resume_boundary_frame = after
                 debug["result"] = "verified"
                 return True
         except (CaptureUnavailableError, PageChangeTimeoutError, UnknownPageStateError,
                 PlaywrightError, TimeoutError) as exc:
-            raise ResumeError("BookWalker resume native spread verification unavailable") from exc
+            raise ResumeError("BookWalker resume native boundary verification unavailable") from exc
         finally:
             debug.setdefault("result", "failed")
             self._capture_debug["bookwalker_resume_boundary"] = debug
@@ -12372,7 +12378,7 @@ class BookWalkerAdapter(SiteAdapter):
             from screenshot_crawler.core.resume import ResumeError
 
             self._capture_debug["bookwalker_resume_boundary"]["result"] = "changed_before_advance"
-            raise ResumeError("BookWalker resume native spread boundary changed before advance")
+            raise ResumeError("BookWalker resume native boundary changed before advance")
 
     async def _check_resume_successor(self, page: Page) -> None:
         boundary = self._resume_boundary_frame

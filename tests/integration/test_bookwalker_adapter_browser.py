@@ -267,15 +267,18 @@ async def test_bookwalker_entry_only_does_not_rewind_reader_position(
     (restored, paint_delay, None)
     for restored in (2, 4, 6) for paint_delay in (40, 2300)
 ] + [
+    (4, 40, "single_identical"),
+] + [
     (6, 40, variation)
     for variation in (
-        "identical", "cross_codec", "one_changed", "reversed", "dimensions", "single",
+        "identical", "cross_codec", "one_changed", "reversed", "dimensions", "spread_to_single",
+        "single_identical", "single_cross_codec", "single_changed", "single_to_spread",
         "rendered", "repaint_once", "replacement_once", "repaint_again", "repaint_then_differs",
         "layout_during_capture", "position_during_capture", "signature_only",
         "late_repaint", "backward", "successor_resize",
     )
 ])
-async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
+async def test_resume_rejoins_saved_group_without_home_and_waits_for_redraw(
     browser_page: Page, tmp_path: Path, restored: int, paint_delay: int, layout_change: str | None,
 ) -> None:
     async def fulfill(route):
@@ -314,7 +317,8 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
         Image.new("RGB", (4, 3), color).save(data, "JPEG")
         return CaptureResult(data.getvalue(), 4, 3, "image/jpeg", ".jpg")
 
-    expected = (jpeg("red"), jpeg("blue"))
+    spread = (jpeg("red"), jpeg("blue"))
+    expected = spread[:1] if layout_change and layout_change.startswith("single_") else spread
     saved_rows = []
     for index, part in enumerate(expected):
         name = f"page-{index + 1:04d}.jpg"
@@ -329,7 +333,7 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
         checkpoint=checkpoint,
         directory=tmp_path,
         store=SimpleNamespace(
-            manifest={"capture_groups": [{"start": 1, "end": 2}]},
+            manifest={"capture_groups": [{"start": 1, "end": len(expected)}]},
             pages=saved_rows,
         ),
     )
@@ -341,13 +345,13 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
         captures_seen.append(True)
         debug = adapter._capture_debug["bookwalker_capture"]
         debug["returned_path"] = "rendered_canvas" if layout_change == "rendered" else "reconstructed_jpeg"
-        if layout_change in {"cross_codec", "one_changed", "dimensions"}:
+        if layout_change in {"cross_codec", "one_changed", "dimensions", "single_cross_codec", "single_changed"}:
             debug["returned_path"] = "native_lossless_webp"
             webp = []
             for index, part in enumerate(expected):
                 with Image.open(io.BytesIO(part.data)) as encoded:
                     image = encoded.convert("RGBA")
-                if index == 1 and layout_change == "one_changed":
+                if (index, layout_change) in {(1, "one_changed"), (0, "single_changed")}:
                     pixel = image.getpixel((0, 0))
                     image.putpixel((0, 0), (pixel[0] ^ 1, *pixel[1:]))
                 if index == 1 and layout_change == "dimensions":
@@ -358,8 +362,10 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
             return tuple(webp)
         if layout_change == "reversed":
             return expected[::-1]
-        if layout_change == "single":
+        if layout_change == "spread_to_single":
             return expected[:1]
+        if layout_change == "single_to_spread":
+            return spread
         if layout_change == "repaint_again" or (
             layout_change in {"repaint_once", "repaint_then_differs"} and len(captures_seen) == 1
         ):
@@ -380,11 +386,14 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
 
     adapter.capture_page = capture_boundary
     expected_error = {
-        "one_changed": r"spread pixels differ \(part=2\)", "reversed": r"spread pixels differ \(part=1\)",
-        "dimensions": r"spread dimensions differ \(part=2\)",
-        "single": "two-part native spread", "rendered": "two-part native spread",
+        "one_changed": r"native pixels differ \(part=2\)", "reversed": r"native pixels differ \(part=1\)",
+        "dimensions": r"native dimensions differ \(part=2\)",
+        "spread_to_single": "native capture part count changed",
+        "single_to_spread": "native capture part count changed",
+        "single_changed": r"native pixels differ \(part=1\)",
+        "rendered": "requires a fresh native capture group",
         "repaint_again": "changed during capture",
-        "repaint_then_differs": r"spread pixels differ \(part=2\)",
+        "repaint_then_differs": r"native pixels differ \(part=2\)",
         "layout_during_capture": "changed during capture",
         "position_during_capture": "changed during capture",
         "signature_only": "changed during capture",
@@ -392,12 +401,18 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
     retried = layout_change in {
         "repaint_once", "replacement_once", "repaint_again", "repaint_then_differs",
     }
-    restoration_keys = ["ArrowRight", "ArrowRight", "ArrowLeft"] if retried else ["ArrowRight"]
+    restoration_keys = ["ArrowRight", "ArrowLeft"] if restored == 4 else ["ArrowRight"]
+    if retried:
+        restoration_keys.extend(["ArrowRight", "ArrowLeft"])
     if expected_error is not None:
         with pytest.raises(ResumeError, match=expected_error):
             await adapter._restore_capture_position(browser_page)
         assert len(captures_seen) == (2 if retried else 1)
         assert await browser_page.evaluate("window.__keys") == restoration_keys
+        if layout_change in {"single_to_spread", "spread_to_single"}:
+            boundary_debug = adapter._capture_debug["bookwalker_resume_boundary"]
+            assert boundary_debug["saved_part_count"] == len(expected)
+            assert boundary_debug["captured_part_count"] == 3 - len(expected)
         return
 
     await adapter._restore_capture_position(browser_page)
@@ -406,10 +421,13 @@ async def test_resume_rejoins_saved_spread_without_home_and_waits_for_redraw(
     assert "Home" not in await browser_page.evaluate("window.__keys")
     assert await browser_page.evaluate("Array.from(document.querySelector('canvas').getContext('2d').getImageData(0,0,1,1).data)") == [80,40,70,255]
     assert len(captures_seen) == (2 if retried else int(layout_change is not None))
-    if layout_change in {"identical", "cross_codec", "repaint_once", "replacement_once"}:
+    if layout_change in {
+        "identical", "cross_codec", "single_identical", "single_cross_codec", "repaint_once", "replacement_once",
+    }:
         boundary_debug = adapter._capture_debug["bookwalker_resume_boundary"]
+        assert boundary_debug["saved_part_count"] == boundary_debug["captured_part_count"] == len(expected)
         assert boundary_debug["comparison"] == (
-            "decoded_rgba" if layout_change == "cross_codec" else "file_sha256"
+            "decoded_rgba" if layout_change in {"cross_codec", "single_cross_codec"} else "file_sha256"
         )
         if retried:
             assert boundary_debug["repaint_retry"]["result"] == "redraw_retry"

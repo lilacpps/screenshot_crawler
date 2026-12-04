@@ -6,7 +6,7 @@ import io
 import json
 import sqlite3
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -62,14 +62,14 @@ def new_session(tmp_path, *, seconds=590):
     )
 
 
-def seed(session, *, count=2):
+def seed(session, *, count=2, first_color="red"):
     start = len(session.store.pages) + 1
     cid = session.binding.get("cid", "cid")
     identity = ContentIdentity(page_id="1/3", page_number=1, source_id=cid)
     pages, fingerprints = [], []
     for part in range(count):
         name = Path(f"page-{start + part:04d}.png")
-        data = png("red" if part == 0 else "blue")
+        data = png(first_color if part == 0 else "blue")
         (session.directory / name).write_bytes(data)
         pages.append(
             CapturedPage(
@@ -260,17 +260,25 @@ def test_budget_starts_once_and_uses_monotonic_clock(tmp_path):
     clock = [1000.0]
     session.clock = lambda: clock[0]
     assert session.started_at is None and session.seconds == 590
+    session.mark_reader_closed()
+    assert session.reader_elapsed_seconds is None
     session.start()
     clock[0] += 60
     session.start()
     assert session.started_at == 1000
+    session.mark_reader_closed()
+    clock[0] += 300
+    session.mark_reader_closed()
+    assert session.reader_elapsed_seconds == 60
 
 
-def catalog_fixture(tmp_path, *, two=False):
+def catalog_fixture(tmp_path, *, count=1, separate_last_work=False):
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     work = catalog.create_work(WorkInput(work_key="book", title="Synthetic", genre="test"))
     rows = []
-    for order in range(1, 3 if two else 2):
+    for order in range(1, count + 1):
+        if separate_last_work and order == count:
+            work = catalog.create_work(WorkInput(work_key="other-book", title="Other", genre="test"))
         item = catalog.create_item(
             ItemInput(order_key=str(order), order_label=str(order)), work_id=work.id
         )
@@ -321,7 +329,7 @@ def test_marker_deletion_starts_new_session_without_refund_or_old_output_deletio
 
 
 def test_planner_prioritizes_partial_before_site_quota_allocation_and_is_readonly(tmp_path):
-    catalog, rows, _, _, manager, planner = catalog_fixture(tmp_path, two=True)
+    catalog, rows, _, _, manager, planner = catalog_fixture(tmp_path, count=2)
     _, source, target = rows[1]
     session = manager.create(source, target, NOW)
     seed(session)
@@ -432,7 +440,7 @@ def test_known_uncommitted_session_is_abandoned_but_old_data_and_quota_are_kept(
 
 
 def test_disabled_partial_does_not_take_quota_from_selected_enabled_source(tmp_path):
-    catalog, rows, _, _, manager, planner = catalog_fixture(tmp_path, two=True)
+    catalog, rows, _, _, manager, planner = catalog_fixture(tmp_path, count=2)
     _, source, target = rows[1]
     session = manager.create(source, target, NOW)
     seed(session)
@@ -622,10 +630,15 @@ async def test_bookwalker_resume_refuses_changed_book_or_layout_before_moving(fi
         await adapter._restore_capture_position(object())
 
 
-@pytest.mark.parametrize("saved_case", ["native", "rendered", "single", "duplicate"])
-def test_bookwalker_layout_change_requires_an_unambiguous_saved_native_spread(tmp_path, saved_case):
+@pytest.mark.parametrize("saved_case", ["native", "single", "rendered", "duplicate", "single_duplicate"])
+def test_bookwalker_layout_change_requires_an_unambiguous_saved_native_group(tmp_path, saved_case):
     session = new_session(tmp_path)
-    seed(session, count=1 if saved_case == "single" else 2)
+    if saved_case in {"single", "single_duplicate"}:
+        # A native spread precedes the singleton in the affected manifest.
+        seed(session)
+        seed(session, count=1, first_color="green" if saved_case == "single" else "red")
+    else:
+        seed(session)
     for part in session.store.pages:
         part["metadata"]["bookwalker_capture"] = {
             "returned_path": "rendered_canvas" if saved_case == "rendered" else "native_png",
@@ -636,12 +649,13 @@ def test_bookwalker_layout_change_requires_an_unambiguous_saved_native_spread(tm
     adapter.capture_mode = "native"
     adapter._capture_session = session
 
-    if saved_case == "native":
-        assert adapter._saved_native_spread() == tuple(session.store.pages)
+    if saved_case in {"native", "single"}:
+        count = 1 if saved_case == "single" else 2
+        assert adapter._saved_native_resume_group() == tuple(session.store.pages[-count:])
     else:
-        error = "ambiguous" if saved_case == "duplicate" else "without a saved native spread"
+        error = "without a saved native capture group" if saved_case == "rendered" else "ambiguous"
         with pytest.raises(ResumeError, match=error):
-            adapter._saved_native_spread()
+            adapter._saved_native_resume_group()
 
 
 @pytest.mark.parametrize("fault", ["changed_file", "same_pixels", "orientation", "broken"])
@@ -717,6 +731,139 @@ async def test_cli_local_completion_does_not_connect_to_chrome(tmp_path, monkeyp
     )
     await cli._run_batch_run(args)
     assert catalog.get_item(source.item_id).status == "completed"
+
+
+@pytest.mark.parametrize(
+    "case", ["complete", "limit", "selected_keys", "spent", "timeout", "unavailable", "window_changed"],
+)
+async def test_cli_bookwalker_continues_only_with_same_batch_reader_time(tmp_path, monkeypatch, case):
+    from screenshot_crawler import cli
+    from screenshot_crawler.batch import executor as executor_module
+    from screenshot_crawler.batch import planner as planner_module
+
+    catalog, rows, watchlist, _, manager, planner = catalog_fixture(
+        tmp_path, count=3, separate_last_work=case == "selected_keys"
+    )
+    wall_time = NOW
+    clock = 0.0
+    pages = []
+    budgets = []
+    timeout_ready = asyncio.Event()
+    monkeypatch.setattr(planner_module, "now_jst", lambda: wall_time)
+    monkeypatch.setattr(executor_module, "now_jst", lambda: wall_time)
+
+    class TimedPage(Page):
+        reader_seconds = 0
+
+        async def close(self):
+            nonlocal clock
+            if not self.closed:
+                clock += self.reader_seconds
+            await super().close()
+
+    class TimedAdapter(Adapter):
+        async def initialize(self, page):
+            assert all(previous.closed for previous in pages[:-1])
+            self.session.clock = lambda: clock
+            budgets.append(self.session.seconds)
+            if case == "unavailable" and len(budgets) == 2:
+                raise LookupError("no matching まる読み10分 control")
+            page.reader_seconds = (590 if case == "spent" else 240) if len(budgets) == 1 else 100
+            await super().initialize(page)
+
+        async def get_content_identity(self, page):
+            return replace(await super().get_content_identity(page), source_id=self.session.binding["cid"])
+
+        async def get_content_context(self, page):
+            return ContentContext(content_id=self.session.binding["cid"])
+
+        async def get_resume_checkpoint(self, page):
+            return {**await super().get_resume_checkpoint(page), "cid": self.session.binding["cid"]}
+
+        async def wait_for_change(self, page, previous_identity):
+            if case == "timeout" and len(budgets) == 2:
+                timeout_ready.set()
+                await asyncio.Future()
+
+    original_wait = CaptureSession.wait_for_budget
+
+    async def wait_for_budget(session):
+        if case == "timeout" and session.seconds == 350:
+            await timeout_ready.wait()
+        else:
+            await original_wait(session)
+
+    def package(*args, **kwargs):
+        nonlocal clock, wall_time
+        assert pages[-1].closed
+        clock += 500  # Packaging takes longer than the remaining reader time.
+        if case == "window_changed":
+            wall_time = NOW + timedelta(days=1)
+        return package_crawl_output(*args, **kwargs)
+
+    class Browser:
+        async def new_page(self):
+            page = TimedPage()
+            pages.append(page)
+            return page
+
+        async def close_page(self, page):
+            await page.close()
+
+        async def close(self):
+            assert all(page.closed for page in pages)
+
+    async def connect(endpoint):
+        return Browser()
+
+    adapters = AdapterRegistry()
+    adapters.register("bookwalker", TimedAdapter)
+    settings = tmp_path / "crawler.yaml"
+    settings.write_text("sites:\n  bookwalker:\n    page_turn_delay_ms: 0\n    inter_candidate_delay_ms: 0\n")
+    monkeypatch.setattr(cli.BrowserSession, "connect", connect)
+    monkeypatch.setattr(cli, "_batch_adapter_registry", lambda values: adapters)
+    monkeypatch.setattr(cli, "BatchExecutor", lambda *a, **kw: BatchExecutor(*a, **kw, package_function=package))
+    monkeypatch.setattr(CaptureSession, "wait_for_budget", wait_for_budget)
+    args = cli._parser().parse_args([
+        "batch", "run", "--site", "bookwalker", "--catalog", str(catalog.path),
+        "--watchlist", str(watchlist.path), "--output-root", str(tmp_path / "batch"),
+        "--library-dir", str(tmp_path / "Books"), "--env-file", str(tmp_path / "missing.env"),
+        "--crawler-config", str(settings),
+    ])
+    args.metrics_root = tmp_path / "metrics"
+    if case == "limit":
+        args.limit = 2
+    if case == "selected_keys":
+        args.selected_keys = [catalog.get_source(rows[0][1].id).discovery_key]
+    if case in {"timeout", "unavailable"}:
+        with pytest.raises(CandidateExecutionError, match="time budget reached|no matching"):
+            await cli._run_batch_run(args)
+    else:
+        await cli._run_batch_run(args)
+
+    assert budgets == {
+        "complete": [590, 350, 250], "limit": [590, 350], "selected_keys": [590, 350],
+        "spent": [590], "timeout": [590, 350],
+        "unavailable": [590, 350], "window_changed": [590],
+    }[case]
+    completed_count = {"complete": 3, "limit": 2, "selected_keys": 2}.get(case, 1)
+    assert [catalog.get_item(item.id).status for item, _, _ in rows] == [
+        "completed" if index < completed_count else "pending" for index in range(3)
+    ]
+    assert [catalog.get_source(source.id).quota_started_at is not None for _, source, _ in rows] == [
+        index < len(budgets) for index in range(3)
+    ]
+    assert planner.plan(site="bookwalker", now=NOW).quota_available == 0
+    if case == "timeout":
+        _, source, target = rows[1]
+        saved = manager.load(source, target)
+        assert saved.terminal is None and len(saved.saved_pages()) == 1
+    metrics_file = next(args.metrics_root.glob("*.jsonl"))
+    metrics = [json.loads(line) for line in metrics_file.read_text(encoding="utf-8").splitlines()]
+    skipped_items = {row.get("item_id") for row in metrics if row.get("result") == "skipped"}
+    assert skipped_items == (
+        set() if case == "selected_keys" else {item.id for item, _, _ in rows[len(budgets):]}
+    )
 
 
 async def test_timer_cancels_inflight_adapter_operation_without_leaking_task(tmp_path):

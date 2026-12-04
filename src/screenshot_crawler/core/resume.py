@@ -144,6 +144,7 @@ class CaptureSession:
         self.owned_test = owned_test
         self.clock = clock
         self.started_at: float | None = None
+        self.reader_closed_at: float | None = None
         self._started = asyncio.Event()
         manifest = read_session_manifest(self.directory, session_id, binding) if existing else None
         if manifest is not None and (
@@ -199,6 +200,17 @@ class CaptureSession:
         if self.started_at is None:
             self.started_at = self.clock()
             self._started.set()
+
+    def mark_reader_closed(self) -> None:
+        if self.started_at is not None and self.reader_closed_at is None:
+            self.reader_closed_at = self.clock()
+
+    @property
+    def reader_elapsed_seconds(self) -> float | None:
+        if self.started_at is None or self.reader_closed_at is None:
+            return None
+        elapsed = self.reader_closed_at - self.started_at
+        return elapsed if math.isfinite(elapsed) and elapsed > 0 else None
 
     async def wait_for_budget(self) -> None:
         await self._started.wait()

@@ -97,38 +97,49 @@ work/listing GET only. Evidence: coverage-followup-other-four-live.json.
 
 共通Runner / Browser Session / output / packagingの詳細は `note/00_core.md` を参照。
 
-最終同期: 2026-11-27
+最終同期: 2026-12-04
 
-## 表示寸法が異なる場合の見開き再開（2026-11-27）
+## 表示寸法が異なる場合の単ページ・見開き再開（2026-12-04）
+
+Source 1906の保存境界は273/349。保存時のlayoutは `[1920,945,1920,945]` で、
+native captureの描画領域は1つ、最後の確定groupは再構成JPEG 1枚だった。
+2026-12-04 05:36の再開では同一CID・位置・総数で安定し、layoutは
+`[2861,1415,1907,943]` だった。旧実装は境界に2枚を求めたため、再取得前に停止した。
 
 Source 1911の最後の確定表示は362/370（再構成JPEG 2枚、各960x1280）。
 保存時のlayoutは `[1904,985,1904,985]`。05:11の再開は同一CID・総数370、
 363/370で安定したが `[1905,944,1905,944]` となり、以前の寸法完全一致で停止した。
 保存済み362枚のうち、境界の各画像のSHA-256は互いに異なり、それぞれ1回だけ現れる。
 
-表示寸法が保存時と違う場合、最後の確定groupがsource-nativeの2枚であり、両画像の
-SHA-256が保存済みmanifest内で各1回だけ現れるものに限り位置復元を試す。新しい寸法を
+表示寸法が保存時と違う場合、最後の確定groupがsource-nativeの1枚または2枚であり、各画像の
+SHA-256が保存済みmanifest内で1回だけ現れるものに限り位置復元を試す。新しい寸法を
 復元中に固定し、同一CID・総数と実際のページ操作で確定済み位置を描き直す。通常の
-capture hookで取得した見開きはメモリ上で読み順のSHA-256を比較する。
+capture hookで表示全体を取得し、保存時と同じ枚数ならメモリ上で読み順のSHA-256を比較する。
 ファイルが異なる場合は保存ファイルを再度hash照合し、同じ寸法と復号後の全RGBAを
 読み順で比較する。Pillowで単一フレームJPEG/PNG/WebPをローカル復号し、最大16 MiB・
 800万画素／part、通常の向きと色解釈に限る。高精度PNGは照合対象外。
 RGBAに1画素でも差分がある場合や、同じRGBAの2枚で順序を区別できない場合は停止する。
-2枚が一致し、取得前後で同じframe keyの場合のみ先へ進む。照合後に同一CID・総数・位置・
+全画像が一致し、取得前後で同じframe keyの場合のみ先へ進む。照合後に同一CID・総数・位置・
 寸法でcanvas置換または描画version増加を観測した場合だけ、一致した旧結果を破棄し、
-隣接表示との往復で新しい描画を得て一度だけ2枚とも再照合する。往復は従来の最大8操作に
+隣接表示との往復で新しい描画を得て一度だけ全画像を再照合する。往復は従来の最大8操作に
 含め、初回照合からの14秒期限を共有する。最初の通常送りとその
 入力再試行の直前も同じframeを照合する。Coreの保存済みidentity照合を通し、次が本文なら
 同一CID・総数・新しい寸法でcounterが前進した表示から追記する。
 比較用画像は保存済みファイルやmanifestへ書き込まない。既存の14秒の照合上限と
 590秒の全体予算、quota・capture proof・保存単位を使う。CLI・設定・保存形式の追加はない。
 
-単ページ、rendered fallback、重複・RGBA差分・順序逆転、位置・寸法の変化、根拠のない
+保存時と再開時の取得枚数の相違、rendered fallback、重複・RGBA差分・順序逆転、位置・寸法の変化、根拠のない
 描画変化、再照合での描画変化、期限切れは停止する。
 表示寸法が一致する場合は既存の位置復元とframe joinを使う。
-照合後の診断は `adapter_debug.bookwalker_resume_boundary` に位置・寸法・返却経路・
+照合後の診断は `adapter_debug.bookwalker_resume_boundary` に位置・寸法・保存時と今回の枚数・返却経路・
 結果に加え、比較方式 `file_sha256` / `decoded_rgba` と後者のpart別形式・一致結果を記録する。
 描画変化時は変化した項目と描画versionを、再照合時は初回の結果も記録する。
+
+単ページ対応では、ローカルChromiumで片側1枚のネイティブJPEGを描き直して表示寸法変更後も
+一致すること、同じ画素の別codecでも照合できること、境界から次の表示に進むことを確認した。
+Source 1906の273枚は読み取り専用のmanifest検証に通り、最後の1枚は照合対象になった。
+関連Unit 466件、BookWalkerローカルChromium Integration 267件が通過し、skipは0件。
+Source 1906の実サイト再入場は未実施。
 
 06:12のSource 1911再開では362/370に戻り、再構成JPEG 2枚のSHA-256が保存2枚と
 読み順で一致した。比較後のframe joinで停止した。失敗後HTMLも362/370、内部・CSSとも
@@ -2176,13 +2187,14 @@ unavailableにできる。
 
 ### 20.4 BookWalker local quota policy
 
-実site quotaは1日合計10分だが、初期Batchでは時間残量を最適化しない。
+実site quotaは1日合計10分。通常のCLI/GUI Batch内では合計590秒を共有し、
+最初の巻から正常完了した場合だけ残り時間で次の対象を実行する。
 
 local safety policy:
 
 ```text
 window   = 05:00 JST ～ 翌05:00 JST
-capacity = 1 quota book
+initial capacity = 1 quota start
 scope    = BookWalker site-wide
 ```
 
@@ -2193,7 +2205,16 @@ BookWalkerではManga ONEのようなsource単位grantを仮定せず、
 `access_granted_until` をdirect判定へ使わない。初期仕様ではNULLのままとする。
 Batch Executorはgrantなしquota policyを許容し、`quota_started_at`のみをreader entry前に保存する。
 
-manual browserや別clientでの10分消費はCatalogから観測できない。
+別ブラウザや端末の消費はCatalogから観測できない。各冊でstrictまる読み入口を確認する。
+実測は押下直前から専用タブのcloseまでで、close後のZIP/Catalog処理と冊間待機は含めない。
+正常完了後、現在のwindowの予約と当該Batchの成功記録が一致する間だけ、残時間で次の1件を再計画する。
+選択・除外、途中巻の優先と`--limit`を適用する。残時間はメモリ内だけに保持し、新規設定は不要。
+実行前の計画は初回候補を表示する。2冊目以降の候補は実行中に再計画する。
+読み切れなかった巻は`quota_time_budget`で停止し、確定済み画像と再開ファイルを次回へ残す。
+人工readerで3冊の時間引継ぎ、ZIP化の時間除外、件数・選択範囲・05:00境界、期限途中保存を検証した。
+関連回帰はUnit 531件、ローカルChromium Integration 131件が通過した。追加の選択範囲ケースと
+ブラウザのcloseイベントまでの計時も個別に通過し、各実行のskipは0件。
+実サイトでの複数冊切替は未検証。
 
 local quotaを手動で1枠戻す運用には `scripts/restore_bookwalker_quota.py` を使う。
 reader entry失敗後の再実行と、取得成功後に残時間で次の冊を実行する場合は、
@@ -2211,7 +2232,7 @@ python scripts/restore_bookwalker_quota.py --apply
 `--apply`時も自動backupを作らず、Catalog job lock内で既存のtimestamp
 compare-and-set APIを使う。旧Source/CrawlRun指定・過去window解除・backup指定は廃止した。
 これはlocal予約の解除であり、BookWalkerサーバー側の残時間を増やすものではない。
-分数管理・残時間の取得/表示は未実装で、strict quota entryを維持する。
+残時間による続行時は、次の冊のローカル予算をログ表示する。サーバー側残時間の取得は行わない。
 通常のBatch Executorは引き続き同window内のautomatic refund/retryを行わない。
 
 BookWalker専用の診断・Probe・圧縮比較・timing分析12本は `poc/bookwalker/` に置く。
@@ -2285,11 +2306,11 @@ fail-safeを確認する。実サイトでのquota消費を伴うauto-login live
 ### 20.6 quota resumeと現在の非対象（2026-11-20同期）
 
 [quota resume runbook](../runbooks/bookwalker-resume/README.md) に従い、通常quota Batchで
-途中巻優先・自動resumeとまる読み押下から約590秒での専用reader終了に対応している。
+途中巻優先・自動resumeと、Batch合計590秒の残時間を上限とした専用reader終了に対応している。
 通常のdirect/auto、manual crawl、他site、grant-onlyには適用しない。
 まる読みcontrolのstrict選択後、click直前にmonotonic期限を開始する。
 再入場・読み込み・位置補正を含めて計測し、ZIP化／Catalog完了はPage close後に行う。
-local quotaのcapacity/reset/記録時点/自動refund禁止は20.4から変更しない。
+local quotaの初回枠・続行・reset・記録時点・自動refund禁止は20.4を参照。
 
 再開参照は `<Catalogファイル名>.resume/bookwalker/<CID>.json`。
 削除すれば旧出力を残して別の取得UUIDで最初から取り直し、quota履歴は戻さない。
@@ -2298,7 +2319,7 @@ local quotaのcapacity/reset/記録時点/自動refund禁止は20.4から変更�
 各attemptは新規CrawlRunで履歴を残す。実データと共通の永続化契約はCore note §15を参照。
 
 再開時はHomeを省き、保存済みcheckpointのCID/総数/layoutと、実際のcounterを照合する。
-layoutが異なる場合は上記のsource-native見開き照合を使う。
+layoutが異なる場合は上記のsource-native単ページ・見開き照合を使う。
 最大8回のArrowRight/ArrowLeftで保存済み表示へ戻し、必要なら隣接表示との往復で描き直す。
 counter変化だけでは通さず、操作後のcanvas identity/content versionとsignatureの変化、
 通常render readiness、連続したframe joinを確認する。そこから通常のgo_nextで未保存表示へ進む。

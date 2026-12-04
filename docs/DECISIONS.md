@@ -621,7 +621,7 @@ stable-state preservationを採用する。
 
 ---
 
-## D-031 BookWalker quota Batchは1日1冊・strict entryを採用する
+## D-031 BookWalker quota Batchの初回枠・残時間・strict entry
 
 ### 決定
 BookWalker公式の「まる読み10分」は1日合計10分、AM5:00 JST resetだが、
@@ -634,6 +634,11 @@ quota start = 最大1冊
 ```
 
 とする。
+
+2026-12-04更新。通常Batchの初回は上記の空き枠を要求する。途中巻の自動再開が実装済みになったため、
+同じBatchが確認した正常完了に限り、専用readerの実測滞在時間を合計590秒から引いて次の巻を処理する。
+タイマーと続行可否はBatchのメモリ内だけに保持する。Catalogの予約履歴とサイト側の利用条件を使い、
+通常の試し読みをquotaとして取り込まない。
 
 quota attemptはreaderを開く前に `quota_started_at` を記録し、crawl / packagingが
 失敗しても同window内ではrefundや自動再試行をしない。

@@ -2988,8 +2988,11 @@ CoreはCatalogやsite名による分岐を持たず、内部RunConfigの `captur
 - max_pagesは過去保存分を含む累計。seen capture keyも保存済みpartから復元する。
   site adapterが保存済み境界の位置・描き直しを確認し、Runnerはidentityを再確認して次へ進む。
 - sessionの単一monotonic期限はentry直前のadapter通知で開始し、同一attemptではリセットしない。
-  BookWalker integrationの既定590秒。期限ではadapter子taskもcancel/joinして専用Pageだけcloseする。
+  Runnerは専用Pageのcloseが成立した時刻も記録する。期限ではadapter子taskもcancel/joinして専用Pageだけcloseする。
   `quota_time_budget` は正常ENDやcompletedではなく、checkpointを保持した途中終了として記録する。
+- BookWalker通常Batchは、サイトのcapture session managerで合計590秒の予算を持つ。
+  ZIP/Catalog完了後、entryからcloseまでの実測秒数を差し引き、残っていれば同じ選択範囲・件数上限で次を再計画する。
+  別Batchや他サイトのquotaに予算は共有しない。
 - 継続不能な未確定出力／close失敗は、既知の実行中sessionを理由付きで無効化・参照解除する。
   読込み時の不明な破損・別bindingは停止。旧画像・履歴・quotaは消さない。
 - 正常終端をmanifestへ記録してPage close後にZIP化／Catalog finalizeする。
@@ -3378,7 +3381,7 @@ Manga ONE Policyはsite-wide local quotaを4枠、09:00/21:00 JSTのhalf-open wi
 
 CLIは `batch plan --site mangaone --catalog catalog.sqlite` と `batch run --site mangaone --catalog catalog.sqlite` を提供する。`batch plan`はread-onlyで、`batch run`はcandidateをsequentialに実行し、quota stateをCrawler開始直前に保存し、crawl + packaging成功後だけcompletedを更新する。`--limit N`は取得枠をN件に制限する。続行条件を満たす取得失敗は、そのItemを一話分の失敗として記録して後続へ進む。
 
-BookWalker Discoveryはseries listから商品URLを列挙し、商品ページのreader controlを観測してCatalogへ反映する。BookWalker Site Policyはsite-wide 1 quota / 05:00 JST half-open windowを評価し、`access_granted_until`をdirect判定に使わない。Batch Executorはquota candidateの`quota_started_at`をCrawler開始前に保存し、`access_granted_until=NULL`を許容する。同一window内の失敗はrefundせず、Executorの現在Catalog再検証で同一candidateをCrawlerへ再投入しない。Manga ONEの24時間grant挙動は維持する。実サイトquota clickは自動検証していない。
+BookWalker Discoveryはseries listから商品URLを列挙し、商品ページのreader controlを観測してCatalogへ反映する。BookWalker Site Policyは最初のquota開始にsite-wideの05:00 JST区切りの空き枠を要求し、通常Batch内で正常完了した場合のみ残り閲覧時間で次を選べる。Batch Executorは各quota candidateの`quota_started_at`をCrawler開始前に保存し、`access_granted_until=NULL`を許容する。同一window内の失敗はrefundせず、Executorの現在Catalog再検証で同一candidateをCrawlerへ再投入しない。Manga ONEの24時間grant挙動は維持する。
 
 BookWalkerのlocal枠を手動で1枠戻すには `scripts/restore_bookwalker_quota.py` を使う。
 失敗後の再実行と、成功後に残時間で次の冊を取得する場合は同じ操作とする。
@@ -3388,8 +3391,7 @@ no-op、複数予約は停止。自動backupは作らず、Catalog job lockと�
 compare-and-set APIで対象Sourceの `quota_started_at` / `access_granted_until` をNULL化する。
 CrawlRun、Item status、Artifact、access modeは保持する。旧 `--crawl-run-id` /
 `--source-id` / `--external-id` / `--allow-expired` / `--backup-dir` は廃止した。
-枠の累積やサーバー側残時間の復元・推定は行わない。Batchの自動refund禁止とstrict entryは
-維持し、Catalog schema、Planner/Executor、Core/Runnerのproduction codeは変更しない。
+枠の累積やサーバー側残時間の復元・推定は行わない。Batchの自動refund禁止とstrict entryは維持する。
 BookWalker専用調査scriptは `poc/bookwalker/`、関連Research testsは `tests/research/` へ移動した。
 通常運用は `scripts/README.md`、調査用途は `poc/bookwalker/README.md` を参照する。
 この変更のUnit/Research・CLI検証は完了したが、full suiteは変更範囲外のComicFUZ

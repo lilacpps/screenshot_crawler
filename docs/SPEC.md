@@ -658,19 +658,21 @@ metadata overrideはsource URLやmanifestの実URLを置換しない。
 通常BookWalker quota Batchで再開参照があれば検証して継続し、なければ新規取得する。
 専用CLIやrun-id入力は追加しない。再開参照の削除は次回の新規取得を意味し、quota履歴を戻さない。
 途中巻は選択／除外等を尊重してquota割当より前に優先する。
-まる読み押下直前から約590秒で専用readerを閉じ、ZIP化／Catalog完了はclose後に行う。
+通常Batchのまる読み閲覧は合計590秒を上限とし、各冊の押下直前から専用readerのcloseまでを計る。
+正常終端・close・ZIP化／Catalog完了が確認でき、時間が残れば同じBatchで次の対象を再計画する。
+ZIP化／Catalog完了・冊間待機は閲覧時間に含めない。CLIとGUIは同じ実行契約を使う。
 実サイト検証は購入済みreaderと短縮時間で同じ部品を用いる。通常のdirect/autoには適用しない。
 現行実装との区別・Phase進捗・実quota未検証の限界はrunbookに記録する。
 再開参照は `<Catalogファイル名>.resume/bookwalker/<CID>.json`、取得データはその配下の
-`data/<取得UUID>/` に保存する。見開き単位のmanifestと画像SHA-256を検証し、通常の
+`data/<取得UUID>/` に保存する。表示単位のmanifestと画像SHA-256を検証し、通常の
 非空directory拒否を、検証済みの取得IDによる継続と区別する。各attemptのCrawlRunは新規作成する。
 再開位置は最大8回の前後キー操作で保存済み境界へ戻し、描き直し・frame joinを確認してから
 次へ進む。期限終了は正常ENDではなく `quota_time_budget`、Itemはpendingのままとする。
-保存時から表示条件が変わった場合は、同じ本・総数・境界位置で安定した見開きを
-source-nativeで照合する。確定済み2枚と読み順どおりにファイルのSHA-256が一致するか、
-寸法と復号後の全RGBA画素が一致した場合に限り再開する。
+保存時から表示条件が変わった場合は、同じ本・総数・境界位置で安定した表示を
+source-nativeで照合する。確定済みの単ページまたは見開きと取得枚数が一致し、読み順どおりに
+ファイルのSHA-256が一致するか、寸法と復号後の全RGBA画素が一致した場合に限り再開する。
 照合中に同じ本・総数・位置・表示寸法でフレームの描き直しを観測した場合は、
-既存の操作上限と照合期限内で一度だけ境界へ戻り、見開きを新しく取得して照合し直せる。
+既存の操作上限と照合期限内で一度だけ境界へ戻り、表示全体を新しく取得して照合し直せる。
 照合用の画像は保存せず、次の表示から通常どおり追記する。
 終端確認済みのZIP/Catalog処理はreader接続なしで再試行する。
 
@@ -803,7 +805,7 @@ Patternは必須frameworkではなく補助部品。2サイト以上で実際に
 - active grant中は新規quotaを消費せず `access_strategy=direct` を選べる
 - 新規quota利用時は `access_strategy=quota` を選べる
 - Site Policyのquota rule自体をCrawlerへ渡さない
-- BookWalker Batchではlocal safety policyの既定を05:00 JST区切り1 quota bookとし、明示的な手動操作で当日のlocal枠を1枠戻せる。`quota`はまる読み10分、`direct`は購入済みreaderへstrict entryする
+- BookWalker Batchの最初のquota開始には05:00 JST区切りの空きlocal枠を要求し、通常Batch内で正常完了した場合は残り閲覧時間で継続できる。`quota`はまる読み10分、`direct`は購入済みreaderへstrict entryする
 - Catalog metadataをCrawlerへoptional overrideとして渡せる
 - Catalog管理runはCrawlRunへ成功/失敗履歴を残し、crawl + packaging + Artifact persistence成功時だけitemをcompletedへ更新する
 
@@ -883,7 +885,7 @@ existing Screenshot Crawler
 - Batchは今回の実行意図を `access_strategy=auto|direct|quota` としてCrawlerへ渡す
 - Phase 5Aの `batch plan` は `pending` itemだけを対象に、Catalogを変更せず候補を表示する
 - Manga ONE Policyのlocal quota modelは4枠、09:00/21:00 JST reset、24時間grantである
-- BookWalkerの採用local quota modelは05:00 JST reset、site-wideの既定1 quota bookである。失敗しても同window内で自動refund/retryしない。`restore_bookwalker_quota.py`で失敗後の再実行・残時間による次冊取得を区別せず、当日のlocal枠を明示的に1枠戻せる。枠の累積やサーバー側残時間の加算は行わない
+- BookWalkerのlocal quotaは05:00 JST区切りのsite-wide枠で、同じ通常Batch内の正常完了に限り残り時間を引き継ぐ。失敗後の自動refund/retryと別Batchへの残秒数引継ぎは行わない。`restore_bookwalker_quota.py`は当日の予約が1件の場合に限り、その予約を明示的に解除できる
 - BookWalkerのstrict `quota` はまる読み10分以外へfallbackせず、strict `direct` は初期実装で購入済みfull reader以外へfallbackしない
 - title/author/order/genreは既知ならCrawlerへ渡し、なければAdapter取得へfallbackする
 - 同じWorkで話ごとにsiteが異なることを許容し、cross-site Itemを自動mergeせずDiscovery時に重複候補warningだけを出す
