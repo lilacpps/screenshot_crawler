@@ -4,6 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 
+import screenshot_crawler.maintenance.bookwalker_quota as quota_repair
 import scripts.restore_bookwalker_quota as restore
 from screenshot_crawler.batch import BatchCandidate, BatchExecutionError, BatchExecutor
 from screenshot_crawler.catalog import (
@@ -210,7 +211,7 @@ async def test_manual_restore_allows_retry_or_next_book_but_not_automatic_retry(
     first_run = service.list_crawl_runs(source_id=first.source_id)[0]
     first_item = service.get_item(first.item_id)
 
-    monkeypatch.setattr(restore, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
     assert restore.main(["--catalog", str(service.path), "--apply"]) == 0
     assert service.get_crawl_run(first_run.id) == first_run
     assert service.get_item(first.item_id) == first_item

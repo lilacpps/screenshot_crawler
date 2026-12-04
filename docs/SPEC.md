@@ -885,7 +885,7 @@ existing Screenshot Crawler
 - Batchは今回の実行意図を `access_strategy=auto|direct|quota` としてCrawlerへ渡す
 - Phase 5Aの `batch plan` は `pending` itemだけを対象に、Catalogを変更せず候補を表示する
 - Manga ONE Policyのlocal quota modelは4枠、09:00/21:00 JST reset、24時間grantである
-- BookWalkerのlocal quotaは05:00 JST区切りのsite-wide枠で、同じ通常Batch内の正常完了に限り残り時間を引き継ぐ。失敗後の自動refund/retryと別Batchへの残秒数引継ぎは行わない。`restore_bookwalker_quota.py`は当日の予約が1件の場合に限り、その予約を明示的に解除できる
+- BookWalkerのlocal quotaは05:00 JST区切りのsite-wide枠で、同じ通常Batch内の正常完了に限り残り時間を引き継ぐ。失敗後の自動refund/retryと別Batchへの残秒数引継ぎは行わない。作品管理GUIの「BookWalker quota回復」または `restore_bookwalker_quota.py --apply` で、選択したCatalogの当日の予約が1件の場合に限り、その予約を明示的に解除できる
 - BookWalkerのstrict `quota` はまる読み10分以外へfallbackせず、strict `direct` は初期実装で購入済みfull reader以外へfallbackしない
 - title/author/order/genreは既知ならCrawlerへ渡し、なければAdapter取得へfallbackする
 - 同じWorkで話ごとにsiteが異なることを許容し、cross-site Itemを自動mergeせずDiscovery時に重複候補warningだけを出す

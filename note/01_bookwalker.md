@@ -2216,7 +2216,10 @@ Batch Executorはgrantなしquota policyを許容し、`quota_started_at`のみ�
 ブラウザのcloseイベントまでの計時も個別に通過し、各実行のskipは0件。
 実サイトでの複数冊切替は未検証。
 
-local quotaを手動で1枠戻す運用には `scripts/restore_bookwalker_quota.py` を使う。
+local quotaを手動で1枠戻すには作品管理GUIのCatalog欄で「BookWalker quota回復」を押し、
+対象Catalogを確認する。結果はダイアログに表示され、成功時と空き枠ありの場合は一覧を再読込する。
+実行中・終了未確認のGUIジョブや他プロセスのCatalog job lockがある場合は停止する。
+GUIと同じ処理をCLIの `scripts/restore_bookwalker_quota.py` からも利用できる。
 reader entry失敗後の再実行と、取得成功後に残時間で次の冊を実行する場合は、
 どちらも同じ操作とする。current 05:00 JST windowの予約1件を自動選択し、
 `quota_started_at` / `access_granted_until`をNULL化して次の1回を許可する。
@@ -2228,12 +2231,14 @@ python scripts/restore_bookwalker_quota.py
 python scripts/restore_bookwalker_quota.py --apply
 ```
 
-既定はdry-run。`--catalog`で対象DBを指定できる。存在しないDBは作らない。
-`--apply`時も自動backupを作らず、Catalog job lock内で既存のtimestamp
+CLIの既定はdry-run。`--catalog`で対象DBを指定できる。存在しないDBは作らない。
+適用時は自動backupを作らず、Catalog job lock内で既存のtimestamp
 compare-and-set APIを使う。旧Source/CrawlRun指定・過去window解除・backup指定は廃止した。
 これはlocal予約の解除であり、BookWalkerサーバー側の残時間を増やすものではない。
 残時間による続行時は、次の冊のローカル予算をログ表示する。サーバー側残時間の取得は行わない。
 通常のBatch Executorは引き続き同window内のautomatic refund/retryを行わない。
+GUIの回復、キャンセル、空き枠表示、複数予約時の停止は合成Catalogを使ったQt Integrationで確認した。
+GUIからの回復検証では実サイトへ接続せず、実運用のCatalogも更新していない。
 
 BookWalker専用の診断・Probe・圧縮比較・timing分析12本は `poc/bookwalker/` に置く。
 実行例と用途は `poc/bookwalker/README.md`、通常運用scriptの説明は

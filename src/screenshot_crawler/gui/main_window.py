@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 from dataclasses import asdict, replace
@@ -38,6 +39,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from screenshot_crawler.catalog import CatalogError, CatalogJobLockError
+from screenshot_crawler.maintenance.bookwalker_quota import restore_bookwalker_quota
 from screenshot_crawler.management.execution import (
     JobExecutionRequest,
     build_execution_request,
@@ -349,6 +352,11 @@ class MainWindow(QMainWindow):
         self.catalog_browse = QPushButton("参照")
         self.catalog_browse.clicked.connect(self._choose_catalog)
         paths.addWidget(self.catalog_browse)
+        self.bookwalker_quota_button = QPushButton("BookWalker quota回復")
+        self.bookwalker_quota_button.setObjectName("bookwalker_quota_button")
+        self.bookwalker_quota_button.setToolTip("選択中のCatalogでBookWalkerのローカル枠を1枠回復")
+        self.bookwalker_quota_button.clicked.connect(self._restore_bookwalker_quota)
+        paths.addWidget(self.bookwalker_quota_button)
         paths.addWidget(QLabel("Watchlist"))
         self.watchlist_edit = QLineEdit(self.watchlist_path)
         self.watchlist_edit.setReadOnly(True)
@@ -766,6 +774,16 @@ class MainWindow(QMainWindow):
         editor = getattr(self, "_registration_editor", None)
         return editor is not None and editor.isVisible()
 
+    def _active_job_block_reason(self, *, allow_active: bool = False) -> str:
+        controller = self._job_controller
+        if controller is not None and (
+            (controller.active_job_id is not None and not allow_active)
+            or getattr(controller, "orphaned_live_worker", False)
+            or getattr(controller, "supervision_error", False)
+        ):
+            return "実行中、または終了未確認のJobがあります"
+        return ""
+
     def _discovery_block_reason(self, *, allow_active: bool = False) -> str:
         if self._registration_open():
             return "URL登録の編集を完了または閉じてください"
@@ -778,13 +796,9 @@ class MainWindow(QMainWindow):
                 or Path(snapshot.watchlist_path).resolve() != Path(self.watchlist_path).resolve()
                 or Path(snapshot.catalog_path).resolve() != Path(self.catalog_path).resolve()):
             return "現在の入力ファイルを再読込してから変更してください"
-        controller = self._job_controller
-        if controller is not None and (
-            (controller.active_job_id is not None and not allow_active)
-            or getattr(controller, "orphaned_live_worker", False)
-            or getattr(controller, "supervision_error", False)
-        ):
-            return "実行中、または終了未確認のJobがあります"
+        job_reason = self._active_job_block_reason(allow_active=allow_active)
+        if job_reason:
+            return job_reason
         editor = getattr(self, "_watchlist_editor", None)
         if editor is not None and not getattr(editor, "_closed", False):
             if getattr(editor, "_dirty", False):
@@ -982,6 +996,39 @@ class MainWindow(QMainWindow):
                 return
             self.watchlist_path = path
             self.watchlist_edit.setText(path)
+
+    def _restore_bookwalker_quota(self) -> None:
+        title = self.bookwalker_quota_button.text()
+        reason = self._active_job_block_reason()
+        if reason:
+            QMessageBox.warning(self, title, reason)
+            return
+        path = Path(self.catalog_path).absolute()
+        answer = QMessageBox.question(
+            self,
+            title,
+            f"Catalog\n{path}\n\n"
+            "現在の05:00 JST区切りの予約を解除し、ローカル枠を1枠回復しますか？\n"
+            "BookWalkerでの閲覧にはサイト側の残り時間が必要です。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            reservation = restore_bookwalker_quota(path, apply=True)
+        except CatalogJobLockError:
+            QMessageBox.warning(self, title, "Catalogを使用中の処理が終了してから再実行してください。")
+            return
+        except (CatalogError, OSError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, title, f"ローカル枠を回復できませんでした。\n{exc}")
+            return
+        self.reload()
+        if reservation is None:
+            message = "ローカル枠はすでに1枠空いています。"
+        else:
+            message = "ローカル枠を1枠回復しました。"
+        QMessageBox.information(self, title, message)
 
     def _choose_runtime(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Runtime設定を選択", self.runtime_path, "YAML (*.yaml *.yml);;All files (*)")

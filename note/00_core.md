@@ -3383,9 +3383,12 @@ CLIは `batch plan --site mangaone --catalog catalog.sqlite` と `batch run --si
 
 BookWalker Discoveryはseries listから商品URLを列挙し、商品ページのreader controlを観測してCatalogへ反映する。BookWalker Site Policyは最初のquota開始にsite-wideの05:00 JST区切りの空き枠を要求し、通常Batch内で正常完了した場合のみ残り閲覧時間で次を選べる。Batch Executorは各quota candidateの`quota_started_at`をCrawler開始前に保存し、`access_granted_until=NULL`を許容する。同一window内の失敗はrefundせず、Executorの現在Catalog再検証で同一candidateをCrawlerへ再投入しない。Manga ONEの24時間grant挙動は維持する。
 
-BookWalkerのlocal枠を手動で1枠戻すには `scripts/restore_bookwalker_quota.py` を使う。
+BookWalkerのlocal枠を手動で1枠戻すには作品管理GUIのCatalog欄の「BookWalker quota回復」か
+`scripts/restore_bookwalker_quota.py` を使う。GUIは選択中のCatalogを確認ダイアログに表示し、
+適用結果を通知して一覧を再読込する。実行中・終了未確認のGUIジョブがある場合は停止する。
 失敗後の再実行と、成功後に残時間で次の冊を取得する場合は同じ操作とする。
-既定dry-run、`--apply`でcurrent 05:00 JST windowの予約1件を解除する。
+CLIは既定dry-runで、`--apply`で適用する。GUIとCLIは `maintenance/bookwalker_quota.py` を共有し、
+current 05:00 JST windowの予約1件を解除する。
 `--catalog`以外の対象選択は提供せず、過去windowは変更しない。既に空き枠がある場合は
 no-op、複数予約は停止。自動backupは作らず、Catalog job lockと既存のtimestamp
 compare-and-set APIで対象Sourceの `quota_started_at` / `access_granted_until` をNULL化する。
@@ -3394,9 +3397,8 @@ CrawlRun、Item status、Artifact、access modeは保持する。旧 `--crawl-ru
 枠の累積やサーバー側残時間の復元・推定は行わない。Batchの自動refund禁止とstrict entryは維持する。
 BookWalker専用調査scriptは `poc/bookwalker/`、関連Research testsは `tests/research/` へ移動した。
 通常運用は `scripts/README.md`、調査用途は `poc/bookwalker/README.md` を参照する。
-この変更のUnit/Research・CLI検証は完了したが、full suiteは変更範囲外のComicFUZ
-browser Integrationでtimeout/進行停止があり完走していない。検証範囲の詳細は
-`note/01_bookwalker.md` のlocal quota節を参照する。live quota操作は行っていない。
+GUIは合成Catalogを使ったローカルQt Integrationで検証した。検証範囲の詳細は
+`note/01_bookwalker.md` のlocal quota節を参照する。
 
 ### 22.3 Discovery framework（実装済み）
 

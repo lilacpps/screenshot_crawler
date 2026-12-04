@@ -778,11 +778,13 @@ Coreは単一readerの開始からcloseまでをmonotonic時計で計る。Batch
 - BookWalker `direct` strategyからtrial/maruyomi/subscriptionへfallbackしない
 - `batch plan` はCatalogのstatus/local/quota stateを変更しない
 
-BookWalkerの手動local quota復元は `scripts/restore_bookwalker_quota.py` が
-既存Catalog APIを使い、current windowの予約1件を解除する。失敗後の再実行と
+BookWalkerの手動local quota復元は作品管理GUIと `scripts/restore_bookwalker_quota.py` が
+`maintenance/bookwalker_quota.py` の同じ処理を呼び出す。既存Catalog APIを使って
+current windowの予約1件を解除する。失敗後の再実行と
 成功後の次冊取得を同じ操作で扱う。job lock内でtimestamp compare-and-setを行い、
 履歴・Item status・Artifactは保持する。毎回のbackup、追加許可の保存用schema、
-Core/Runnerへのsite固有分岐は追加しない。既定dry-run、空き枠はno-op、複数予約は停止。
+Core/Runnerへのsite固有分岐は追加しない。GUIは対象Catalogの確認後に適用し、一覧を再読込する。
+CLIは既定dry-run。空き枠はno-op、複数予約は停止。
 
 ## 15. 移行状態
 

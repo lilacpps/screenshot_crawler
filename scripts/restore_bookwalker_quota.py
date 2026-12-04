@@ -8,12 +8,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime
 from pathlib import Path
 
-from screenshot_crawler.catalog import CatalogError, CatalogJobLockError, CatalogService, now_jst
-from screenshot_crawler.catalog.models import Source
-from screenshot_crawler.site_policies.bookwalker import BookWalkerSitePolicy
+from screenshot_crawler.catalog import CatalogError, CatalogJobLockError
+from screenshot_crawler.maintenance.bookwalker_quota import restore_bookwalker_quota
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,51 +32,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _current_window_sources(catalog: CatalogService, now: datetime) -> list[Source]:
-    window_start, window_end = BookWalkerSitePolicy.quota_window(now)
-    candidates = []
-    for source in catalog.list_sources(site="bookwalker"):
-        if source.quota_started_at is None:
-            continue
-        try:
-            started = datetime.fromisoformat(source.quota_started_at)
-        except ValueError as exc:
-            raise CatalogError(f"Invalid quota_started_at for Source {source.id}") from exc
-        if started.tzinfo is None or started.utcoffset() is None:
-            raise CatalogError(f"Source {source.id}: quota_started_at must be timezone-aware")
-        if window_start <= started < window_end:
-            candidates.append(source)
-    return candidates
-
-
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if not args.catalog.is_file():
-        raise CatalogError(f"Catalog does not exist: {args.catalog}")
-    catalog = CatalogService(args.catalog)
-    with catalog.job_lock():
-        candidates = _current_window_sources(catalog, now_jst())
-        if not candidates:
-            print("BookWalker local quota is already available (1 slot); no changes.")
-            return 0
-        if len(candidates) != 1:
-            raise CatalogError(
-                "Multiple current-window BookWalker reservations found; "
-                "expected at most one. No changes."
-            )
-        source = candidates[0]
-        print(f"Catalog: {args.catalog}")
-        print(f"Source: {source.id} ({source.external_id})")
-        print(f"Local reservation: {source.quota_started_at}")
-        print("Action: restore one local slot (0 -> 1); no server-side time is added.")
-        if not args.apply:
-            print("Dry run only. Re-run with --apply to restore the slot.")
-            return 0
-        catalog.clear_quota_access(
-            source.id,
-            expected_quota_started_at=source.quota_started_at,
-        )
+    source = restore_bookwalker_quota(args.catalog, apply=args.apply)
+    if source is None:
+        print("BookWalker local quota is already available (1 slot); no changes.")
+        return 0
+    print(f"Catalog: {args.catalog}")
+    print(f"Source: {source.id} ({source.external_id})")
+    print(f"Local reservation: {source.quota_started_at}")
+    print("Action: restore one local slot (0 -> 1); no server-side time is added.")
+    if args.apply:
         print("Applied. One local slot is available. No backup created.")
+    else:
+        print("Dry run only. Re-run with --apply to restore the slot.")
     return 0
 
 

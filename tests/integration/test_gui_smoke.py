@@ -1,4 +1,4 @@
-"""Local offscreen smoke checks for the P1 window (no browser or writes)."""
+"""Local offscreen checks for the main window with synthetic inputs."""
 
 from datetime import UTC, datetime
 from pathlib import Path
@@ -141,7 +141,7 @@ def test_main_window_upper_scroll_and_real_splitter_drag_keep_controls_reachable
     assert window.execution_monitor.height() >= 380
     assert upper_scroll.height() + window.execution_monitor.height() <= splitter.height() + 2
     assert upper.height() >= upper.minimumSizeHint().height()
-    for widget in (window.catalog_browse, window.discover_button):
+    for widget in (window.catalog_browse, window.bookwalker_quota_button, window.discover_button):
         upper_scroll.ensureWidgetVisible(widget)
         QApplication.processEvents()
         widget_rect = widget.rect().translated(widget.mapTo(upper_scroll.viewport(), QPoint(0, 0)))
@@ -811,6 +811,72 @@ def _wait_until(predicate, timeout=15000):
     poll.stop()
     deadline.stop()
     assert predicate(), "Qt worker did not finish within bounded timeout"
+
+
+@pytest.mark.parametrize("case", ["restore", "cancel", "available", "ambiguous"])
+def test_bookwalker_quota_button_uses_selected_catalog(qt_app, tmp_path, monkeypatch, case):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from screenshot_crawler.catalog import (
+        CatalogService,
+        ItemInput,
+        SourceInput,
+        WorkInput,
+        now_jst,
+    )
+
+    watchlist = tmp_path / "watchlist.yaml"
+    watchlist.write_text("targets: []\n", encoding="utf-8")
+    selected = CatalogService(tmp_path / "selected.sqlite")
+    work = selected.create_work(WorkInput(work_key="sample", title="Sample"))
+    item = selected.create_item(ItemInput(order_label="1"), work_id=work.id)
+    started = None if case == "available" else now_jst()
+    source = selected.create_source(
+        SourceInput(site="bookwalker", external_id="1", access_mode="quota", quota_started_at=started),
+        item_id=item.id,
+    )
+    if case == "ambiguous":
+        selected.create_source(
+            SourceInput(site="bookwalker", external_id="2", access_mode="quota", quota_started_at=started),
+            item_id=item.id,
+        )
+    before = selected.list_sources()
+    original = tmp_path / "original.sqlite"
+    CatalogService(original).initialize()
+    original_bytes = original.read_bytes()
+    window = MainWindow(original, watchlist, auto_load=False)
+    window.show()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(selected.path), ""))
+    window.catalog_browse.click()
+
+    def confirm(_parent, _title, message, _choices, default):
+        assert str(selected.path) in message
+        assert default == QMessageBox.StandardButton.Cancel
+        return default if case == "cancel" else QMessageBox.StandardButton.Yes
+
+    results = []
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: results.append(message))
+    monkeypatch.setattr(QMessageBox, "information", lambda _parent, _title, message: results.append(message))
+
+    QTest.mouseClick(window.bookwalker_quota_button, Qt.MouseButton.LeftButton)
+    _wait_until(lambda: not window._loading)
+    assert original.read_bytes() == original_bytes
+    if case == "restore":
+        assert results == ["ローカル枠を1枠回復しました。"]
+        assert selected.get_source(source.id).quota_started_at is None
+    else:
+        assert selected.list_sources() == before
+    if case in {"restore", "available"}:
+        assert window.model.snapshot.resources["bookwalker"].available_quota == 1
+    if case == "available":
+        assert results == ["ローカル枠はすでに1枠空いています。"]
+    if case == "ambiguous":
+        assert len(results) == 1 and "Multiple current-window" in results[0]
+    if case == "cancel":
+        assert results == []
 
 
 def test_real_sqlite_async_load_detail_switch_reload_is_read_only(qt_app, tmp_path):

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import screenshot_crawler.maintenance.bookwalker_quota as quota_repair
 import scripts.restore_bookwalker_quota as repair
 from screenshot_crawler.catalog import (
     CatalogError,
@@ -53,7 +54,7 @@ def make_quota_run(path: Path, *, succeeded: bool = False) -> tuple[CatalogServi
 
 def test_restore_script_is_dry_run_by_default(tmp_path: Path, monkeypatch) -> None:
     service, source_id, _ = make_quota_run(tmp_path / "catalog.sqlite")
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
 
     assert repair.main(["--catalog", str(service.path)]) == 0
     assert service.get_source(source_id).quota_started_at == NOW.isoformat()
@@ -68,7 +69,7 @@ def test_restore_script_restores_one_slot_without_backup_or_history_changes(
         tmp_path / "catalog.sqlite", succeeded=succeeded
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
     original_run = service.get_crawl_run(run_id)
     original_item = service.get_item(original_run.item_id)
     policy = BookWalkerSitePolicy()
@@ -102,7 +103,7 @@ def test_restore_script_restores_one_slot_without_backup_or_history_changes(
 def test_restore_script_preserves_other_windows(tmp_path: Path, monkeypatch, started_at: str) -> None:
     service, source_id, _ = make_quota_run(tmp_path / "catalog.sqlite")
     service.record_quota_access(source_id, quota_started_at=started_at, access_granted_until=None)
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
     before = service.get_source(source_id)
 
     assert repair.main(["--catalog", str(service.path), "--apply"]) == 0
@@ -115,7 +116,7 @@ def test_restore_script_accepts_equivalent_utc_timestamp(tmp_path: Path, monkeyp
     service.record_quota_access(
         source_id, quota_started_at="2026-09-19T20:00:00+00:00", access_granted_until=None
     )
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
 
     assert repair.main(["--catalog", str(service.path), "--apply"]) == 0
     assert service.get_source(source_id).quota_started_at is None
@@ -129,7 +130,7 @@ def test_restore_script_rejects_multiple_reservations_without_changes(
         SourceInput(site="bookwalker", external_id="book-2", access_mode="quota", quota_started_at=NOW),
         item_id=service.get_crawl_run(run_id).item_id,
     )
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
     before = service.list_sources(site="bookwalker")
 
     with pytest.raises(CatalogError, match="Multiple current-window"):
@@ -143,7 +144,7 @@ def test_restore_script_preserves_other_sites(tmp_path: Path, monkeypatch) -> No
         SourceInput(site="mangaone", external_id="chapter-1", access_mode="quota", quota_started_at=NOW),
         item_id=service.get_crawl_run(run_id).item_id,
     )
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
 
     assert repair.main(["--catalog", str(service.path), "--apply"]) == 0
     assert service.get_source(source_id).quota_started_at is None
@@ -159,7 +160,7 @@ def test_restore_script_does_not_create_missing_catalog(tmp_path: Path) -> None:
 
 def test_restore_script_refuses_an_active_catalog_job(tmp_path: Path, monkeypatch) -> None:
     service, source_id, _ = make_quota_run(tmp_path / "catalog.sqlite")
-    monkeypatch.setattr(repair, "now_jst", lambda: NOW)
+    monkeypatch.setattr(quota_repair, "now_jst", lambda: NOW)
     before = service.get_source(source_id)
     with service.job_lock(), ThreadPoolExecutor(max_workers=1) as pool:
         result = pool.submit(repair.main, ["--catalog", str(service.path), "--apply"])
