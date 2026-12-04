@@ -49,6 +49,7 @@ BINGE_FREE_MARKER = "PCM-epList_status_bingefree"
 ZERO_PLUS_MARKER = "PCM-epList_status_zeroPlus"
 POINT_MARKER = "PCM-epList_status_point"
 GRANTED_MARKER = "PCM-epList_status_waitfreeRead"
+PURCHASED_MARKER = "PCM-epList_status_buy"
 _GRANTED_HOURS = re.compile(r"閲覧期限\s*残り([1-9][0-9]{0,2})時間")
 QUOTA_MARKER_SETS = (
     {WAIT_FREE_MARKER},
@@ -58,6 +59,26 @@ QUOTA_MARKER_SETS = (
 
 WAIT_TIMEOUT_MS = 15_000
 MAX_EPISODE_ROWS = 10_000
+
+READ_LISTING_ACCESS_JS = r"""status => {
+  const nodes = status ? [status, ...status.querySelectorAll('[class]')] : [];
+  const markers = nodes.flatMap(node => [...node.classList])
+    .filter(name => name.startsWith('PCM-epList_status_'));
+  const purchaseBadges = nodes.filter(node => node.classList.contains('PCM-epList_status_buy'));
+  const badge = purchaseBadges.length === 1 ? purchaseBadges[0] : null;
+  return {
+    markers: [...new Set(markers)],
+    label: (status?.innerText || '').trim(),
+    pointPrices: status ? [
+      ...(status.matches('.PCM-epList_status_point.js_point') ? [status] : []),
+      ...status.querySelectorAll('.PCM-epList_status_point.js_point, .PCM-epList_status_point .js_point'),
+    ].map(node => node.innerText.trim()) : [],
+    // Ownership is account-specific. Require the visible badge on the logged-in listing.
+    purchaseBadge: window._init_?.login === true &&
+      badge?.checkVisibility?.({visibilityProperty: true, opacityProperty: true}) === true &&
+      (badge.innerText || '').replace(/\s+/g, ' ').trim() === '購入済み',
+  };
+}"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,13 +162,16 @@ def parse_piccoma_listing_url(url: str) -> str | None:
 
 
 def classify_piccoma_access(
-    markers: Iterable[str], status_label: str, *, point_prices: list[str] | None = None
+    markers: Iterable[str], status_label: str, *, point_prices: list[str] | None = None,
+    purchase_badge: bool = False,
 ) -> str:
     """Map only observed, unambiguous listing badges to Catalog access modes."""
 
     observed = {marker for marker in markers if marker.startswith("PCM-epList_status_")}
     label = " ".join(status_label.split())
 
+    if observed == {PURCHASED_MARKER} and purchase_badge is True and label == "購入済み":
+        return "owned"
     if _manual_grant_hours(observed, label) is not None:
         return "quota"
     if observed == {FREE_MARKER} and label == "¥0":
@@ -242,7 +266,8 @@ def _validated_listing_rows(
                 identity=identity,
                 title=" ".join(title.split()),
                 access_mode=classify_piccoma_access(
-                    status_markers, status_label, point_prices=point_prices
+                    status_markers, status_label, point_prices=point_prices,
+                    purchase_badge=raw.get("purchase_badge") is True,
                 ),
                 dom_index=dom_index,
                 access_granted_until=piccoma_manual_grant_until(
@@ -336,32 +361,24 @@ def _apply_scope(
 
 async def _read_listing_rows(page):
     return await page.locator(ROW_SELECTOR).evaluate_all(
-        """anchors => anchors.map(anchor => {
+        """(readAccess => anchors => anchors.map(anchor => {
           const cards = anchor.querySelectorAll('.PCM-epList_ep');
           const card = cards.length === 1 ? cards[0] : null;
           const title = card?.querySelector('.PCM-epList_title');
           const statuses = card ? [...card.querySelectorAll('.PCM-epList_status')] : [];
           const status = statuses.length === 1 ? statuses[0] : null;
-          const markers = status
-            ? [status, ...status.querySelectorAll('[class]')]
-                .flatMap(node => [...node.classList])
-                .filter(name => name.startsWith('PCM-epList_status_'))
-            : [];
+          const access = readAccess(status);
           return {
             product_id: anchor.getAttribute('data-product_id'),
             episode_id: anchor.getAttribute('data-episode_id'),
             title: title?.innerText?.trim() || null,
             status_count: statuses.length,
-            status_markers: [...new Set(markers)],
-            status_label: status?.innerText?.trim() || '',
-            point_prices: status ? [
-              ...(status.matches('.PCM-epList_status_point.js_point') ? [status] : []),
-              ...status.querySelectorAll(
-                '.PCM-epList_status_point.js_point, .PCM-epList_status_point .js_point'
-              ),
-            ].map(node => node.innerText.trim()) : [],
+            status_markers: access.markers,
+            status_label: access.label,
+            point_prices: access.pointPrices,
+            purchase_badge: access.purchaseBadge,
           };
-        })"""
+        }))(""" + READ_LISTING_ACCESS_JS + ")"
     )
 
 

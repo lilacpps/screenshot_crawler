@@ -507,7 +507,7 @@ cooldown and introduces no premium-ticket consumption operation. Existing
 `waitAndFree` grants retain their native-second expiry calculation. No CLI,
 shared runtime, Catalog schema or resource-selection change is needed.
 
-## Piccoma observed manual unlocks (2026-10-10)
+## Piccoma access classification and viewer entry
 
 Piccoma's observed listing marker sets `{waitfree}`, `{waitfree, zeroPlus}`,
 and `{waitfree, bingefree}` (each with the `PCM-epList_status_` prefix) classify
@@ -526,6 +526,15 @@ positive-integer whole label is retained. Discovery and fresh viewer preflight
 use the same rule. Piccoma Policy returns an ineligible `paid` decision, so
 pending Items count as 有償未取得 without enabling purchase or resource use.
 
+For a purchased episode, Discovery requires the logged-in listing's exact
+`購入済み` status with one visible `PCM-epList_status_buy` badge and no conflicting
+access marker. It records `owned` with no grant expiry. The Piccoma Policy
+selects an available `owned` Source as non-consuming `direct`. Viewer preflight
+revalidates the target row using the same rule, then opens its canonical reader
+URL. It accepts `/web/viewer/s/{product}/{episode}` for the same product and
+episode after this purchase proof or an active manual grant. The Catalog and
+manifest keep the canonical `/web/viewer/{product}/{episode}` URL.
+
 Piccoma Discovery records already active manual unlocks as `access_mode=quota`
 with the existing `access_granted_until` field, never as unconditional free.
 Evidence requires the sole `PCM-epList_status_waitfreeRead` marker and normalized
@@ -536,11 +545,11 @@ establish no grant. All validated rows explicitly observe the grant field to
 clear stale grants, and record `access_checked_at`.
 
 Both full and incremental Piccoma Discovery refresh the entire requested scope:
-manual grants can change on old episodes beyond a known-row boundary. The
+manual grants and purchases can change on old episodes beyond a known-row boundary. The
 existing site-specific incremental stop hook is used; incremental still does
 not reconcile unseen rows as unavailable. Item completion/artifacts are retained.
 
-Normal Piccoma Batch admits available free sources, active manual grants, and
+Normal Piccoma Batch admits available free and purchased sources, active manual grants, and
 otherwise-eligible quota sources. Eligible quota candidates use the logical
 `piccoma_ticket_auto` resource and site-owned live checks to choose one exact
 free ticket kind; the default Batch does not require a Piccoma-only flag or
@@ -630,9 +639,9 @@ conclusive terminal history or a fresh active grant permits progress. A known
 pre-click no-action result is durably distinguishable. This conservative
 write-ahead use of existing CrawlRun history avoids a new table and prevents a
 new Batch invocation from forgetting a possible prior debit. Catalog and
-manifest source URLs remain canonical. Already-free and newly observed active
-grants are non-consuming; a stale grant-only plan records a fresh grant before
-skipping, without opening a viewer or starting a ticket attempt.
+manifest source URLs remain canonical. Free, purchased, and newly granted rows
+use no ticket stock. A stale grant-only plan skips these rows without opening a
+viewer or starting a ticket attempt, and persists any newly observed active grant.
 
 Site Policies may opt into a separate Work-scoped unresolved-quota-history
 hook when a possible debit on one episode must block other episodes in that

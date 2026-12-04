@@ -53,14 +53,16 @@ def _registry() -> SitePolicyRegistry:
     return registry
 
 
-def test_piccoma_policy_allows_only_available_free_as_direct() -> None:
+@pytest.mark.parametrize("mode", ["free", "owned"])
+@pytest.mark.parametrize("available", [True, False])
+def test_piccoma_policy_allows_available_free_and_owned_as_direct(mode, available) -> None:
     decision = PiccomaSitePolicy().evaluate(
-        _source(), now=NOW, quota_available=0
+        _source(mode, available=available), now=NOW, quota_available=0
     )
 
-    assert decision.eligible is True
-    assert decision.access_strategy == "direct"
-    assert decision.reason == "free"
+    assert decision.eligible is available
+    assert decision.access_strategy == ("direct" if available else None)
+    assert decision.reason == (mode if available else "unavailable")
     assert decision.consumes_quota is False
     assert decision.quota_resource is None
     assert decision.pending_quota is False
@@ -73,7 +75,6 @@ def test_piccoma_policy_allows_only_available_free_as_direct() -> None:
         ("quota", NOW.isoformat()),
         ("quota", (NOW - timedelta(hours=1)).isoformat()),
         ("paid", (NOW + timedelta(hours=1)).isoformat()),
-        ("owned", None),
         ("grant", (NOW + timedelta(hours=1)).isoformat()),
         ("rental", (NOW + timedelta(hours=1)).isoformat()),
         ("unknown", None),
@@ -179,7 +180,7 @@ def test_piccoma_policy_rejects_unavailable_free_and_exposes_distinct_resources(
         policy.validate_grant_only_resource("piccoma_ticket_grant")
 
 
-def test_piccoma_planner_keeps_free_and_active_grants_with_catalog_positions(
+def test_piccoma_planner_keeps_free_owned_and_active_grants_with_catalog_positions(
     tmp_path: Path,
 ) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
@@ -234,13 +235,15 @@ def test_piccoma_planner_keeps_free_and_active_grants_with_catalog_positions(
         "900:101",
         "900:102",
         "900:104",
+        "900:106",
         "900:108",
         "900:109",
     ]
     assert [candidate.artifact_prefix for candidate in plan.candidates] == [
-        "432", "431", "429", "425", "424"
+        "432", "431", "429", "427", "425", "424"
     ]
     assert [candidate.access_strategy for candidate in plan.candidates] == [
+        "direct",
         "direct",
         "direct",
         "direct",
@@ -248,13 +251,13 @@ def test_piccoma_planner_keeps_free_and_active_grants_with_catalog_positions(
         "quota",
     ]
     assert [candidate.reason for candidate in plan.candidates] == [
-        "free", "free", "active_manual_grant", "ticket_auto", "ticket_auto"
+        "free", "free", "active_manual_grant", "owned", "ticket_auto", "ticket_auto"
     ]
     assert [candidate.consumes_quota for candidate in plan.candidates] == [
-        False, False, False, True, True
+        False, False, False, False, True, True
     ]
     assert [candidate.quota_resource for candidate in plan.candidates] == [
-        None, None, None, PiccomaSitePolicy.TICKET_RESOURCE,
+        None, None, None, None, PiccomaSitePolicy.TICKET_RESOURCE,
         PiccomaSitePolicy.TICKET_RESOURCE,
     ]
     assert all(candidate.metadata == {
@@ -265,7 +268,6 @@ def test_piccoma_planner_keeps_free_and_active_grants_with_catalog_positions(
     } for candidate in plan.candidates)
     assert {skip.reason for skip in plan.skipped} >= {
         "unavailable",
-        "unsupported_access_mode",
         "unknown",
         "paid",
     }

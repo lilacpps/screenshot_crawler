@@ -1,4 +1,4 @@
-"""Default Batch policy for Piccoma free, granted, and ticket-backed sources."""
+"""Default Batch policy for Piccoma free, purchased, granted, and ticket-backed sources."""
 
 from __future__ import annotations
 
@@ -159,8 +159,8 @@ class PiccomaSitePolicy(SitePolicy):
             raise SitePolicyError("now must be timezone-aware")
         if not source.available:
             return PolicyDecision(False, None, "unavailable")
-        if source.access_mode == "free":
-            return PolicyDecision(True, "direct", "free")
+        if source.access_mode in {"free", "owned"}:
+            return PolicyDecision(True, "direct", source.access_mode)
         if source.access_mode == "quota":
             grant_until = self._parse_grant_until(source.access_granted_until)
             if grant_until is not None and grant_until > now:
@@ -168,7 +168,7 @@ class PiccomaSitePolicy(SitePolicy):
             return self._quota_decision(self.TICKET_RESOURCE)
         if source.access_mode == "paid":
             return PolicyDecision(False, None, "paid")
-        if source.access_mode in {"owned", "grant", "rental"}:
+        if source.access_mode in {"grant", "rental"}:
             return PolicyDecision(False, None, "unsupported_access_mode")
         return PolicyDecision(False, None, "unknown")
 

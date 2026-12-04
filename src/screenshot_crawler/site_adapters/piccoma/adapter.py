@@ -35,6 +35,7 @@ from screenshot_crawler.site_adapters.base import (
 )
 from screenshot_crawler.site_adapters.piccoma.access import piccoma_access_profile
 from screenshot_crawler.site_adapters.piccoma.discovery import (
+    READ_LISTING_ACCESS_JS,
     PiccomaEpisodeIdentity,
     canonical_piccoma_viewer_url,
     classify_piccoma_access,
@@ -834,13 +835,14 @@ class PiccomaAdapter(SiteAdapter):
         )
         for candidate, row in zip(candidates, rows, strict=True):
             mode = classify_piccoma_access(
-                row["markers"], row["label"], point_prices=row.get("pointPrices")
+                row["markers"], row["label"], point_prices=row.get("pointPrices"),
+                purchase_badge=row.get("purchaseBadge") is True,
             )
             active_grant = piccoma_manual_grant_until(
                 row["markers"], row["label"], datetime.now(UTC)
             )
-            # Keep fresh grant/free races on the existing durable no-action path.
-            if mode == "free" or active_grant is not None:
+            # Already-readable rows use no ticket stock.
+            if mode in {"free", "owned"} or active_grant is not None:
                 selected.append(candidate.source_id)
                 continue
             if mode == "paid":
@@ -932,10 +934,10 @@ class PiccomaAdapter(SiteAdapter):
             response, title = await self._redeem_one_ticket(page, identity)
             self._title = title
             await self._prepare_reader_after_entry(
-                page, identity, active_grant=True, response=response
+                page, identity, allow_personal_reader=True, response=response
             )
             return
-        if access_mode != "free" and not (access_mode == "quota" and active_grant):
+        if access_mode not in {"free", "owned"} and not (access_mode == "quota" and active_grant):
             raise UnknownPageStateError("Piccoma target access state is ambiguous")
         self._title = title
         if self._access_strategy == "quota" and active_grant and grant_until is not None:
@@ -952,9 +954,7 @@ class PiccomaAdapter(SiteAdapter):
                 )
             )
 
-        if self._quota_resource in _GRANT_ONLY_TICKET_RESOURCES and (
-            access_mode == "free" or (access_mode == "quota" and active_grant)
-        ):
+        if self._quota_resource in _GRANT_ONLY_TICKET_RESOURCES:
             # A stale grant-only plan must not turn an already-accessible target
             # into a new grant or enter the content reader.
             raise PiccomaTicketNoActionError(stop_work=False)
@@ -966,20 +966,9 @@ class PiccomaAdapter(SiteAdapter):
             wait_until="domcontentloaded",
             timeout=15_000,
         )
-        final_identity = parse_piccoma_viewer_url(page.url)
-        if final_identity is None and active_grant:
-            # The live manually unlocked reader redirects to /viewer/s/.
-            # Keep Catalog/source URLs canonical and allow this route only
-            # after fresh manual-grant evidence for the same composite ID.
-            parsed = urlparse(page.url)
-            if parsed.path.startswith("/web/viewer/s/"):
-                final_identity = parse_piccoma_viewer_url(
-                    parsed._replace(path=parsed.path.replace("/viewer/s/", "/viewer/", 1)).geturl()
-                )
-        if final_identity != identity:
-            raise UnknownPageStateError("Piccoma viewer redirected outside the target episode")
         await self._prepare_reader_after_entry(
-            page, identity, active_grant=active_grant, response=response
+            page, identity, allow_personal_reader=active_grant or access_mode == "owned",
+            response=response,
         )
 
     async def _prepare_reader_after_entry(
@@ -987,18 +976,14 @@ class PiccomaAdapter(SiteAdapter):
         page: Page,
         identity: PiccomaEpisodeIdentity,
         *,
-        active_grant: bool,
+        allow_personal_reader: bool,
         response: Response | None,
     ) -> None:
-        final_identity = parse_piccoma_viewer_url(page.url)
-        if final_identity is None and active_grant:
-            parsed = urlparse(page.url)
-            if parsed.path.startswith("/web/viewer/s/"):
-                final_identity = parse_piccoma_viewer_url(
-                    parsed._replace(
-                        path=parsed.path.replace("/viewer/s/", "/viewer/", 1)
-                    ).geturl()
-                )
+        # A verified purchase or active grant may redirect the canonical URL to /viewer/s/.
+        final_identity = (
+            self._viewer_identity_from_url(page.url)
+            if allow_personal_reader else parse_piccoma_viewer_url(page.url)
+        )
         if final_identity != identity:
             raise UnknownPageStateError("Piccoma viewer redirected outside the target episode")
         if response is None or response.status != 200:
@@ -1043,25 +1028,13 @@ class PiccomaAdapter(SiteAdapter):
             raise UnknownPageStateError("Piccoma product title is empty")
         rows = page.locator(ROW_SELECTOR)
         matches = await rows.evaluate_all(
-            """(anchors, target) => anchors.filter(anchor =>
+            """(readAccess => (anchors, target) => anchors.filter(anchor =>
               anchor.getAttribute('data-product_id') === target.product &&
               anchor.getAttribute('data-episode_id') === target.episode).map(anchor => {
                 const statuses = [...anchor.querySelectorAll('.PCM-epList_status')];
                 const status = statuses.length === 1 ? statuses[0] : null;
-                const markers = status
-                  ? [status, ...status.querySelectorAll('[class]')]
-                      .flatMap(node => [...node.classList])
-                      .filter(name => name.startsWith('PCM-epList_status_'))
-                  : [];
-                return {statusCount: statuses.length, markers: [...new Set(markers)],
-                  pointPrices: status ? [
-                    ...(status.matches('.PCM-epList_status_point.js_point') ? [status] : []),
-                    ...status.querySelectorAll(
-                      '.PCM-epList_status_point.js_point, .PCM-epList_status_point .js_point'
-                    ),
-                  ].map(node => node.innerText.trim()) : [],
-                  label: (status?.innerText || '').trim()};
-              })""",
+                return {statusCount: statuses.length, ...readAccess(status)};
+              }))(""" + READ_LISTING_ACCESS_JS + ")",
             {"product": identity.product_id, "episode": identity.episode_id},
         )
         if len(matches) != 1:
@@ -1072,6 +1045,7 @@ class PiccomaAdapter(SiteAdapter):
         access_mode = classify_piccoma_access(
             row.get("markers", []), row.get("label", ""),
             point_prices=row.get("pointPrices"),
+            purchase_badge=row.get("purchaseBadge") is True,
         )
         grant_until = piccoma_manual_grant_until(
             row.get("markers", []), row.get("label", ""), observed_at
@@ -1087,7 +1061,7 @@ class PiccomaAdapter(SiteAdapter):
         self, page: Page, identities: list[PiccomaEpisodeIdentity]
     ) -> list[dict[str, Any]]:
         values = await page.evaluate(
-            r"""targets => {
+            r"""(readAccess => targets => {
               const text = selector => {
                 const nodes = [...document.querySelectorAll(selector)];
                 return nodes.length === 1
@@ -1104,11 +1078,7 @@ class PiccomaAdapter(SiteAdapter):
               const statuses = anchor
                 ? [...anchor.querySelectorAll('.PCM-epList_status')] : [];
               const status = statuses.length === 1 ? statuses[0] : null;
-              const markers = status
-                ? [status, ...status.querySelectorAll('[class]')]
-                    .flatMap(node => [...node.classList])
-                    .filter(name => name.startsWith('PCM-epList_status_'))
-                : [];
+              const access = readAccess(status);
               const titleNodes = [...document.querySelectorAll(
                 '#js_contentBody .PCM-headTitle_name')];
               return {
@@ -1118,14 +1088,8 @@ class PiccomaAdapter(SiteAdapter):
                 loggedIn: window._init_?.login === true,
                 rowCount: rows.length,
                 statusCount: statuses.length,
-                markers: [...new Set(markers)],
-                pointPrices: status ? [
-                  ...(status.matches('.PCM-epList_status_point.js_point') ? [status] : []),
-                  ...status.querySelectorAll(
-                    '.PCM-epList_status_point.js_point, .PCM-epList_status_point .js_point'
-                  ),
-                ].map(node => node.innerText.trim()) : [],
-                label: (status?.innerText || '').replace(/\s+/g, ' ').trim(),
+                ...access,
+                label: access.label.replace(/\s+/g, ' '),
                 title: titleNodes.length === 1
                   ? (titleNodes[0].innerText || '').replace(/\s+/g, ' ').trim()
                   : null,
@@ -1142,7 +1106,7 @@ class PiccomaAdapter(SiteAdapter):
                 binge: text('.PCM-bingefreeStatusBar')
               };
               });
-            }""",
+            })(""" + READ_LISTING_ACCESS_JS + ")",
             [{"product": identity.product_id, "episode": identity.episode_id} for identity in identities],
         )
         if not isinstance(values, list) or len(values) != len(identities):

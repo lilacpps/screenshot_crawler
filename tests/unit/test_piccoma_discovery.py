@@ -10,6 +10,7 @@ from screenshot_crawler.site_adapters.piccoma.discovery import (
     FREE_MARKER,
     GRANTED_MARKER,
     POINT_MARKER,
+    PURCHASED_MARKER,
     WAIT_FREE_MARKER,
     ZERO_PLUS_MARKER,
     PiccomaEpisodeIdentity,
@@ -108,6 +109,17 @@ def test_piccoma_access_requires_exact_free_marker_and_price(
     markers: list[str], label: str, expected: str
 ) -> None:
     assert classify_piccoma_access(markers, label) == expected
+
+
+@pytest.mark.parametrize(("markers", "label", "badge", "expected"), [
+    ([PURCHASED_MARKER], " 購入済み\n", True, "owned"),
+    ([PURCHASED_MARKER], "購入済み", False, "unknown"),
+    ([PURCHASED_MARKER], "購入する", True, "unknown"),
+    ([PURCHASED_MARKER, POINT_MARKER], "購入済み", True, "unknown"),
+    ([], "購入済み", True, "unknown"),
+])
+def test_piccoma_purchase_requires_exact_unambiguous_badge(markers, label, badge, expected) -> None:
+    assert classify_piccoma_access(markers, label, purchase_badge=badge) == expected
 
 
 @pytest.mark.parametrize(("markers", "prices", "label", "expected"), [

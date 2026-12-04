@@ -33,6 +33,7 @@ def _listing_html(
     extra_known_rows: bool = False,
     quota_markers: str = "PCM-epList_status_waitfree PCM-epList_status_bingefree",
     point_status: str | None = None,
+    logged_in: bool = False,
 ) -> str:
     rows = (
         ("101", "第1話 Alpha", first_marker, first_label),
@@ -62,7 +63,8 @@ def _listing_html(
         for index, (episode_id, title, marker, label) in enumerate(rows)
     )
     return f"""<!doctype html>
-    <html><head><title>Fixture</title></head><body>
+    <html><head><title>Fixture</title>
+    <script>window._init_ = {{login: {str(logged_in).lower()}}};</script></head><body>
       <main id="js_contentBody">
         <div class="PCM-headTitle_name">Fixture Work</div>
         <p>全{declared_count}話</p>
@@ -201,6 +203,38 @@ async def test_piccoma_campaign_point_price_refreshes_unknown_and_counts_paid(
     decision = policy.evaluate(refreshed, now=datetime.fromisoformat(refreshed.access_checked_at),
                                quota_available=None)
     assert not decision.eligible and decision.reason == "paid"
+    assert not decision.consumes_quota and decision.quota_resource is None
+
+
+@pytest.mark.parametrize(("mode", "before"), [("full", "unknown"), ("incremental", "paid")])
+async def test_piccoma_discovery_refreshes_purchased_episode_as_owned(
+    browser_page, tmp_path: Path, mode: str, before: str,
+) -> None:
+    initial_label = "69" if before == "paid" else "キャンペーン 18 60"
+    current = {"body": _listing_html(
+        point_status=f'<div class="PCM-epList_status_point">{initial_label}</div>',
+        logged_in=True,
+    )}
+    await _install_listing(browser_page, lambda: current["body"])
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    service = synthetic_discovery_service(catalog, _registry())
+    await service.discover(browser_page, _target(), "full")
+    source = catalog.find_source("piccoma", "900:103")
+    assert source.access_mode == before
+
+    current["body"] = _listing_html(
+        point_status='<div class="PCM-epList_status_buy"><span>購入済み</span></div>',
+        logged_in=True,
+    )
+    await service.discover(browser_page, _target(), mode)
+    refreshed = catalog.get_source(source.id)
+    assert refreshed.access_mode == "owned"
+    assert refreshed.access_granted_until is None
+    assert catalog.get_item(source.item_id).status == "pending"
+    decision = PiccomaSitePolicy().evaluate(
+        refreshed, now=datetime.fromisoformat(refreshed.access_checked_at), quota_available=0,
+    )
+    assert (decision.eligible, decision.access_strategy, decision.reason) == (True, "direct", "owned")
     assert not decision.consumes_quota and decision.quota_resource is None
 
 

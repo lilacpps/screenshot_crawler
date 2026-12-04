@@ -153,6 +153,12 @@ def _listing_html(*, status: str = "free") -> str:
         label = ('<span class="PCM-reductionBalloon">Campaign</span>'
                  '<span class="js_point">18</span>'
                  '<span class="PCM-prdEp_point_off">60</span>')
+    elif status.startswith("owned"):
+        marker, label = "", '<span class="PCM-epList_status_buy">購入済み</span>'
+        if status == "owned_hidden":
+            label = label.replace('<span class=', '<span style="visibility:hidden" class=')
+        elif status == "owned_duplicate":
+            label += label
     elif status in {"granted", "expiring_grant", "malformed_grant"}:
         marker = "PCM-epList_status_waitfreeRead"
         label = {"granted": "閲覧期限 残り71時間",
@@ -161,6 +167,7 @@ def _listing_html(*, status: str = "free") -> str:
     else:
         marker, label = "PCM-epList_status_point", "5"
     return f"""<!doctype html><html><body>
+      <script>window._init_ = {{login: {str(status != 'owned_logged_out').lower()}}};</script>
       <main id="js_contentBody"><h1 class="PCM-headTitle_name">Fixture Work</h1>
       <div id="js_episodeList" class="PCM-list_asc">
         <a data-product_id="{PRODUCT_ID}" data-episode_id="{EPISODE_ID}">
@@ -1748,7 +1755,7 @@ async def _route_fixture(
             counts["viewer"] += 1
             final_url = viewer_redirect or (
                 f"https://piccoma.com/web/viewer/s/{PRODUCT_ID}/{EPISODE_ID}"
-                if status == "granted" else None
+                if status in {"granted", "owned"} else None
             )
             body_html = _native_batch_viewer_html() if native else _viewer_html(**(viewer_options or {}))
             if final_url:
@@ -2285,8 +2292,8 @@ async def _prepare_ticket_fixture(
     adapter.set_access_attempt_observer(attempts.append)
     adapter.set_confirmed_access_grant_observer(grants.append)
 
-    async def skip_reader(_page, _identity, *, active_grant, response):
-        assert active_grant is True
+    async def skip_reader(_page, _identity, *, allow_personal_reader, response):
+        assert allow_personal_reader is True
         assert response is not None and response.status == 200
 
     monkeypatch.setattr(adapter, "_prepare_reader_after_entry", skip_reader)
@@ -3244,10 +3251,10 @@ async def test_piccoma_batch_rechecks_ticket_state_for_sequential_candidates(
         _page: Page,
         identity: PiccomaEpisodeIdentity,
         *,
-        active_grant: bool,
+        allow_personal_reader: bool,
         response: object,
     ) -> None:
-        assert active_grant is True
+        assert allow_personal_reader is True
         assert response is not None
         no_reader_capture.append(identity.external_id)
 
@@ -3523,9 +3530,12 @@ async def test_piccoma_closed_owner_cleanup_still_removes_context_route(
     assert guard._context_route_installed is False
 
 
-async def test_piccoma_malformed_grant_never_enters_viewer(browser_page: Page) -> None:
+@pytest.mark.parametrize(
+    "status", ["malformed_grant", "owned_hidden", "owned_duplicate", "owned_logged_out"],
+)
+async def test_piccoma_ambiguous_access_never_enters_viewer(browser_page: Page, status: str) -> None:
     adapter = PiccomaAdapter()
-    counts = await _route_fixture(browser_page, status="malformed_grant")
+    counts = await _route_fixture(browser_page, status=status)
     listing_url = await _configure(adapter, browser_page, mode="direct")
     await browser_page.goto(listing_url, wait_until="commit")
     with pytest.raises(UnknownPageStateError, match="ambiguous"):
@@ -3540,9 +3550,10 @@ async def test_piccoma_malformed_grant_never_enters_viewer(browser_page: Page) -
         ("granted", "https://piccoma.com/web/viewer/s/900/999"),
         ("granted", "https://piccoma.com/web/viewer/s/901/101"),
         ("granted", "https://piccoma.com/web/viewer/s/900/101?extra=1"),
+        ("owned", "https://piccoma.com/web/viewer/s/901/101"),
     ],
 )
-async def test_piccoma_manual_grant_redirect_requires_fresh_grant_and_exact_identity(
+async def test_piccoma_personal_reader_redirect_requires_fresh_access_and_exact_identity(
     browser_page: Page, status: str, redirect: str
 ) -> None:
     adapter = PiccomaAdapter()
@@ -3832,6 +3843,7 @@ def _piccoma_batch_setup(
     tmp_path: Path,
     *,
     manual_grant: bool = False,
+    owned: bool = False,
     quota_auto: bool = False,
     quota_resource: str | None = None,
     adapter: PiccomaAdapter | None = None,
@@ -3857,7 +3869,7 @@ def _piccoma_batch_setup(
             access_mode=(
                 "quota"
                 if manual_grant or quota_auto or quota_resource is not None
-                else "free"
+                else "owned" if owned else "free"
             ),
             access_granted_until=(BATCH_NOW + timedelta(hours=70)) if manual_grant else None,
             available=True,
@@ -4009,15 +4021,17 @@ async def test_piccoma_native_timeout_retries_same_grant_once_without_screenshot
     assert summary["candidates_failed"] == (1 if retry_fails else 0)
 
 
-@pytest.mark.parametrize("manual_grant", [False, True])
+@pytest.mark.parametrize("access_mode", ["free", "quota", "owned"])
 async def test_piccoma_batch_executor_captures_manifest_packages_zip_and_completes(
-    browser_page: Page, tmp_path: Path, manual_grant: bool
+    browser_page: Page, tmp_path: Path, access_mode: str
 ) -> None:
+    manual_grant = access_mode == "quota"
     catalog, work, item, source, target, policies, adapters, candidate = (
-        _piccoma_batch_setup(tmp_path, manual_grant=manual_grant)
+        _piccoma_batch_setup(tmp_path, manual_grant=manual_grant, owned=access_mode == "owned")
     )
+    assert candidate.access_strategy == "direct" and not candidate.consumes_quota
     route_counts = await _route_fixture(
-        browser_page, native=True, status="granted" if manual_grant else "free"
+        browser_page, native=True, status="granted" if manual_grant else access_mode
     )
     manifest_snapshots: list[dict[str, object]] = []
 
@@ -4049,7 +4063,8 @@ async def test_piccoma_batch_executor_captures_manifest_packages_zip_and_complet
     assert route_counts["jpeg"] == 3
     assert result.stop_reason == "end"
     assert browser_page.url == (
-        f"https://piccoma.com/web/viewer/s/{PRODUCT_ID}/{EPISODE_ID}" if manual_grant else SOURCE_URL
+        SOURCE_URL if access_mode == "free"
+        else f"https://piccoma.com/web/viewer/s/{PRODUCT_ID}/{EPISODE_ID}"
     )
     assert result.page_count == 3
     assert result.archive_path.is_file()
@@ -4100,7 +4115,7 @@ async def test_piccoma_batch_executor_captures_manifest_packages_zip_and_complet
     assert status["status"] == "completed"
     assert status["page_count"] == 3
     persisted_source = catalog.get_source(source.id)
-    assert persisted_source.access_mode == ("quota" if manual_grant else "free")
+    assert persisted_source.access_mode == access_mode
     assert persisted_source.quota_started_at is None
     assert persisted_source.access_granted_until == source.access_granted_until
     assert catalog.get_quota_resource_state(
@@ -4280,9 +4295,9 @@ async def test_piccoma_work_grant_resolves_stock_before_actual_runner_entry(
             assert archive.testzip() is None
 
 
-@pytest.mark.parametrize("live_status", ["free", "granted"])
+@pytest.mark.parametrize("live_status", ["free", "granted", "owned"])
 @pytest.mark.parametrize("resource", ["work_ticket", "binge_ticket"])
-async def test_piccoma_grant_only_skips_if_target_became_free_or_granted(
+async def test_piccoma_grant_only_skips_if_target_became_directly_readable(
     browser_page: Page,
     tmp_path: Path,
     live_status: str,
