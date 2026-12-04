@@ -772,10 +772,16 @@ async def test_yanmaga_point_price_requires_explicit_nonfree_row(
     assert source.access_mode == ("paid" if data_is_free == "false" else "unknown")
 
 
+@pytest.mark.parametrize(
+    ("initial_days", "rental_mode"),
+    [(3, "quota"), (10, "paid")],
+)
 async def test_yanmaga_imports_exact_active_rental_for_existing_unknown_source(
     browser_page,
     tmp_path: Path,
     monkeypatch,
+    initial_days: int,
+    rental_mode: str,
 ) -> None:
     episode_id = _episode_id(29)
     external_id = f"{SLUG}:{episode_id}"
@@ -787,8 +793,8 @@ async def test_yanmaga_imports_exact_active_rental_for_existing_unknown_source(
         mypage=True,
     )
     now = datetime.now(UTC)
-    expiry = now + timedelta(hours=71, seconds=-5)
-    history_days = 3
+    expiry = now + timedelta(days=initial_days, hours=-1, seconds=-5)
+    history_days = initial_days
     history_hours = 0
     history_calls = 0
 
@@ -803,7 +809,7 @@ async def test_yanmaga_imports_exact_active_rental_for_existing_unknown_source(
         history_calls += 1
         assert observed_mypage_href == f"{BASE}/mypage"
         assert targets == (yanmaga_discovery.YanmagaEpisodeParts(SLUG, episode_id),)
-        assert max_countdown_hours == 72
+        assert max_countdown_hours == 240
         if history_calls in {1, 3}:
             return (RentalHistoryObservation(external_id, None),)
         return (
@@ -863,7 +869,7 @@ async def test_yanmaga_imports_exact_active_rental_for_existing_unknown_source(
     assert refreshed.complete is True
     assert current is not None and current.id == source.id
     assert current.item_id == source.item_id
-    assert current.access_mode == "quota"
+    assert current.access_mode == rental_mode
     assert current.access_granted_until is not None
     assert datetime.fromisoformat(current.access_granted_until) == expiry
     assert current.quota_started_at is None
@@ -875,21 +881,25 @@ async def test_yanmaga_imports_exact_active_rental_for_existing_unknown_source(
         item.work_id, site="yanmaga", resource="work_ticket"
     ) is None
     policy = YanmagaSitePolicy()
-    assert policy.evaluate(current, now=now, quota_available=None).access_strategy == "direct"
+    active_decision = policy.evaluate(current, now=now, quota_available=None)
+    assert active_decision.access_strategy == "direct"
+    assert active_decision.consumes_quota is False
 
     # Verified inactive history removes even a still-future old bound and
-    # restores ticket candidacy. It does not consume or invent a ticket.
+    # restores the underlying eligibility without consuming a ticket.
     expired = await service.discover(browser_page, target, "full")
     inactive = catalog.find_source("yanmaga", external_id)
-    assert expired.complete is True and inactive.access_mode == "quota"
+    assert expired.complete is True and inactive.access_mode == rental_mode
     assert inactive.access_granted_until is None
-    assert policy.evaluate(inactive, now=now, quota_available=None).access_strategy == "quota"
+    assert policy.evaluate(inactive, now=now, quota_available=None).access_strategy == (
+        "quota" if rental_mode == "quota" else None
+    )
 
     history_days, history_hours = None, 3
     expiry = now + timedelta(hours=2, seconds=-5)
     renewed = await service.discover(browser_page, target, "full")
     active_again = catalog.find_source("yanmaga", external_id)
-    assert renewed.complete is True and active_again.access_mode == "quota"
+    assert renewed.complete is True and active_again.access_mode == rental_mode
     assert datetime.fromisoformat(active_again.access_granted_until) == expiry
     assert policy.evaluate(active_again, now=now, quota_available=None).access_strategy == "direct"
     assert active_again.quota_started_at is None
@@ -898,12 +908,12 @@ async def test_yanmaga_imports_exact_active_rental_for_existing_unknown_source(
     assert catalog.get_quota_resource_state(
         item.work_id, site="yanmaga", resource="work_ticket"
     ) is None
-    # A current quota rental refreshes an existing future bound as well.
+    # A shorter countdown refreshes a future bound without changing its category.
     history_days, history_hours = 1, 0
     expiry = now + timedelta(hours=23, seconds=-5)
     refreshed_again = await service.discover(browser_page, target, "full")
     latest = catalog.find_source("yanmaga", external_id)
-    assert refreshed_again.complete is True and latest.access_mode == "quota"
+    assert refreshed_again.complete is True and latest.access_mode == rental_mode
     assert datetime.fromisoformat(latest.access_granted_until) == expiry
     assert latest.quota_started_at is None
     assert history_calls == 5
@@ -953,7 +963,7 @@ async def test_yanmaga_revalidates_listing_after_async_grant_history_probe(
     ):
         assert observed_mypage_href == f"{BASE}/mypage"
         assert targets == (observed_target,)
-        assert max_countdown_hours == 72
+        assert max_countdown_hours == 240
         await browser_page.evaluate(
             "document.querySelector('.mod-episode-title').textContent='changed during probe'"
         )

@@ -401,9 +401,9 @@ async def test_yanmaga_wait_rental_history_allows_observed_72_hour_countdown_onl
     )
 
 
-@pytest.mark.parametrize("days", (1, 2, 3))
-async def test_yanmaga_wait_rental_history_parses_native_days_with_one_hour_margin(
-    browser_page: Page, days: int
+@pytest.mark.parametrize(("days", "max_hours"), [(1, 72), (2, 72), (3, 72), (10, 240)])
+async def test_yanmaga_rental_history_parses_native_days_with_one_hour_margin(
+    browser_page: Page, days: int, max_hours: int
 ) -> None:
     day_text = f"\u6b8b\u308a{days}\u65e5"
     cards = f'<li data-index="0">{_card(value=day_text)}</li>'
@@ -413,7 +413,7 @@ async def test_yanmaga_wait_rental_history_parses_native_days_with_one_hour_marg
     assert ordinary is None
 
     wait, _ = await _run_runtime_history_observation_probe(
-        browser_page, history_cards=cards, max_countdown_hours=72
+        browser_page, history_cards=cards, max_countdown_hours=max_hours
     )
     assert wait is not None
     countdown = wait[0].countdown
@@ -427,14 +427,15 @@ async def test_yanmaga_wait_rental_history_parses_native_days_with_one_hour_marg
     assert countdown.expiry_evidence == "site_day_countdown_estimate"
 
 
-async def test_yanmaga_wait_rental_history_rejects_days_beyond_requested_bound(
-    browser_page: Page,
+@pytest.mark.parametrize(("days", "max_hours"), [(4, 72), (10, 72), (11, 240)])
+async def test_yanmaga_rental_history_rejects_days_beyond_requested_bound(
+    browser_page: Page, days: int, max_hours: int,
 ) -> None:
-    day_text = "\u6b8b\u308a4\u65e5"
+    day_text = f"\u6b8b\u308a{days}\u65e5"
     observations, _ = await _run_runtime_history_observation_probe(
         browser_page,
         history_cards=f'<li data-index="0">{_card(value=day_text)}</li>',
-        max_countdown_hours=72,
+        max_countdown_hours=max_hours,
     )
 
     assert observations is None

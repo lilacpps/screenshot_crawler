@@ -6,6 +6,7 @@ import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Literal
 from urllib.parse import parse_qsl, quote, unquote_plus, unquote_to_bytes, urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -22,6 +23,7 @@ from screenshot_crawler.discovery.models import (
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.registration.models import UrlResolution, resolved_url
 from screenshot_crawler.site_adapters.yanmaga.rental_history import (
+    MAX_EXISTING_RENTAL_COUNTDOWN_HOURS,
     MAX_WAIT_RENTAL_COUNTDOWN_HOURS,
     RentalCountdown,
     RentalHistoryObservation,
@@ -103,6 +105,12 @@ class YanmagaListingSnapshot:
     continuation: YanmagaContinuation | None
     authenticated: bool = False
     mypage_href: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _HistoryGrant:
+    access_mode: Literal["paid", "quota"]
+    expires_at: datetime
 
 
 def _has_future_catalog_grant(
@@ -635,7 +643,7 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
         self._source_snapshots: dict[str, DiscoverySourceSnapshot] = {}
         self._fresh_active_grants: set[str] = set()
         self._fresh_inactive_grants: set[str] = set()
-        self._fresh_history_grants: dict[str, datetime] = {}
+        self._fresh_history_grants: dict[str, _HistoryGrant] = {}
         self._grant_work_slug: str | None = None
 
     def configure_source_snapshots(
@@ -686,10 +694,12 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
             or previous.access_mode not in {"free", "quota", "paid"}
         ):
             return observed_access_mode
-        if previous.access_mode == "quota" and previous.external_id in self._fresh_inactive_grants:
-            # Keep the underlying ticket category after verified rental expiry.
-            # The record explicitly clears the now-inactive direct grant.
-            return "quota"
+        if (
+            previous.access_mode in {"paid", "quota"}
+            and previous.external_id in self._fresh_inactive_grants
+        ):
+            # The record clears the expired grant and retains the underlying category.
+            return previous.access_mode
         if (
             not _has_future_catalog_grant(previous, datetime.now(UTC))
             or previous.external_id not in self._grant_candidates
@@ -817,7 +827,7 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
                     page,
                     observed_mypage_href=final_snapshot.mypage_href,
                     targets=history_targets,
-                    max_countdown_hours=MAX_WAIT_RENTAL_COUNTDOWN_HOURS,
+                    max_countdown_hours=MAX_EXISTING_RENTAL_COUNTDOWN_HOURS,
                 )
                 self._apply_history_observations(final_snapshot, work, fresh)
                 post_history_snapshot = await self._snapshot(page, work, telemetry)
@@ -1719,13 +1729,18 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
         for external_id, countdown in by_external_id.items():
             if not isinstance(countdown, RentalCountdown) or not countdown.active:
                 continue
+            previous = self._source_snapshots.get(external_id)
+            previous_mode = previous.access_mode if previous is not None else None
+            if previous_mode == "owned":
+                continue
+            long_rental = (
+                max(countdown.remaining_hours, (countdown.remaining_days or 0) * 24)
+                > MAX_WAIT_RENTAL_COUNTDOWN_HOURS
+            )
             if external_id in self._grant_candidates:
                 self._fresh_active_grants.add(external_id)
-                if self._source_snapshots[external_id].access_mode != "quota":
+                if previous_mode == "free" and not long_rental:
                     continue
-            previous = self._source_snapshots.get(external_id)
-            if previous is not None and previous.access_mode == "owned":
-                continue
             expiry = countdown.access_granted_until
             if (
                 isinstance(expiry, datetime)
@@ -1736,14 +1751,16 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
                 in {"site_countdown_lower_bound", "site_day_countdown_estimate"}
             ):
                 episode_id = external_id.rsplit(":", 1)[-1]
-                self._fresh_history_grants[episode_id] = expiry
+                # A rental longer than the ticket period cannot prove ticket eligibility.
+                mode = "paid" if long_rental or previous_mode == "paid" else "quota"
+                self._fresh_history_grants[episode_id] = _HistoryGrant(mode, expiry)
 
     @staticmethod
     def _records_from_snapshot(
         snapshot: YanmagaListingSnapshot,
         target: WatchlistTarget,
         work: YanmagaWorkParts,
-        history_grants: Mapping[str, datetime] | None = None,
+        history_grants: Mapping[str, _HistoryGrant] | None = None,
         inactive_grants: set[str] | frozenset[str] = frozenset(),
     ) -> list[DiscoveredRecord]:
         observed_at = datetime.now(UTC).isoformat()
@@ -1758,8 +1775,10 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
             access_mode = (
                 "free"
                 if row.free_marker or row.first_free_marker
+                else history_grant.access_mode
+                if history_grant is not None
                 else "quota"
-                if row.wait_free_marker or history_grant is not None
+                if row.wait_free_marker
                 else "paid"
                 if row.paid_marker
                 else "unknown"
@@ -1777,7 +1796,7 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
                         url=row.url,
                         access_mode=access_mode,
                         free_until=None,
-                        access_granted_until=history_grant,
+                        access_granted_until=history_grant.expires_at if history_grant else None,
                         access_granted_until_observed=(
                             history_grant is not None or external_id in inactive_grants
                         ),

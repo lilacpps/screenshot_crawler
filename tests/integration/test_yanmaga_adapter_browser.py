@@ -1054,7 +1054,7 @@ def _install_rental_history_proof(monkeypatch):
         assert observed_mypage_href == "https://yanmaga.jp/mypage"
         assert len(targets) == 1
         assert targets[0].episode_id == EPISODE_ID
-        assert max_countdown_hours in {23, 72}
+        assert max_countdown_hours in {23, 240}
         return (
             (
                 f"{SLUG}:{EPISODE_ID}",
@@ -3393,6 +3393,7 @@ async def test_yanmaga_first_free_guard_stop_during_confirmation_is_fatal(
     ("grant_is_future", "remaining_hours", "expected_entry"),
     [
         pytest.param(True, 1, True, id="active-one-hour-with-trusted-future-grant"),
+        pytest.param(True, 10, True, id="active-ten-unit-countdown-with-trusted-future-grant"),
         pytest.param(True, 0, False, id="inactive-countdown-does-not-enter"),
         pytest.param(False, 1, False, id="expired-catalog-grant-does-not-enter"),
     ],
@@ -3423,7 +3424,7 @@ async def test_yanmaga_existing_grant_recheck_uses_catalog_expiry_and_active_cou
         max_countdown_hours=23,
     ):
         calls.append((observed_mypage_href, targets))
-        assert max_countdown_hours == 72
+        assert max_countdown_hours == 240
         return (
             (
                 f"{SLUG}:{EPISODE_ID}",

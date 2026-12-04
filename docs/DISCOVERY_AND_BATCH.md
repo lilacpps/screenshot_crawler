@@ -292,6 +292,15 @@ Unknown, incomplete or ambiguous history neither proves expiry nor clears a
 grant. Actual ticket availability and consumption remain live Adapter proofs;
 refresh does not consume a ticket, refund quota, or alter Item/Run/Artifact state.
 
+Discovery and the existing-grant direct preflight accept exact Rental History
+countdowns up to ten days. A fresh finite countdown above the 72-hour Work
+Ticket bound is recorded as `paid` with a rental expiry. A previously identified
+`paid` Source keeps that mode when the history countdown shortens or complete
+history proves inactivity. While the grant is active, Policy selects `direct`
+without consuming a resource. Once the grant expires, the paid Source is
+ineligible. Work Ticket and first-free consumption confirmation retain their
+respective countdown limits.
+
 Yanmaga's day-only countdown uses observation start plus `D*24-1` hours,
 minus five seconds of response-clock margin, as an eligibility estimate in
 `access_granted_until` (including D=1). It is not a proven exact expiry or

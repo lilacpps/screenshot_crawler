@@ -152,8 +152,8 @@ active・残り1日であった一方、旧計算の`(D-1)日`ではD=1が期限
 
 `access_granted_until`は日表示の場合には取得可否の目安であり、正確な終了日時や証明済みの
 lower boundではない。evidenceも`site_day_countdown_estimate`として時間表示と区別する。
-D=1..3はそれぞれ約23/47/71時間となり、既知quotaの期限がまだ未来でも、fresh有限観測で
-更新する。以前のfree/paidのtrusted-grant保存契約は維持する。期限内の候補は既存Policyでdirect。
+D=1..3はそれぞれ約23/47/71時間となり、既知quota/paidの期限がまだ未来でも、fresh有限観測で
+更新する。期限内の候補は既存Policyでdirect。
 保存期限が未来でもSource entry前にexact active Rental Historyを再確認し、不在/失効なら入場しない。
 Discoveryがcomplete inactiveを確認したら期限をclearし、既知quotaはquotaへ戻す。
 チケットへの暗黙fallback、消費の推測、既存quota履歴の書換えは行わない。
@@ -1495,18 +1495,32 @@ Yanmaga sends `free_until=None` on each refresh because no free-expiry value was
 observed; under the existing Catalog refresh contract this clears a stale
 free-expiry value. A public listing does not assert a new grant expiry, so
 `access_granted_until_observed=False` and Catalog preserves an existing grant.
-For otherwise unknown free/paid rows, fresh exact-target Rental History evidence retains a previous mode only while
-its trusted stored expiry remains future; it does not extend that expiry. For
-unknown/point-only rows, a fresh exact active card with a finite countdown imports a
-new `quota` classification and observed expiry. Missing, duplicate, mismatched,
-or active-without-finite-expiry evidence leaves the raw classification
-unchanged; `owned` is excluded. The general Catalog contract still treats an
-explicitly observed null as authoritative. Lead's isolated regression run
-confirmed preservation and clear behavior.
-Known quota additionally remains quota after complete exact-target inactive
-history proof, and that proof explicitly clears its old grant. Incomplete
-history is not inactive proof. This is the underlying ticket category; actual
-availability and consumption still require the live entry checks.
+作品一覧がunknownの既知freeについては、通常の有効な同話履歴と未来の保存済み期限が揃えば、
+既存modeと期限を維持する。unknown/point-onlyの行に対する有効な同話履歴は、有限期限とともに
+既存の`quota`へ取り込む。Work Ticketの72時間を超える表示は、実測した10日を上限として
+`paid`のレンタルとして取り込む。以前に`paid`と確認した話は表示が短くなっても`paid`を維持し、
+新しい有限期限を保存する。期限内の`paid`は既存Policyで追加消費なしの`direct`候補となる。
+取得直前にAdapterが同じ10日上限で同話の有効なレンタルを確認する。チケットと初回無料の
+消費確認はそれぞれの従来上限を使う。
+
+完全な同話履歴で不在・失効が確認された場合は保存期限を消去する。作品一覧がunknownでも、
+確認済み`paid`/`quota`の区分は維持し、期限のない`paid`は対象外となる。重複・不一致・不完全な
+履歴は失効の根拠に使わない。有限期限を証明できない読取結果は新しいgrantを作らない。
+`owned`をRental Historyから導出しない。設定・CLIの追加はなく、通常のFull Discoveryで更新する。
+
+2026-12-05 JSTに共有Chromeの「それでも明日も彼氏がいい」第47話を確認した。作品一覧と
+Rental Historyの両方に「レンタル期間」「残り10日」があり、旧72時間上限では履歴結果がunknownに
+なった。隔離Catalogで通常のFull Discoveryが50件完了し、第47話は`unknown → paid`となり、
+Batch Planで`direct`候補に入った。同じ更新で既存の第15〜17話の有効な短期レンタルも
+`quota`に戻った。通常Catalogにも対象作品だけFull Discoveryを実行し、50件完了と第47話の
+`paid → direct`を再確認した。実サイトでAdapterの取得前確認も通過し、同話のSource GETは
+ブラウザのrouteで送信前に止めた。この確認にViewerリクエストやヤンマガWebへの非GETはなく、
+本文取得は未実施。
+
+YanmagaのDiscovery/Policy/Adapter UnitとDiscovery/Rental History browser Integrationは
+281件成功。Adapter browser Integrationの権利確認に関わる30件も成功し、全体でskip 0。
+10日表示、上限超過、短くなった後の区分維持、失効後の対象外、取得前確認を検証した。
+ヤンマガ固有の変更のため、他サイトのIntegration、Research suite、full pytestは未実行。
 
 The Stage 01 authenticated sample had no wait marker classification and kept
 those rows unknown at that checkpoint. Stage 03 added the observed image marker

@@ -143,6 +143,8 @@ _MAX_HISTORY_ROWS = 1_000
 _HISTORY_PAGE_SIZE = 20
 _MAX_COUNTDOWN_HOURS = 23
 MAX_WAIT_RENTAL_COUNTDOWN_HOURS = 72
+# Rental History showed ten days remaining for an active point rental.
+MAX_EXISTING_RENTAL_COUNTDOWN_HOURS = 10 * 24
 _MAX_DATE_SKEW_SECONDS = 5
 
 
@@ -330,7 +332,7 @@ async def parse_rental_history_html(
         or observed_at.utcoffset() is None
         or isinstance(max_countdown_hours, bool)
         or not isinstance(max_countdown_hours, int)
-        or not 1 <= max_countdown_hours <= MAX_WAIT_RENTAL_COUNTDOWN_HOURS
+        or not 1 <= max_countdown_hours <= MAX_EXISTING_RENTAL_COUNTDOWN_HOURS
     ):
         return None
     if not isinstance(html, str) or not html:
@@ -407,7 +409,7 @@ async def _fetch_rental_history_observations(
     if (
         isinstance(max_countdown_hours, bool)
         or not isinstance(max_countdown_hours, int)
-        or not 1 <= max_countdown_hours <= MAX_WAIT_RENTAL_COUNTDOWN_HOURS
+        or not 1 <= max_countdown_hours <= MAX_EXISTING_RENTAL_COUNTDOWN_HOURS
     ):
         return None
     try:

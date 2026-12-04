@@ -323,7 +323,7 @@ def test_yanmaga_imports_only_fresh_finite_history_for_unknown_rows() -> None:
     assert records[external_id(1)].access_granted_until == expiry
     assert records[external_id(1)].access_granted_until_observed is True
     assert records[unknown_existing].access_mode == "quota"
-    assert records[expired_known].access_mode == "quota"
+    assert records[expired_known].access_mode == "paid"
     assert records[owned].access_mode == "unknown"
     assert records[external_id(6)].access_mode == "unknown"
     assert records[external_id(6)].access_granted_until is None
@@ -347,7 +347,7 @@ def test_yanmaga_imports_only_fresh_finite_history_for_unknown_rows() -> None:
 
 @pytest.mark.parametrize("previous_mode", ["quota", "paid", "unknown"])
 @pytest.mark.parametrize("history", ["inactive", "unknown", "duplicate"])
-def test_yanmaga_inactive_history_clears_grant_but_only_restores_known_quota(
+def test_yanmaga_inactive_history_clears_grant_but_keeps_known_rental_mode(
     previous_mode, history
 ) -> None:
     target = WatchlistTarget("test", "work", "yanmaga", WORK_URL, "test")
@@ -373,7 +373,7 @@ def test_yanmaga_inactive_history_clears_grant_but_only_restores_known_quota(
     record = adapter._records_from_snapshot(
         snapshot, target, work, adapter._fresh_history_grants, adapter._fresh_inactive_grants,
     )[0].source
-    expected = "quota" if previous_mode == "quota" and history == "inactive" else "unknown"
+    expected = previous_mode if history == "inactive" else "unknown"
     assert adapter.reconcile_access_mode(record.access_mode, previous, target) == expected
     assert record.access_granted_until is None
     assert record.access_granted_until_observed is (history == "inactive")

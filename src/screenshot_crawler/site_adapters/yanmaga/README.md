@@ -372,23 +372,26 @@ as `unknown`.
 On an authenticated complete listing, Discovery also makes one bounded
 same-work Rental History lookup for unknown/point-only rows and same-work sources with
 trusted grants. An exact active Rental History card with a fresh finite native
-countdown can promote an unknown/point-only row to `quota` and set the observed grant
-expiry. This recovers previously absent or unknown Catalog sources without
-inferring a consumption time or cooldown. Active evidence without a finite
+countdown can promote an unknown/point-only row to `quota` and set the observed
+grant expiry. A countdown above the 72-hour Work Ticket bound, up to the
+observed ten days, uses `paid` with the observed grant expiry. On subsequent
+refreshes, a known paid Source retains its mode as the countdown shortens.
+Both active grants qualify for `direct` after exact live revalidation. This
+recovers previously absent or unknown Catalog sources without inferring a
+consumption time or cooldown. Active evidence without a finite
 bound, missing or duplicate cards, and identity mismatches do not promote a
 row; `owned` rows are never imported. Rental History refresh expands the bounded
 native GET/Turbo More pages, including for positive-only direct-entry checks.
 Discovery uses complete active/inactive observations: confirmed absence/expiry
-explicitly clears the grant. A previously known quota Source remains quota on
-an otherwise unknown row after verified expiry; prior free/paid/unknown rows
-are not promoted by inactive history. This restores ticket candidacy, not proof
-that a new ticket is currently usable. Incomplete/ambiguous history cannot clear
-grants. Refresh never consumes a resource or changes Item/Run/Artifact state.
-For otherwise unknown free/paid rows, a previously trusted future grant keeps
-its existing mode and expiry when active history confirms it. Known quota
-Sources refresh their grant from each fresh finite history observation. The
-lookup is metadata-only and does not open an
-episode or invoke an access control.
+explicitly clears the grant. A previously known quota or paid Source retains
+its mode on an otherwise unknown row after verified expiry. The quota Source
+may qualify for the existing Work Ticket pass, and the paid Source is skipped.
+Incomplete or ambiguous history cannot clear grants. Refresh never consumes a
+resource or changes Item/Run/Artifact state. A trusted free grant retains its
+mode and existing expiry when ordinary active history confirms it. Known quota
+and paid Sources refresh their grant from each fresh finite history observation.
+The lookup is metadata-only and does not open an episode or invoke an access
+control.
 
 On 2026-11-16, an isolated validation and the authorized normal-Catalog full
 Discovery both recovered the previously `unknown` work-dual chapters 26, 27,

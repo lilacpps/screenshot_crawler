@@ -51,6 +51,7 @@ from screenshot_crawler.site_adapters.yanmaga.native_capture import (
     verify_yanmaga_native_group,
 )
 from screenshot_crawler.site_adapters.yanmaga.rental_history import (
+    MAX_EXISTING_RENTAL_COUNTDOWN_HOURS,
     MAX_WAIT_RENTAL_COUNTDOWN_HOURS,
     RentalCountdown,
     fetch_rental_history_countdowns,
@@ -842,7 +843,7 @@ class YanmagaAdapter(SiteAdapter):
                     page,
                     observed_mypage_href=account_link,
                     targets=(expected,),
-                    max_countdown_hours=MAX_WAIT_RENTAL_COUNTDOWN_HOURS,
+                    max_countdown_hours=MAX_EXISTING_RENTAL_COUNTDOWN_HOURS,
                 )
                 matches = [
                     value
