@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -358,8 +359,9 @@ def test_corrupt_reference_is_a_planning_error_before_reader_access(tmp_path):
         planner.plan(site="bookwalker", now=NOW)
 
 
+@pytest.mark.parametrize("archive_spelling", ["canonical", "alternate"])
 async def test_local_completion_retries_without_quota_or_reader_after_catalog_failure(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, archive_spelling
 ):
     catalog, rows, watchlist, policies, manager, planner = catalog_fixture(tmp_path)
     _, source, target = rows[0]
@@ -368,9 +370,25 @@ async def test_local_completion_retries_without_quota_or_reader_after_catalog_fa
     session.finish(PageState.END.value, "end", {"title": "Synthetic", "genre": "test"})
     catalog.record_quota_access(source.id, quota_started_at=NOW, access_granted_until=None)
     adapters = AdapterRegistry()
+
+    def package(*args, **kwargs):
+        result = package_crawl_output(*args, **kwargs)
+        if archive_spelling == "alternate":
+            path = result.archive_path
+            status = json.loads(result.status_path.read_text(encoding="utf-8"))
+            status["archive_path"] = (
+                path.as_posix().replace("/Books/", "/books/")
+                if os.name == "nt"
+                else (path.parent / ".." / path.parent.name / path.name).as_posix()
+            )
+            assert status["archive_path"] != path.as_posix()
+            result.status_path.write_text(json.dumps(status), encoding="utf-8")
+        return result
+
     # Local completion must not even instantiate an adapter or runner.
     executor = BatchExecutor(
-        catalog, policies, adapters, watchlist=watchlist, library_dir=tmp_path / "Books"
+        catalog, policies, adapters, watchlist=watchlist, library_dir=tmp_path / "Books",
+        package_function=package,
     )
     candidate = planner.plan(site="bookwalker", now=NOW).candidates[0]
     assert candidate.local_completion and not candidate.consumes_quota
@@ -384,7 +402,16 @@ async def test_local_completion_retries_without_quota_or_reader_after_catalog_fa
         await executor.execute_candidate(Page(), candidate, now=NOW)
     loaded = manager.load(source, target)
     archive = Path(loaded.info["package_intent"]["archive"])
+    status_path = Path(loaded.info["package_intent"]["status"])
     original = archive.read_bytes()
+    original_status = status_path.read_bytes()
+    foreign_status = json.loads(original_status)
+    foreign_status["archive_path"] = archive.with_name("different.zip").as_posix()
+    status_path.write_text(json.dumps(foreign_status), encoding="utf-8")
+    with pytest.raises(BatchPlanningError, match="status belongs to another acquisition"):
+        planner.plan(site="bookwalker", now=NOW)
+    assert archive.read_bytes() == original
+    status_path.write_bytes(original_status)
     monkeypatch.setattr(catalog, "finalize_successful_crawl", finalize)
     candidate2 = planner.plan(site="bookwalker", now=NOW).candidates[0]
     result = await executor.execute_candidate(Page(), candidate2, now=NOW)

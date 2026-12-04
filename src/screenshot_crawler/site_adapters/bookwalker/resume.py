@@ -205,9 +205,12 @@ class BookWalkerResumeManager:
         if status.exists():
             try:
                 record = json.loads(status.read_text(encoding="utf-8"))
+                # On Windows the packager can record different casing for the same ZIP.
+                recorded_archive = record.get("archive_path")
                 if (
                     record.get("source_output_dir") != session.directory.as_posix()
-                    or record.get("archive_path") != archive.as_posix()
+                    or not isinstance(recorded_archive, str)
+                    or plain_path(Path(recorded_archive)).as_posix() != archive.as_posix()
                     or record.get("page_count") != len(session.store.pages)
                 ):
                     if archive.exists():

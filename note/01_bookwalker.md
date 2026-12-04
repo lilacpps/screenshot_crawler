@@ -2321,7 +2321,12 @@ local quotaの初回枠・続行・reset・記録時点・自動refund禁止は2
 削除すれば旧出力を残して別の取得UUIDで最初から取り直し、quota履歴は戻さない。
 破損・別identity・欠落画像はreader接触前に可能な検証を行って停止する。
 正常終端済みのZIP／Catalog処理はreaderを開かず再試行でき、公開Item statusは増やさない。
+ZIPの所有確認では、完了statusの `archive_path` と予定パスを解決して比較する。
+Windowsのドライブ文字や `Books` の表記が異なっても同じパスへ解決すれば、取得ディレクトリ・
+ページ数およびZIP内の全ファイル名・SHA-256の照合を続ける。別のパスを指すstatusは停止する。
 各attemptは新規CrawlRunで履歴を残す。実データと共通の永続化契約はCore note §15を参照。
+2026-12-05にItem 1906の既存349ページZIPを使用し、reader接続なしでCatalogの完了処理を確認した。
+ZIPのSHA-256と更新日時は一致し、quotaの記録も変化しなかった。
 
 再開時はHomeを省き、保存済みcheckpointのCID/総数/layoutと、実際のcounterを照合する。
 layoutが異なる場合は上記のsource-native単ページ・見開き照合を使う。
