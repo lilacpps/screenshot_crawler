@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
-    QMessageBox,
     QPushButton,
     QTextEdit,
     QVBoxLayout,
@@ -54,7 +53,7 @@ class JobsPage(QWidget):
 
     rerunRequested = Signal(str)
     startRequested = Signal(str)
-    forceStopRequested = Signal()
+    stopRequested = Signal()
     cancelRequested = Signal(str)
 
     def __init__(self, store: JobStore, controller: JobController, parent=None) -> None:
@@ -82,14 +81,12 @@ class JobsPage(QWidget):
         self.refresh_button = QPushButton("更新")
         self.refresh_button.clicked.connect(self.refresh)
         controls.addWidget(self.refresh_button)
-        self.stop_button = QPushButton("停止要求")
+        self.stop_button = QPushButton("安全停止")
+        self.stop_button.setToolTip("実行中のジョブを次の安全な区切りで停止します。")
         self.stop_button.clicked.connect(self._request_stop)
         controls.addWidget(self.stop_button)
-        self.force_button = QPushButton("強制終了（非常）")
-        self.force_button.clicked.connect(self._force_stop)
-        controls.addWidget(self.force_button)
         self.cancel_button = QPushButton("キュー取消")
-        self.cancel_button.clicked.connect(self._request_stop)
+        self.cancel_button.clicked.connect(self._cancel_queued)
         controls.addWidget(self.cancel_button)
         self.resume_button = QPushButton("選択ジョブを開始")
         self.resume_button.clicked.connect(self._resume_selected)
@@ -176,6 +173,8 @@ class JobsPage(QWidget):
     def _show_selected(self, index: int) -> None:
         if index < 0 or index >= len(getattr(self, "_rows", ())):
             self.details.clear()
+            self.stop_button.setEnabled(False)
+            self.cancel_button.setEnabled(False)
             return
         row = self._rows[index]
         tasks = self.store.list_tasks(row["job_id"])
@@ -258,9 +257,7 @@ class JobsPage(QWidget):
             else:
                 bar.setValue(min(old_value, bar.maximum()))
             self._details_text = text
-        active = row["state"] in {"planning", "running"}
-        self.stop_button.setEnabled(active)
-        self.force_button.setEnabled(active)
+        self.stop_button.setEnabled(row["job_id"] == self.controller.active_job_id)
         self.cancel_button.setEnabled(row["state"] == "queued")
         self.resume_button.setEnabled(not self._start_blocked and row["state"] == "queued" and self.controller.active_job_id is None)
         self.rerun_button.setEnabled(not self._start_blocked and row["state"] in TERMINAL_JOB_STATES)
@@ -279,28 +276,13 @@ class JobsPage(QWidget):
 
     def _request_stop(self) -> None:
         job_id = self._selected_job_id()
-        if job_id is not None:
-            if self.controller.active_job_id == job_id:
-                self.controller.request_stop()
-            else:
-                self.cancelRequested.emit(job_id)
-            self.refresh()
+        if job_id is not None and self.controller.active_job_id == job_id:
+            self.stopRequested.emit()
 
-    def _force_stop(self) -> None:
+    def _cancel_queued(self) -> None:
         job_id = self._selected_job_id()
-        if job_id is None or self.controller.active_job_id != job_id:
-            return
-        answer = QMessageBox.warning(
-            self,
-            "強制終了の確認",
-            "workerを強制終了します。Quota・チケット・成果物の消費状態が不明になる可能性があります。\n"
-            "自動再試行は行われません。続行しますか？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            if self.controller.active_job_id == job_id:
-                self.forceStopRequested.emit()
+        if job_id is not None and self.controller.active_job_id != job_id:
+            self.cancelRequested.emit(job_id)
             self.refresh()
 
     def _request_rerun(self) -> None:

@@ -122,11 +122,12 @@ shows a common Resource by default; expandable per-site overrides take precedenc
 Resource settings do not affect normal Batch Run.
 Watchlist-save Full Discovery retains one compact target/warning Yes/No prompt.
 Legacy persisted plan-bound jobs retain their previous verification.
-The main-window emergency button force-stops the active worker without a second
-confirmation, latches automatic dispatch and preserves interrupted/unknown
-consumption semantics. Shared Chrome remains open. Automatic dispatch resumes
-only after explicit acknowledgement and fresh worker-exit checks.
-Unverified worker survival blocks new execution.
+The main window and job history offer `安全停止` for the active job. The worker
+receives a cooperative stop request and exits at an existing cancellation
+checkpoint. Reservations continue through the serial supervisor once it verifies
+completion. Shared Chrome remains open. If the worker has already completed
+successfully, the verified result stays successful. Unverified worker survival
+blocks new execution.
 
 ## GUI schedule execution (2026-12-03)
 
@@ -143,10 +144,14 @@ Schedule switches and edits cancel unstarted automatic reservations only.
 Started work continues and operator-triggered presets remain usable while
 automatic scheduling is OFF. The GUI starts checking future slots on startup.
 A same-session interruption in polling can catch up today's JST slots. Old
-reservations require review. Failed, partial, interrupted, cancelled or
-consumption-unknown runs latch automatic dispatch. Explicitly starting one
-job leaves that latch in place. Failure and skip evidence come from the
-management DB and Worker events.
+reservations require review. When the worker has finished under supervision,
+job results such as failed, partial and cancelled, and an unknown consumption
+outcome recorded for a candidate, stay in job history. Later reservations still
+use the usual planning and resource checks. The failed job itself is never
+automatically retried. Worker interruption or unverified exit, and preparation,
+start, supervision or storage errors still pause automatic
+dispatch. Explicitly starting one job leaves a stored pause in place. Failure
+and skip evidence come from the management DB and Worker events.
 
 ## Watchlist Discovery switches (2026-10-31)
 

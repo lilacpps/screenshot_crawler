@@ -795,14 +795,6 @@ class JobStore:
                 )))"""
             ))
 
-    def has_unknown_consumption(self, job_id: str) -> bool:
-        with closing(self._connect()) as connection:
-            return connection.execute(
-                """SELECT 1 FROM job_tasks WHERE job_id=? AND unknown_count>0
-                UNION ALL SELECT 1 FROM job_events WHERE job_id=? AND event_type='grant_unknown' LIMIT 1""",
-                (job_id, job_id),
-            ).fetchone() is not None
-
     def schedule_origin(self, job_id: str) -> sqlite3.Row | None:
         with closing(self._connect()) as connection:
             return connection.execute("SELECT * FROM schedule_runs WHERE job_id=?", (job_id,)).fetchone()

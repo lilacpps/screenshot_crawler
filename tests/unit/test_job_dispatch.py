@@ -121,17 +121,46 @@ def test_grant_consent_dynamic_sites_and_empty_explicit_selection(env):
         prepare_schedule(unsupported, context)
 
 
-@pytest.mark.parametrize("state", ["failed", "partial", "interrupted", "cancelled", "unknown"])
-def test_failure_latch_holds_reservations_and_explicit_success_does_not_resume(env, state):
+@pytest.mark.parametrize(("state", "unknown"), [
+    ("failed", False), ("partial", False), ("cancelled", False),
+    ("failed", True), ("succeeded", True),
+])
+def test_terminal_job_outcomes_allow_next_scheduled_job(env, state, unknown):
+    dispatcher, context, clock = env
+    store = dispatcher.store
+    store.save(_config(), clock[0])
+    batch = replace(_config(), action="batch_run", allow_resource_consumption=True)
+    request = prepare_schedule(batch, context).request
+    first = dispatcher.queue(request)
+    assert dispatcher.launch(dispatcher.next_entry(context, [first]), context) == first
+    if unknown:
+        dispatcher.controller.store.append_event(JobEvent(first, "grant_unknown", result="unknown"))
+    _finish(dispatcher, state)
+    assert dispatcher.controller.store.get_job(first)["state"] == state
+    if unknown:
+        assert any(event["event_type"] == "grant_unknown" for event in store.jobs.list_events(first))
+    assert store.settings()["paused_reason"] is None
+    assert store.settings()["dispatch_job_id"] is None
+    assert dispatcher.next_entry(context, [first]) is None
+
+    clock[0] += timedelta(minutes=10)
+    due, = dispatcher.scheduler.tick(context)
+    entry = dispatcher.next_entry(context, [first])
+    assert entry.run["run_id"] == due
+    second = dispatcher.launch(entry, context, dispatcher.prepare(entry, context))
+    assert second != first
+    assert store.run_for_job(second)["state"] == "admitted"
+    _finish(dispatcher)
+
+
+def test_interruption_latch_holds_reservations_and_explicit_success_does_not_resume(env):
     dispatcher, context, clock = env
     store = dispatcher.store
     preset = store.save(_config(), clock[0])
     request = prepare_schedule(_config(), context).request
     first = dispatcher.queue(request)
     dispatcher.launch(dispatcher.next_entry(context, [first]), context)
-    if state == "unknown":
-        dispatcher.controller.store.append_event(JobEvent(first, "grant_unknown"))
-    _finish(dispatcher, "succeeded" if state == "unknown" else state)
+    _finish(dispatcher, "interrupted")
     assert store.settings()["paused_reason"]
     clock[0] += timedelta(minutes=10)
     dispatcher.scheduler.tick(context)
@@ -177,18 +206,21 @@ def test_atomic_admission_and_cancel_created_job(env):
     assert dispatcher.controller.store.list_tasks(job_id)[0]["state"] == "cancelled"
 
 
-def test_restart_holds_old_running_intent_and_bound_context(env):
+@pytest.mark.parametrize("state", ["failed", "interrupted"])
+def test_restart_holds_old_running_intent_and_bound_context(env, state):
     dispatcher, context, clock = env
     preset = dispatcher.store.save(_config(), clock[0])
     held = dispatcher.reserve_manual(preset, 1, context)
     old_job = dispatcher.queue(prepare_schedule(_config(), context).request)
     dispatcher.store.set_dispatch_job(old_job)
-    dispatcher.controller.store.set_state(old_job, "failed")
+    dispatcher.controller.store.set_state(old_job, state)
     restarted = JobDispatcher(dispatcher.controller, Scheduler(dispatcher.store, clock=lambda: clock[0]))
     restarted.startup(())
     assert restarted.store.runs()[0]["run_id"] == held
     assert restarted.store.runs()[0]["state"] == "held"
-    assert old_job in restarted.store.settings()["paused_reason"]
+    settings = restarted.store.settings()
+    assert settings["dispatch_job_id"] is None
+    assert settings["paused_reason"] == (f"interrupted — {old_job}" if state == "interrupted" else None)
     other = replace(context, library_dir=context.library_dir + "-other")
     assert restarted.next_entry(other, []) is None
     with pytest.raises(RuntimeError, match="bound execution environment"):

@@ -1467,27 +1467,15 @@ browser-backed site Integration, Research and Live were not run: the change is
 limited to GUI controls and per-site worker argument transport, with no Runner,
 Site Policy, Adapter/DOM or Catalog schema changes. No live tickets were used.
 
-The fixed header now has a red `緊急停止` button outside the scrollable Inventory
-and monitor. Active jobs enable it; idle/queued-only states leave it disabled.
-One click calls the existing `JobController.force_stop()` without a confirmation.
-Before stopping, the GUI latches automatic queue dispatch and clears deferred
-rerun/editor Full launch intents. Persisted queue entries remain available for
-explicit start or acknowledged resumption. The controller
-retains identity/token/OS-start checks, bounded termination, interrupted status,
-unknown resource consumption and the orphaned-child new-job guard. The GUI never
-assigns controller state or kills Chrome, deletes partial output or retries the
-job. Stop errors remain visible and allow retry while active. Monitor and editor
-state refresh after the call even though passive views do not own termination.
-The Jobs-page confirmation-based emergency operation remains available.
-
-Emergency-button verification: **121 passed, 0 skipped** across GUI execution,
-main-window smoke, management jobs and both Watchlist editors
-(`.tmp/gui-emergency-affected.xml`). Independent review passed and reran the five
-emergency cases (idle, stopped, failure, orphaned child, broken monitor).
-Whole-tree ruff and diff whitespace checks passed. An isolated offscreen sample
-render checks header placement; no operational job or shared browser was stopped.
-Full suite, browser-backed site Integration, Research and live verification were
-not rerun for this UI-only reuse of the unchanged controller termination path.
+The fixed header and Jobs history use `安全停止` for the active job. The GUI calls
+`JobController.request_stop()` and the worker checks the job-specific
+`cancel.request` file at its existing safe boundaries. Active work can take
+until the next checkpoint to finish. The worker records cancellation and any
+confirmed progress. A verified success wins if the stop request arrived too late.
+Other reservations remain eligible and start after the supervisor releases the
+worker. Shared Chrome stays open. Worker identity, process-start and ownership
+checks remain part of supervision. Offscreen tests use a synthetic worker to
+check both GUI buttons, deferred dispatch and the per-job cancellation file.
 
 Ordinary new GUI requests persist `fingerprint_kind="inputs-v1"` and an
 `inputs-v1:` fingerprint; absent kinds retain legacy compatibility. Piccoma normal Batch and grant-only `all` / `binge_ticket` requests include
@@ -4425,10 +4413,13 @@ JobControllerの所有権取得後に旧workerの状態を確認し、移行直�
 未開始定期分はOFF・編集・削除で取消し、手動予約は作成時の設定を保持する。
 通常手動とプリセットの自動開始は共通Dispatcherへ集約する。待機プリセットは開始可能なときに
 最新Watchlistから明示keyを抽出して既存形式の実行要求を作り、Jobと予約を同じSQLite transactionで関連付ける。
-開始・停止・ログは既存JobControllerとWorkerが管理する。異常終了、消費結果不明、緊急停止は
-永続化した安全停止で後続の自動開始を止める。前回セッションの未開始プリセットは要確認として保留する。
+開始・停止・ログは既存JobControllerとWorkerが管理する。監視下で終了したジョブの失敗・一部成功・取消と、
+候補の消費結果不明は履歴に記録し、後続の予約は通常のPlannerとSite Policyの判定に進む。失敗ジョブの自動再試行はしない。
+「安全停止」で協調停止を要求した場合は、Workerの終了後に後続予約の開始を継続する。
+Workerの異常中断・終了未確認、予約の準備・開始・監視・管理DBのエラーでは自動実行を保留する。
+保存済みの停止は明示再開まで維持する。前回セッションの未開始プリセットは要確認として保留する。
 ツールバーの「スケジュール」から非モーダル画面を開き、環境の紐付け、全体/個別ON/OFF、登録・編集・
-複製・削除・上下移動・今すぐ実行・予約取消・安全停止からの再開を操作する。管理画面を閉じていても
+複製・削除・上下移動・今すぐ実行・予約取消・自動実行の再開を操作する。管理画面を閉じていても
 GUI起動中の5秒タイマーが予定を判定し、500msのWorker監視が待機からの開始を判定する。
 当日の同一セッションのみ補完し、起動以前の予定と前日以前の予定は遡及しない。
 履歴の起動元、予定、実開始、遅延、設定、関連Jobは予約とWorker開始イベントに基づく。

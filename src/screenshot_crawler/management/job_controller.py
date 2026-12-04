@@ -559,10 +559,11 @@ class JobController:
             and bool(summary["process_succeeded"])
             and int(summary["finished_tasks"]) == expected_tasks
         )
-        if cancelled:
-            state = "partial" if has_success else "cancelled"
-        elif authoritative_success:
+        # A stop request can arrive after the worker has recorded success.
+        if authoritative_success:
             state = "succeeded"
+        elif cancelled:
+            state = "partial" if has_success else "cancelled"
         elif has_success:
             state = "partial"
         else:

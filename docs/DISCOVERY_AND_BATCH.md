@@ -3201,10 +3201,11 @@ configuration still stops it. Legacy persisted plan fingerprints retain their
 original preflight. Watchlist-save Full keeps one target/warning Yes/No prompt.
 The worker appends structured candidate/resource/task events to JSONL. The GUI does
 not parse stdout; it records the metrics writer's emitted path and sanitized
-stdout/stderr references. A stop request is cooperative at safe boundaries;
-force termination is `interrupted` with resource consumption unknown and never
-automatically retried. Incomplete event tails, management DB/event/log write
-failures, stale worker identity, or missing heartbeat are fail-closed. A queued
+stdout/stderr references. The GUI's `安全停止` requests a cooperative stop at safe
+boundaries for the active job. The queue continues after worker exit. A forced
+or unverified interruption remains `interrupted` with resource consumption
+unknown and is never automatically retried. Incomplete event tails, management
+DB/event/log write failures, or an unverifiable worker identity are fail-closed. A queued
 job is never auto-started after GUI restart; Resume and rerun are explicit, with
 rerun creating a fresh request from current selection and configuration.
 

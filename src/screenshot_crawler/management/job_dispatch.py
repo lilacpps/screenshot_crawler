@@ -74,10 +74,10 @@ class JobDispatcher:
             self.pause(self.controller.supervision_error or "previous worker exit is unverified")
         if state is None or job_id is None:
             return
-        if state != "succeeded":
+        # Worker results are recorded per job. A normal terminal result does
+        # not prevent dispatch of another reservation.
+        if state not in {"succeeded", "failed", "partial", "cancelled"}:
             self.pause(f"{state} — {job_id}")
-        elif self.controller.store.has_unknown_consumption(job_id):
-            self.pause(f"resource consumption is unknown — {job_id}")
         if not self.controller.orphaned_live_worker:
             self.store.set_dispatch_job(None)
 

@@ -197,7 +197,7 @@ class SchedulesPage(QWidget):
         self.bind_button.setText("実行環境を変更" if bound else "実行環境を紐付け")
         pause = self.dispatcher.storage_error or settings["paused_reason"]
         self.resume_button.setEnabled(bool(pause) and current is None)
-        health = ("安全停止 — " + pause if pause else "全体 OFF" if not settings["enabled"]
+        health = ("自動実行保留 — " + pause if pause else "全体 OFF" if not settings["enabled"]
                   else "待機 — 実行環境を確認" if not matches else "稼働中")
         wait = self.dispatcher.wait_reason if pending else ""
         active_text = "—"
@@ -469,7 +469,7 @@ class SchedulesPage(QWidget):
         if duplicate:
             text += "\n\n同じ設定の予約または Job があります。別の手動予約を追加します。"
         if self.store.settings()["paused_reason"]:
-            text += "\n\n安全停止を維持したまま、この予約だけの手動開始を要求します。"
+            text += "\n\n自動実行を保留したまま、この予約だけの手動開始を要求します。"
         if not self._confirm("今すぐ実行", text):
             return
         run_id = None

@@ -218,11 +218,17 @@ transaction. The worker starts behind the existing controller start gate.
 
 The GUI's 5-second occurrence timer and 500-ms supervisor poll have separate
 responsibilities. A durable dispatch pointer and pause reason protect
-the interval between a launch and verified completion. Earlier session
-reservations move to held, and an explicit single start leaves the
-automatic dispatch pause in place. Cancelled and skipped reservations are
-visible even without a Job. A Job's actual start time comes from its
-imported `job_started` event.
+the interval between a launch and verified completion. The dispatcher releases
+the pointer after normal worker completion, including failed, partial and
+cancelled jobs. Candidate consumption events remain part of the job record.
+Later reservations pass through the existing planning and resource checks.
+The GUI's cooperative stop writes a per-job cancellation request. Other
+reservations wait for worker completion and remain eligible for dispatch.
+Interruption and dispatch infrastructure failures retain the pause. Earlier
+session reservations move to held, and an explicit single start leaves an
+existing pause in place. Cancelled and skipped reservations are visible even
+without a Job. A Job's actual start time comes from its imported `job_started`
+event.
 
 ## Phase 4A status
 

@@ -209,16 +209,12 @@ authorizes that grant pass.
 Watchlist-save Full Discovery retains one compact Yes/No confirmation with target
 keys and warnings. It does not compute or display candidate counts or a plan hash.
 
-The fixed main-window header exposes a red `緊急停止` button, enabled only for an
-active job. It calls the existing identity-checked `JobController.force_stop()`
-without confirmation. Before termination the GUI persists the automatic
-dispatch pause and clears deferred editor/rerun intents. Persisted queued jobs
-stay available for explicit start or reviewed resumption. Forced results remain interrupted/consumption-unknown;
-shared Chrome and existing output files are not closed or cleaned up. Stop failures
-remain visible and retryable while a job is active. An unverified surviving child
-continues to block new execution. Monitor/editor controls refresh after the call;
-passive-view failures cannot prevent termination. Jobs history retains its existing
-confirmation-based force-stop operation.
+The fixed main-window header and the selected active job in Jobs history expose
+`安全停止`. Both call `JobController.request_stop()` without confirmation. The
+worker checks the per-job cancellation file at its existing checkpoints and
+records its result. Shared Chrome and saved output stay available. Queued and
+scheduled jobs remain eligible after worker completion. An unverified previous
+worker continues to block new execution.
 
 The `スケジュール` toolbar opens a nonmodal manager for site presets. It
 shows fixed JST next slots, pending reservations, recent outcomes and

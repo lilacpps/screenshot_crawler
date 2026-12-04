@@ -398,6 +398,40 @@ def test_finished_worker_with_partial_event_tail_is_interrupted(tmp_path: Path) 
     controller.close()
 
 
+@pytest.mark.parametrize("worker_result", ["succeeded", "cancelled"])
+def test_cooperative_stop_uses_worker_completion_result(tmp_path, monkeypatch, worker_result):
+    store = JobStore(tmp_path / "management.sqlite")
+    controller = JobController(store)
+    job_id = controller.queue(_request())
+    store.set_state(job_id, "running")
+    controller.active_job_id = job_id
+    controller.request_stop()
+    assert (store.job_dir(job_id) / "cancel.request").is_file()
+
+    sink = JsonlEventSink(store.job_dir(job_id) / "events.jsonl", job_id)
+    if worker_result == "succeeded":
+        for task in store.list_tasks(job_id):
+            sink.emit(JobEvent(job_id, "task_finished", task_id=task["task_id"], result="succeeded"))
+    sink.emit(JobEvent(job_id, "job_finished", result=worker_result))
+    sink.emit(JobEvent(job_id, "process_exited", result=worker_result))
+
+    class FinishedProcess:
+        pid = 1
+        returncode = 0
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr("screenshot_crawler.management.job_controller._identity_matches", lambda *a, **k: True)
+    controller.process = FinishedProcess()
+    try:
+        assert controller.poll() == worker_result
+        assert controller.active_job_id is None
+        assert json.loads(store.get_job(job_id)["summary_json"])["cancel_requested"] is True
+    finally:
+        controller.close()
+
+
 def test_supervision_db_failure_stops_live_worker_via_filesystem_sentinel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

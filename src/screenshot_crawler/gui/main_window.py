@@ -325,21 +325,19 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Screenshot Crawler — 作品管理")
         root = QWidget(self)
         root_layout = QVBoxLayout(root)
-        emergency = QHBoxLayout()
-        emergency.addStretch()
-        self.emergency_stop_button = QPushButton("緊急停止")
-        self.emergency_stop_button.setObjectName("emergency_stop_button")
-        self.emergency_stop_button.setStyleSheet(
+        stop_controls = QHBoxLayout()
+        stop_controls.addStretch()
+        self.safe_stop_button = QPushButton("安全停止")
+        self.safe_stop_button.setObjectName("safe_stop_button")
+        self.safe_stop_button.setStyleSheet(
             "QPushButton { background:#b42318; color:white; font-weight:bold; padding:6px 18px; }"
             "QPushButton:disabled { background:#ddd; color:#777; }"
         )
-        self.emergency_stop_button.setToolTip(
-            "確認なしで実行中workerを強制停止。消費・出力状態は未確認となり、自動再試行しません。"
-        )
-        self.emergency_stop_button.setEnabled(False)
-        self.emergency_stop_button.clicked.connect(self._emergency_stop)
-        emergency.addWidget(self.emergency_stop_button)
-        root_layout.addLayout(emergency)
+        self.safe_stop_button.setToolTip("実行中のジョブを次の安全な区切りで停止します。後続の予約は継続します。")
+        self.safe_stop_button.setEnabled(False)
+        self.safe_stop_button.clicked.connect(self._request_job_stop)
+        stop_controls.addWidget(self.safe_stop_button)
+        root_layout.addLayout(stop_controls)
         upper = QWidget(root)
         outer = QVBoxLayout(upper)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1557,12 +1555,12 @@ class MainWindow(QMainWindow):
             LOGGER.debug("execution monitor follow failed", exc_info=True)
         self._dispatch_jobs(explicit_job=job_id)
         self._monitor_followed_active_id = dispatcher.controller.active_job_id
-        self._refresh_emergency_controls()
+        self._refresh_stop_controls()
         self.statusBar().showMessage(f"ジョブをキューしました: {job_id}")
 
-    def _refresh_emergency_controls(self) -> None:
+    def _refresh_stop_controls(self) -> None:
         controller = self._job_controller
-        self.emergency_stop_button.setEnabled(
+        self.safe_stop_button.setEnabled(
             controller is not None and controller.active_job_id is not None
         )
         if controller is not None and getattr(controller, "orphaned_live_worker", False):
@@ -1570,52 +1568,24 @@ class MainWindow(QMainWindow):
                 button.setEnabled(False)
 
     @Slot()
-    def _emergency_stop(self) -> None:
+    def _request_job_stop(self) -> None:
         controller = self._job_controller
         if controller is None or controller.active_job_id is None:
-            self._refresh_emergency_controls()
+            self._refresh_stop_controls()
             return
-        # Pause session dispatch even if termination fails or races with normal
-        # completion. Persisted queued jobs remain available for explicit start.
-        if self._dispatcher is not None:
-            try:
-                self._dispatcher.pause(f"emergency stop — {controller.active_job_id}")
-            except Exception:
-                LOGGER.exception("could not persist the automatic dispatch stop")
-        self._pending_rerun = None
-        self._rerun_original_id = None
-        self._pending_work_full = None
-        self._pending_editor_full = None
-        self.emergency_stop_button.setEnabled(False)
+        # The dispatcher will release the next reservation after the worker exits.
         try:
-            job_id = controller.active_job_id
-            controller.force_stop()
-            if self._dispatcher is not None and controller.active_job_id is None:
-                self._dispatcher.observe(job_id, "interrupted")
+            controller.request_stop()
         except Exception as exc:
-            LOGGER.exception("emergency worker stop failed")
-            self.error_label.setText(f"緊急停止失敗（停止未確認）: {exc}")
-            self.statusBar().showMessage("緊急停止失敗：workerの停止を確認できません")
+            LOGGER.exception("could not request cooperative job stop")
+            self.error_label.setText(f"安全停止の要求に失敗しました: {exc}")
+            self.statusBar().showMessage("安全停止の要求に失敗しました")
+            return
+        if controller.supervision_error:
+            self.error_label.setText(controller.supervision_error)
+            self.statusBar().showMessage("安全停止の要求を確認できません")
         else:
-            unverified = (
-                controller.active_job_id is not None
-                or getattr(controller, "orphaned_live_worker", False)
-            )
-            message = (
-                "緊急停止：workerの終了を確認できません。ジョブ履歴を確認してください。"
-                if unverified else "緊急停止しました。消費・出力状態は未確認です。自動再試行しません。"
-            )
-            self.error_label.setText(message)
-            self.statusBar().showMessage(message)
-        finally:
-            # Supervision precedes passive views; a broken monitor must never
-            # prevent termination or hide a still-active worker's stop button.
-            self._refresh_emergency_controls()
-            try:
-                self._poll_jobs()
-            except Exception:
-                LOGGER.debug("post-emergency job refresh failed", exc_info=True)
-            self._refresh_emergency_controls()
+            self.statusBar().showMessage("安全停止を要求しました。処理の区切りで終了します")
 
     @Slot(str)
     def _execution_succeeded(self, output: str) -> None:
@@ -1653,7 +1623,7 @@ class MainWindow(QMainWindow):
                 self._jobs_page.set_start_blocked(self._discovery_busy())
                 self._jobs_page.rerunRequested.connect(self._rerun_job)
                 self._jobs_page.startRequested.connect(self._resume_history_job)
-                self._jobs_page.forceStopRequested.connect(self._emergency_stop)
+                self._jobs_page.stopRequested.connect(self._request_job_stop)
                 self._jobs_page.cancelRequested.connect(self._cancel_queued_job)
             except Exception:
                 self._jobs_page = None
@@ -1723,7 +1693,7 @@ class MainWindow(QMainWindow):
                 return
             if entry.job_id is not None:
                 dispatcher.launch(entry, context)
-                self._refresh_emergency_controls()
+                self._refresh_stop_controls()
                 return
             if not dispatcher.catalog_available(context.catalog_path):
                 return
@@ -1755,7 +1725,7 @@ class MainWindow(QMainWindow):
                 return
             assert isinstance(result, PreparedSchedule)
             dispatcher.launch(entry, context, result)
-            self._refresh_emergency_controls()
+            self._refresh_stop_controls()
         except Exception as exc:  # noqa: BLE001 - Qt callback must latch ambiguous admission
             dispatcher.fail_closed(exc)
             self._report_job_error(exc)
@@ -1911,7 +1881,7 @@ class MainWindow(QMainWindow):
         self.reload()
 
     def _poll_jobs(self) -> None:
-        self._refresh_emergency_controls()
+        self._refresh_stop_controls()
         if self._job_controller is None or self._closed:
             return
         active = self._job_controller.active_job_id
@@ -1928,7 +1898,7 @@ class MainWindow(QMainWindow):
             self._registration_editor.set_active_job(self._job_controller.active_job_id is not None
                 or self._discovery_busy() or getattr(self._job_controller, "orphaned_live_worker", False)
                 or getattr(self._job_controller, "supervision_error", False))
-        self._refresh_emergency_controls()
+        self._refresh_stop_controls()
         if self._work_editor is not None:
             self._work_editor.set_active_job(self._job_controller.active_job_id is not None or self._discovery_busy())
         editor = getattr(self, "_watchlist_editor", None)

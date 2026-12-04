@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -12,13 +11,8 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from screenshot_crawler.gui.main_window import MainWindow
-from screenshot_crawler.management.execution import ExecutionPlanService, JobExecutionRequest
+from screenshot_crawler.management.execution import ExecutionPlanService
 from screenshot_crawler.management.inventory import InventoryService
-from screenshot_crawler.management.job_controller import JobController
-from screenshot_crawler.management.job_dispatch import JobDispatcher
-from screenshot_crawler.management.jobs import JobStore
-from screenshot_crawler.management.schedule_store import ScheduleStore
-from screenshot_crawler.management.scheduler import Scheduler
 from screenshot_crawler.watchlist.service import WatchlistService
 
 sys.path.insert(0, str(Path(__file__).parents[2]))
@@ -30,110 +24,13 @@ def _isolate_default_paths(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
 
-@pytest.mark.parametrize("outcome", ["stopped", "failed", "orphaned", "broken_monitor"])
-def test_emergency_stop_terminates_active_job_and_pauses_dispatch(
-    tmp_path, qt_app, monkeypatch, outcome
-):
-    from types import SimpleNamespace
-
-    window = _window(tmp_path, qt_app)
-    store = JobStore(tmp_path / "management.sqlite")
-    controller = JobController(store)
-    request = JobExecutionRequest(
-        action="batch", selected_keys=frozenset({"sample-0000"}),
-        sites=("mangaone",), keys_by_site=(("mangaone", ("sample-0000",)),),
-    )
-    active = controller.queue(request)
-    queued = controller.queue(request)
-    store.set_state(active, "running")
-    killed = []
-
-    class Process:
-        pid = 123456789
-        returncode = None
-
-        def poll(self):
-            return self.returncode
-
-        def kill(self):
-            killed.append(active)
-            if outcome == "failed":
-                raise RuntimeError("synthetic stop failure")
-            self.returncode = -9
-
-        def wait(self, timeout=None):
-            return self.returncode
-
-    controller.process = Process()
-    controller.active_job_id = active
-    window._job_controller = controller
-    window._job_store = store
-    window._dispatcher = JobDispatcher(controller, Scheduler(ScheduleStore(store)))
-    window._session_job_ids = [active, queued]
-    window._pending_rerun = (queued, frozenset({"sample-0000"}), "batch")
-    work_states, key_states = [], []
-    window._work_editor = SimpleNamespace(set_active_job=work_states.append)
-    window._watchlist_editor = SimpleNamespace(set_active_job=key_states.append)
-    window.execution_monitor.set_store(store)
-    if outcome == "broken_monitor":
-        def fail_refresh():
-            raise RuntimeError("synthetic monitor failure")
-
-        monkeypatch.setattr(window.execution_monitor, "refresh_jobs", fail_refresh)
-    monkeypatch.setattr(
-        QMessageBox, "warning",
-        lambda *a, **k: pytest.fail("emergency stop must not ask for confirmation"),
-    )
-    if outcome == "orphaned":
-        monkeypatch.setattr(
-            "screenshot_crawler.management.job_controller._verified_worker_pid",
-            lambda *a, **k: 123456789,
-        )
-        monkeypatch.setattr(
-            "screenshot_crawler.management.job_controller._terminate_pid",
-            lambda *a, **k: False,
-        )
-    try:
-        window._poll_jobs()
-        assert window.emergency_stop_button.isEnabled()
-        window.emergency_stop_button.click()
-        assert killed == [active]
-        assert window._session_job_ids == [active, queued]
-        assert "emergency stop" in window._dispatcher.store.settings()["paused_reason"]
-        assert window._pending_rerun is None
-        assert store.get_job(queued)["state"] == "queued"
-        assert "未確認" in window.error_label.text() or "確認できません" in window.error_label.text()
-        if outcome == "failed":
-            assert controller.active_job_id == active
-            assert window.emergency_stop_button.isEnabled()
-            assert work_states[-1] and key_states[-1]
-            assert "失敗" in window.error_label.text()
-        else:
-            assert store.get_job(active)["state"] == "interrupted"
-            assert json.loads(store.get_job(active)["summary_json"])["resource_consumed"] is None
-            assert controller.active_job_id is None
-            assert not window.emergency_stop_button.isEnabled()
-            assert not work_states[-1] and not key_states[-1]
-            if outcome == "orphaned":
-                window._on_checked_changed(window.model.selected_keys)
-                assert not window.batch_run_button.isEnabled()
-                with pytest.raises(RuntimeError, match="unverified worker"):
-                    controller.start_job(queued)
-    finally:
-        window._work_editor = None
-        window._watchlist_editor = None
-        window._job_controller = None
-        controller.close()
-        window.close()
-
-
-def test_emergency_stop_is_disabled_without_an_active_worker(tmp_path, qt_app):
+def test_safe_stop_is_disabled_without_an_active_worker(tmp_path, qt_app):
     window = _window(tmp_path, qt_app)
     try:
-        assert not window.emergency_stop_button.isEnabled()
-        window._emergency_stop()
+        assert not window.safe_stop_button.isEnabled()
+        window._request_job_stop()
         assert window._job_controller is None
-        assert not window.emergency_stop_button.isEnabled()
+        assert not window.safe_stop_button.isEnabled()
     finally:
         window.close()
 

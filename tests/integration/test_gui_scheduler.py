@@ -209,8 +209,20 @@ def test_manual_off_duplicate_confirm_cancel_and_open_history(gui, application, 
     window._jobs_page.close()
     results.append("failed")
     window._poll_jobs()
-    assert "安全停止" in page.status.text()
-    assert page.resume_button.isEnabled()
+    assert window._job_store.get_job(started[0])["state"] == "failed"
+    assert not page.resume_button.isEnabled()
+
+    _until(application, lambda: window._execution_context() is not None)
+    next_preset = page.store.save(_preset("Next scheduled run"), clock[0])
+    page.refresh()
+    page.enabled.click()
+    assert page.store.settings()["enabled"]
+    clock[0] += timedelta(minutes=5)
+    window._schedule_tick()
+    _until(application, lambda: len(started) == 2, window)
+    next_run = page.store.run_for_job(started[1])
+    assert next_run["schedule_id"] == next_preset
+    assert next_run["trigger_type"] == "scheduled"
 
 
 def test_maintenance_blocks_due_jobs_then_fifo_and_off_cancels_waiting(gui, application):
@@ -242,6 +254,49 @@ def test_maintenance_blocks_due_jobs_then_fifo_and_off_cancels_waiting(gui, appl
     results.append("succeeded")
     window._poll_jobs()
     assert len(started) == 1
+
+
+@pytest.mark.parametrize("from_history", [False, True])
+def test_safe_stop_requests_only_active_job_and_keeps_due_schedule(gui, application, monkeypatch, from_history):
+    window, page, clock, started, results = gui
+    manual = page.store.save(_preset("Manual", enabled=False), clock[0])
+    scheduled = page.store.save(_preset("Scheduled"), clock[0])
+    page.refresh()
+    page.enabled.click()
+    window._dispatch_preset_now(page.dispatcher.reserve_manual(manual, 1, window._execution_context()))
+    _until(application, lambda: len(started) == 1, window)
+    active = started[0]
+    controller = window._job_controller
+    monkeypatch.setattr(controller, "force_stop", lambda: pytest.fail("safe stop killed the worker"))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: pytest.fail("unexpected confirmation"))
+
+    if from_history:
+        window._jobs_page.show_job(active)
+        button = window._jobs_page.stop_button
+    else:
+        button = window.safe_stop_button
+    assert button.text() == "安全停止"
+    assert button.isEnabled()
+    button.click()
+    assert (controller.store.job_dir(active) / "cancel.request").is_file()
+    assert controller.active_job_id == active
+    assert page.store.settings()["paused_reason"] is None
+
+    clock[0] += timedelta(minutes=5)
+    window._schedule_tick()
+    waiting, = page.store.pending()
+    assert waiting["schedule_id"] == scheduled and waiting["state"] == "waiting"
+    assert started == [active]
+
+    results.append("cancelled")
+    window._poll_jobs()
+    _until(application, lambda: window._execution_context() is not None)
+    window._schedule_tick()
+    _until(application, lambda: len(started) == 2, window)
+    assert controller.store.get_job(active)["state"] == "cancelled"
+    assert page.store.run_for_job(started[1])["run_id"] == waiting["run_id"]
+    assert not controller.store.cancel_requested(started[1])
+    assert page.store.settings()["paused_reason"] is None
 
 
 def test_stale_inventory_does_not_drop_todays_due_slot(gui, application):

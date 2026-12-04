@@ -19,7 +19,7 @@ LeadがUXと受け入れ確認、Implementerが変更、Reviewerは誤操作・�
   実開始/遅延、設定snapshotを参照できる。Job行がないskip/cancelもschedule履歴に表示。
   「前回結果」は関連Job状態をそのまま示し、no_candidates/skip/取消/unknownを成功件数と混同しない。
   削除済みscheduleも履歴を保持。過去の通常Jobには起動元不明/手動相当とし推測でscheduleを付与しない。
-- 安全停止は全体ON/OFFと別表示。「自動実行を再開」、該当Job詳細、待機取消。controller ownership/
+- 自動実行保留は全体ON/OFFと別表示。「自動実行を再開」、該当Job詳細、待機取消。controller ownership/
   DB不正/未確認worker等の解除不能理由は明示。保存・開始の失敗は成功表示しない。
 
 ## テスト/exit
