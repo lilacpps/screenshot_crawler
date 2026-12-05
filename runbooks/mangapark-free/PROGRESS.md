@@ -1,7 +1,8 @@
 # マンガPark Free-only Site Adapter — Progress
 
 Initialized: 2026-12-05 JST  
-Status: **PLANNED / NOT YET IMPLEMENTED**  
+Status: **IN PROGRESS — Phase 03 Viewer / Capture**
+
 Site key: `mangapark`  
 Planned implementation branch: `feat/mangapark-free`  
 Authority: [README.md](README.md), subordinate to AGENTS.md and repository design documents.
@@ -18,17 +19,58 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 
 | Phase | Status | Evidence / remaining work |
 | --- | --- | --- |
-| 01 Site Probe | NOT STARTED | Row identity、Free/日付の正確な構造、一覧完了、free entry、Viewer、許諾範囲 |
-| 02 Discovery / Catalog | NOT STARTED | URL / access / ID / position / full・incremental / scope |
-| 03 Viewer / Capture | NOT STARTED | 正規free entry、ページ順・本文・END、許可された保存 |
+| 01 Site Probe | PASS（観測範囲） | 匿名の公開一覧3作品、Free入口2作品、セスタス第1話の終端。実素材の保存許諾、日付なしの実rowは NOT VERIFIED |
+| 02 Discovery / Catalog | PASS | Unit / browser Integration 42件成功、スキップなし。独立Reviewer BLOCKING 0。実サイトの一覧照合済み |
+| 03 Viewer / Capture | IN PROGRESS | 正規Free entry、ページ順・本文・END、自作素材での保存 |
 | 04 Free-only Batch | NOT STARTED | Policy・registry・標準Batch・非free除外 |
 | 05 URL registration / GUI | NOT STARTED | URL登録、preview/exclusion/save |
 | 06 E2E / review | NOT STARTED | 隔離E2E、独立audit、回帰、最終review |
 
 ## Baseline / handoff
 
-- Planning reference: main `3380450d024762b76481736f555e6ab906f0c443` (2026-12-05に確認)。実装開始時は最新mainを取得し、実際のHEADを記録する。
+- 開始時の worktree-b は変更なし。GitHubの `refs/heads/main` とローカル `main` が `fb7c21f2d64e62d829d60f3d4881486d64569962` で一致することを確認し、同revisionから `feat/mangapark-free` を作成した。
 - Reference: [Championcross free-only runbook](../championcross-free/README.md)、[ComicFUZ free-only runbook](../comicfuz-free/README.md)、[Yanmaga free-only runbook](../yanmaga-free/README.md)、[HERO'S WEB free-only runbook](../herosweb-free/README.md)。
-- 初期runbookのみ作成。production code変更、実サイトprobe、テスト、チケット操作はいずれも未実施。
+- Explorerが公開表示と既存のDiscovery/CLI/GUI接続経路を独立調査した。実サイトはLeadが共通Crawler ChromeへのCDP接続で操作し、Playwrightで匿名の一時コンテキストを開閉した。既存タブとアカウント状態に対する操作は行っていない。
 - Phase 01でOBSERVED / USER-REPORTED / INFERRED / UNKNOWNを分離し、各phaseでactual revision、変更範囲、テストコマンドと結果、Reviewer gate、再開点を追記する。
 - Webチケットの実装は本runbookから分離。将来調査すべき事項（種類、利用条件、回復時刻、残量/消費確認、閲覧期限、アカウント差）を残す。今回のfree-only完了を妨げない。
+
+## Phase 01 の観測
+
+| 公開Work URL | 行数 | Free画像あり | Free画像なし・日付あり |
+| --- | ---: | ---: | ---: |
+| [拳闘暗黒伝セスタス](https://manga-park.com/title/31705) | 230 | 3 | 227 |
+| [拳奴死闘伝セスタス](https://manga-park.com/title/553) | 110 | 1 | 109 |
+| [本の虫令嬢は幼馴染に夢中な婚約者に愛想を尽かす](https://manga-park.com/title/109513) | 8 | 1 | 7 |
+
+- **OBSERVED / 一覧**: 3作品とも単一ページの公開一覧。実rowは `body#title_page > .main-container > .row.title > .chapter > ul` の直下にあり、`data-chapter-name` が古い順で1から最終行まで連続する。すべての `data-url` は `/chapter/<data-chapter-id>` と一致。取得の追加ボタンやページングなし。公開コンテナの後ろにViewer、終端テンプレート、ポップアップ、サイトのfooterが続く。終端テンプレート側にも別の `.chapter` があるため、一覧のownerを限定する。独立した宣言総件数は観測していない。
+- **OBSERVED / 分類**: 行直下の `.chapter-container > .free-badge` 内で、Freeは `img[src="/assets/img/mangadetail_badge_free.svg"]`。画像のaltは未設定。非Freeの比較rowは同じバッジ欄が空。日付は `.info-footer > .date > span`。観測したFree話にもすべて日付が付いていた。非Freeの日付なし、Freeのみのパターンはfixtureで検証する。
+- **OBSERVED / 閲覧**: 匿名状態でセスタス第1話（383632）・第2分割話（383635）と比較作品第1話（821848）のFree行を通常クリックすると、作品URLのままページ内Viewerが開き、行と一致する話タイトルが表示された。383635ではViewerが表示する話タイトルが一覧内で一意だった。Viewer DOMに話ID属性は見つからず、OG URLも先頭話のままだった。同じ試行中の同一origin通信はGETのみ。作品ページ中の行の相対パスはidentity照合に使用し、Reader入口として直接アクセスしない。非Freeの行、購入・ログイン・チケットUIは操作していない。
+- **OBSERVED / Viewer**: `#minobi > .manga-face.active` とページカウンター（numerator/denominator）が連動する。セスタス第1話の1280px幅では「ページ送り」のHTML案内＋画像の先頭見開きに続いて右から左へ画像2枚ずつ。表示カウンターは1、3、5、7、9、11／全12スロットで、HTML案内が最初の1スロットを占める。最終本文の次のArrowLeftで `.viewer-end-page` が表示され、Viewerの作品URLと最後のカウンターはそのまま。次話ボタンは操作していない。ArrowRightで先頭への復帰を確認した。比較作品の620px幅では最初のスロットが案内のみ、以後はArrowLeftで1画像ずつ。両方とも本文は描画済み `img.manga-image`、観測したURLのschemeはblob。画像データやURL本文は保存していない。
+- **設計判断**: 登録は作品URLに限定する。Crawl targetは作品および話を含むローカルの識別子 `https://manga-park.com/title/<work-id>#chapter-<episode-id>` を使い、実際のナビゲーションは作品URLへ行う。行の順序はタイトルに含まれる話数や日時から再計算しない。
+- **NOT VERIFIED / 権利と変種**: [公式規約](https://manga-park.com/terms) から、対象の市販作品を自動保存する許諾は確認できなかった。実素材の保存およびlive Batchは未実施とし、保存とBatchの受け入れ検証は自作素材に限定する。別形式のViewer、ログイン済み表示の変種、将来のWebチケット条件は範囲外または未検証。
+
+## Phase 02 の開始条件
+
+- 許可範囲はsite-localのDiscovery、AccessGuard設定とUnit/Integrationテスト。公開一覧が完全であることを確かめてからレコードを返し、Catalog書き込みはDiscoveryServiceに任せる。
+- Free優先、日付のみquota、両方なしpaidを証明する。構造崩れ、連番欠落、重複、異なる作品、予期しない読み込み状態はfail closed。既存除外とpositionを完全一覧に対して再現する。
+- Phase 02のmaterial diffをReviewerが確認し、BLOCKING解消後にViewerへ進む。
+- 初版の実一覧照合では、作品タイトルの親階層が `.row.title.header-sp > .titleMain > .titleInfo` であることを再確認した。非Free行の空 `.free-badge` は正常に高さが0になる。
+- **Live metadata PASS**: 修正後のDiscoveryのFull列挙と最終Phase 02のIncremental列挙で、セスタス230件（free 3、quota 227）を取得。作品IDと全体position 1–230を照合し、先頭 `31705:383632` と末尾 `31705:384319` を確認した。匿名CDPコンテキストで一覧だけを読み取った。
+- 検証環境ではPython 3.14とPlaywright既定キャッシュのChromiumを使用。pytest一時ディレクトリは `output/mangapark_experiment/` 配下に隔離した。変更前のGUI smoke＋registryは38件成功。全体Ruffは変更前に12件（花ゆめadapterのSIM102 1件、既存Unit群のRUF100 11件）を検出。
+- **Fixture PASS**: Phase 02の対象Unit / browser Integration は42件成功し、スキップなし。実際のローカルHTTP 302でリダイレクト先への送信がないことを確認。Fullで同期し、Incrementalでquota→freeになっても手動タイトル・完了状態・Artifactが残り、不完全な次回FullでSourceがunavailableにならないことを検証した。
+- **Independent review PASS**: Reviewerがターゲット42件を独立再実行（スキップなし）し、対象Ruff・site README・noteの同期を確認。合成画像をローカルルートで配信し、未定義のfixture通信を遮断した修正後のdiffはBLOCKING 0。
+- **Windowsテストパス**: 長い `--basetemp` で、変更前のChampioncross Batchテストが候補ディレクトリ作成時に WinError 206 になった。同じテストは `--basetemp output/mpb` で成功。この条件で始めたベースライン全体テストは中止し、Batch/ZIPを含む後続検証は短い専用の一時パスを使う。
+- **登録・Batch接続前の回帰ベースライン**: 短い一時パスで、Batch/Executor/Scope/Catalog/Discoveryの既存Unit 356件、CLI/registry/GUI URL登録・Watchlist編集/Registrationの既存Unit 553件が成功。両実行とも失敗・スキップなし。
+
+## Phase 03 の受け入れ条件
+
+- **追加の通常操作観測**: セスタスの別のFree分割話（383635）は、1280px幅で先頭案内が表示されず、1–10が画像2枚ずつ、11が中央の画像1枚だった。11/11からArrowLeft 1回で、同じViewerのまま専用終端が表示された。先頭案内の有無は実際のDOMで判定し、全話に案内があるとは仮定しない。
+- 作品一覧の再照合で、指定IDかつFreeの行が1つ確認できた場合に、その行だけを通常クリックする。Viewerのタイトルは一覧上の対象話と一意に結び付ける。作品URL・対象話のタイトル・同じViewerを確認できない場合は停止する。
+- カウンターをスロットの番号として検証し、先頭の案内は本文から除く。表示中の単ページまたは右から左の見開きを順に扱う。未読込、番号の飛び、欠落、先頭案内以外の未知HTML、別話遷移、既知の終端表示がない場合は完了にしない。
+- 自作fixtureで描画済み画像のPNG保存、順序、寸法、pixel equalityを確認する。市販作品の画像データ、blob URLの取得・保存、保護機能を回避する操作は検証に含めない。
+
+## Phase 04 / 05 の事前調査
+
+- Explorerが手動Crawl・Batch Viewer・Discovery・Site Policyの4 registry、既存の `crawler.yaml`、完全一覧previewの `PREVIEW_SITES` を接続箇所として確認。GUIのURLサイト判定はDiscoveryの `registration_hosts`、手動Watchlist入力は既存のsite欄を使用する。
+- 既存のGUIは利用可能なGrant-only resourceが空のサイトでも「all」を提示し、workerで弾かれることを確認。サイトの対応resourceで実行可否を判断し、マンガPark単独および他サイトとの混在選択で意図しないGrant-only要求を作成しない設計とする。
+- 話のfragment付きlocatorはCrawl targetの識別子。既存登録での所属照合では、locatorを書き換えず、Discovery keyと同じ既存Workの正規作品URLを使用する共通fallbackを検証する。
