@@ -165,10 +165,13 @@ def _classify_viewer_pages(pages: object) -> tuple[tuple[int, ...], int | None]:
     tail = roles[extra_index:]
     if tail == ["google_ads", "last_page"]:
         return tuple(range(extra_index)), None
+    extra_roles = tuple(tail[:-2])
     if (
-        tuple(tail[:-2]) in {_LINKED_EXTRA_PAIR, _FOUR_EXTRA_TAIL}
-        and tail[-2:] == ["google_ads", "last_page"]
-        and extra_index >= 3
+        tail[-2:] == ["google_ads", "last_page"]
+        and (
+            (extra_index >= 3 and extra_roles in {_LINKED_EXTRA_PAIR, _FOUR_EXTRA_TAIL})
+            or (extra_index == 1 and extra_roles == _FOUR_EXTRA_TAIL)
+        )
     ):
         return tuple(range(extra_index)), extra_index
     if tail not in (
@@ -1499,7 +1502,7 @@ class ComicFuzAdapter(SiteAdapter):
                 raise UnknownPageStateError("ComicFUZ viewer page list belongs to another episode")
             if (
                 extra_index is not None and len(pages) == extra_index + 6
-                and (is_first_page_blank or extra_index % 2 == 0)
+                and (is_first_page_blank != (extra_index == 1) or extra_index % 2 == 0)
             ):
                 raise UnknownPageStateError(
                     "ComicFUZ four extra pages conflict with the first-page layout"
@@ -2046,17 +2049,16 @@ class ComicFuzAdapter(SiteAdapter):
             return ()
         tail_roles = self._native_extra_tail_roles()
         if tail_roles == _FOUR_EXTRA_TAIL:
-            # The first extra shares the last body spread. The other three
-            # must advance as a pair, then a single page, before END.
-            pair = (extra + 1, extra + 2)
-            if self._advanced_extra_groups == (pair,) and self._last_rendered_group == pair:
-                return (extra + 3,)
+            first, second = self._four_extra_groups(extra)
+            if self._advanced_extra_groups == (first,) and self._last_rendered_group == first:
+                return second
+            last_body_spread = (0,) if extra == 1 else (extra - 1, extra)
             if (
                 not self._advanced_extra_groups
-                and self._last_rendered_group == (extra - 1, extra)
+                and self._last_rendered_group == last_body_spread
                 and self._last_captured_group == (extra - 1,)
             ):
-                return pair
+                return first
             return ()
         if tail_roles == _LINKED_EXTRA_PAIR:
             next_group = self._linked_extra_pair_group(extra)
@@ -2140,6 +2142,14 @@ class ComicFuzAdapter(SiteAdapter):
         complete_body_spread = extra % 2 == (1 if self._is_first_page_blank else 0)
         return (extra, extra + 1) if complete_body_spread else (extra + 1,)
 
+    @staticmethod
+    def _four_extra_groups(extra: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        # With one blank-first body page, both extra spreads are separate.
+        # The nonblank layout includes its first extra in the last body spread.
+        if extra == 1:
+            return (extra, extra + 1), (extra + 2, extra + 3)
+        return (extra + 1, extra + 2), (extra + 3,)
+
     def _require_extra_tail_end(self) -> None:
         extra = self._extra_page_index
         if extra is None:
@@ -2152,7 +2162,7 @@ class ComicFuzAdapter(SiteAdapter):
             raise UnknownPageStateError("ComicFUZ end panel skipped the final linked extra")
         if (
             tail_roles == _FOUR_EXTRA_TAIL
-            and self._advanced_extra_groups != ((extra + 1, extra + 2), (extra + 3,))
+            and self._advanced_extra_groups != self._four_extra_groups(extra)
         ):
             raise UnknownPageStateError("ComicFUZ end panel skipped the final extra sequence")
 
@@ -2302,13 +2312,18 @@ class ComicFuzAdapter(SiteAdapter):
         ):
             return
         extra = self._extra_page_index
-        if (
-            tuple(roles) == _LINKED_EXTRA_PAIR
-            and extra is not None
-            and self._native_extra_tail_roles() == _LINKED_EXTRA_PAIR
-            and tuple(numbers) == self._linked_extra_pair_group(extra)
-        ):
-            return
+        if tuple(roles) == _LINKED_EXTRA_PAIR and extra is not None:
+            tail_roles = self._native_extra_tail_roles()
+            if (
+                tail_roles == _LINKED_EXTRA_PAIR
+                and tuple(numbers) == self._linked_extra_pair_group(extra)
+            ):
+                return
+            if (
+                tail_roles == _FOUR_EXTRA_TAIL and extra == 1
+                and tuple(numbers) == self._four_extra_groups(extra)[0]
+            ):
+                return
         if roles == ["body", "linked_extra"]:
             if numbers[1] != numbers[0] + 1:
                 raise UnknownPageStateError(

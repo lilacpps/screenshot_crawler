@@ -76,6 +76,7 @@ def test_comicfuz_page_roles_accept_only_observed_body_extra_tail_shape() -> Non
         {"role": "google_ads"}, {"role": "last_page"},
     ]
     assert _classify_viewer_pages(four_extra_tail) == (tuple(range(27)), 27)
+    assert _classify_viewer_pages(four_extra_tail[26:]) == ((0,), 1)
 
     invalid = [
         [{"role": "google_ads"}, {"role": "last_page"}],

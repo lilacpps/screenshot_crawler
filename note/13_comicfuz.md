@@ -442,7 +442,7 @@ After the existing fresh public-free listing check, the adapter reads the exact 
 
 The isolated post-fix live Runner received HTTP 200 with populated SSR and packaged exactly 13 JPEG body pages through positive END. The ZIP order, hashes, and CRC matched the captured manifest, and ticket consumption was zero. The 404 recovery and skip branches were exercised with the browser fixture.
 
-### Public-free viewer with four extra pages (2026-11-28)
+### Public-free viewer with four extra pages (2026-12-05)
 
 Work3140/chapter82138 (IDOL×IDOL STORY！ 第101話, item 59884, source 60191)
 failed during initial manifest validation with no saved pages in normal
@@ -453,14 +453,34 @@ An anonymous shared-CDP observation of the canonical viewer using an isolated
 browser context and zero-cost request observed the opening pair `(0,1)` and
 the final sequence `(26,27) → (28,29) → (30,) → terminal panel`.
 
-The adapter accepts this exact sequence for a nonblank first spread and an odd
-body prefix of at least three pages. The mixed spread contributes only its
-body page to the output. The adapter requires the two extra-only groups to
-advance in order after all body indices have been saved, then requires the
-ordinary same-episode END proof. All use the existing direct crawl and Batch
-entry, CLI and output format. Browser Batch regression tests verify completion
-and a CRC-valid body-only ZIP, rejection of an unverified opening layout, and
-no Artifact when the last extra group is skipped.
+Work3140/chapter82264 (IDOL×IDOL STORY！ SSSオフショット102, item 62023,
+source 62330) failed at the same validation stage with zero saved pages in run
+`34aa21e0b18c4609ac7209c6ba2885f5`. The viewer reported a blank first spread
+and exactly one body image. A shared-CDP observation in an anonymous context
+confirmed the same four-extra role sequence with groups `(0,) → (1,2) →
+(3,4) → terminal panel`.
+
+The adapter accepts the observed blank-first layout with exactly one body page,
+as well as the nonblank layout with an odd body prefix of at least three pages.
+The mixed spread in the latter layout contributes only its body page. Both
+layouts require the two extra-only groups to advance in order after full body
+capture, followed by the same-episode END proof. Both use existing direct
+crawl and Batch entry, CLI and output formats. Browser Batch regressions verify
+CRC-valid body-only ZIPs, rejection of unverified opening layouts and no
+Artifact when the final extra group is skipped.
+
+The isolated post-fix production Runner for chapter82264 passed the fresh
+free-listing check, advanced both extra groups and reached END. The ZIP has
+one PNG matching the manifest page by SHA-256 and a valid CRC. The run admitted
+one zero-cost target viewer request and two zero-cost Work preview requests.
+Ticket and point consumption were zero. The sanitized report and ZIP are under
+`.tmp/cfz-82264-20261205/verified-fee732cf/`. The operational Catalog and the
+remaining Batch candidates were outside the run.
+
+The 2026-12-05 change passed all 233 ComicFUZ adapter Unit and browser
+Integration cases with zero skips, plus `ruff check src tests` and the scoped
+diff check. Full repository and separate Research suites were outside this
+site-local viewer change.
 
 An isolated production direct Runner passed the fresh public-free listing
 check, saved 27 PNGs in body order through positive END, and packaged a
@@ -469,10 +489,8 @@ request after two zero-cost Work previews and consumed no ticket. The archive
 and sanitized report are under `.tmp/cfz-82138-20261128-147341e3/`; the
 operational Catalog and the rest of the Batch were outside the run.
 
-All 12 adapter Unit cases and 43 affected browser Integration cases passed
-with zero skips. Changed Python files passed Ruff and the diff check passed.
-Repository-wide Ruff reports two existing `DTZ001` findings in ComicFUZ policy
-tests. Full pytest and Research tests were outside this site-local change.
+The 2026-11-28 check for chapter82138 passed 12 adapter Unit cases and 43
+affected browser Integration cases with zero skips.
 
 ### Work Ticket viewer preparation and HTTP 404
 

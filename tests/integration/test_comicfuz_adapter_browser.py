@@ -500,8 +500,9 @@ def _viewer_html(
         if not first_pair_mode and missing_second_page:
             image_groups[1] = [1]
         if four_extra_tail:
-            image_groups[last_state + 1] = [body_descriptor_count + 1, body_descriptor_count + 2]
-            image_groups[last_state + 2] = [body_descriptor_count + 3]
+            first_extra = body_descriptor_count + int(body_descriptor_count in image_groups[last_state])
+            image_groups[last_state + 1] = [first_extra, first_extra + 1]
+            image_groups[last_state + 2] = list(range(first_extra + 2, body_descriptor_count + 4))
         elif extra_tail_linked_pair:
             image_groups[last_state + 1] = [
                 index for index in range(body_descriptor_count, body_descriptor_count + 2)
@@ -2692,19 +2693,24 @@ async def test_comicfuz_discovery_to_batch_zip_completes_and_rerun_preserves_art
 
 
 @pytest.mark.parametrize(
-    ("first_page_blank", "skip_last_extra", "expected_error"),
+    ("body_count", "first_page_blank", "skip_last_extra", "expected_error"),
     [
-        (False, False, None),
-        (False, True, "skipped the final extra"),
-        (True, False, "four extra pages conflict with the first-page layout"),
+        (5, False, False, None),
+        (5, False, True, "skipped the final extra"),
+        (5, True, False, "four extra pages conflict with the first-page layout"),
+        (1, True, False, None),
+        (1, True, True, "skipped the final extra"),
+        (1, False, False, "four extra pages conflict with the first-page layout"),
     ],
-    ids=["reaches-end", "skipped-last-extra", "unverified-opening-layout"],
+    ids=[
+        "reaches-end", "skipped-last-extra", "unverified-opening-layout",
+        "single-body", "single-body-skipped-last-extra", "single-body-nonblank",
+    ],
 )
 async def test_comicfuz_batch_four_extra_tail(
-    browser_page, tmp_path: Path, sync_legacy_unscoped_work,
+    browser_page, tmp_path: Path, sync_legacy_unscoped_work, body_count: int,
     first_page_blank: bool, skip_last_extra: bool, expected_error: str | None,
 ) -> None:
-    body_count = 5
     catalog, _, _, _, candidate, executor, _, _ = await _comicfuz_batch_fixture(
         browser_page, tmp_path, sync_legacy_unscoped_work,
         four_extra_tail=True,
@@ -2726,7 +2732,7 @@ async def test_comicfuz_batch_four_extra_tail(
     result = await operation
     assert result.stop_reason == "end" and result.page_count == body_count
     assert catalog.get_item(candidate.item_id).status == "completed"
-    assert await browser_page.evaluate("window.leftTurns") == 5
+    assert await browser_page.evaluate("window.leftTurns") == (body_count + 1) // 2 + 2
     with zipfile.ZipFile(result.archive_path) as archive:
         assert len(archive.namelist()) == body_count
         assert archive.testzip() is None
