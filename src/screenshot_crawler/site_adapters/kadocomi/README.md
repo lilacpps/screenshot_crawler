@@ -2,6 +2,11 @@
 
 ## Current phase
 
+The direct-first double-END layout also accepts exactly one body canvas under
+the first beginning root before two consecutive main END pairs. The verified
+turn stops on the first END pair after capture. Live Work `KC_008463_S`, episode
+`KC_0084630001300011_E`, reached END and produced a one-page WebP ZIP.
+
 Current capture includes the remaining 40-candidate topology maintenance described below.
 The latest maintenance evidence is described below and in `note/12_kadocomi.md`;
 earlier phase and maintenance evidence is recorded in the progress ledger.

@@ -57,6 +57,7 @@ DECEMBER_SHORT_AND_PR_LAYOUTS = {
     "paired_first_mixed_final_with_recommendation": (5, 3, ()),
     "paired_short_with_recommendation": (2, 1, ()),
     "paired_short_double_end": (2, 1, ()),
+    "direct_first_single_page_double_end": (1, 1, ()),
 }
 
 
@@ -373,9 +374,9 @@ def _reader_html(
             pages[-3]["images"] = [len(images) - 1]
         elif final_pr_fault == "extra_after_end":
             pages.append({"images": []})
-    elif reader_layout == "direct_first_double_end":
-        if len(images) < 3 or len(images) % 2 != 1:
-            raise ValueError("direct-first double END requires first singleton and pairs")
+    elif reader_layout in {"direct_first_double_end", "direct_first_single_page_double_end"}:
+        if not images or len(images) % 2 != 1:
+            raise ValueError("direct-first double END requires a first singleton and optional pairs")
         pages = [{"images": [0]}]
         pages.extend({"images": [i, i + 1]} for i in range(1, len(images), 2))
         pages.extend([
@@ -1467,6 +1468,11 @@ async def test_kadocomi_runner_captures_right_to_left_spread_and_requires_explic
         assert key_indexes == () or await browser_page.evaluate("window.__sequenceKeyCounts") == {
             str(index): 1 for index in key_indexes
         }
+        if reader_layout == "direct_first_single_page_double_end":
+            assert adapter._reader_layout == "direct_first_double_end"
+            assert final_snapshot["markerSlideIndexes"] == [1, 1, 2, 2]
+            assert final_snapshot["markerNumbers"] == ["1", "2", "1", "2"]
+            assert await browser_page.evaluate("window.__beginningKeyCount") == 1
     elif reader_layout in {"paired", "beginning_pr"}:
         if reader_layout == "beginning_pr":
             assert len(final_snapshot["slideRows"]) == 12
@@ -2515,6 +2521,7 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
         )],
         "sequence_direct_first_two_pr_pairs_wrong_number",
         "sequence_direct_first_two_pr_pairs_second_none",
+        "sequence_direct_first_single_page_double_end_entry_skip",
         "sequence_direct_first_final_pr_two_bridges_second_skip",
         "sequence_paired_first_final_pr_two_bridges_with_recommendation_content_at_recommendation",
         *[f"sequence_content_first_final_pr_bridge_{fault}" for fault in (

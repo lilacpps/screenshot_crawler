@@ -1592,14 +1592,14 @@ class KadocomiAdapter(SiteAdapter):
             ):
                 # Completion is on the first main END after the only body spread.
                 layout = _PAIRED_SHORT_DOUBLE_END_LAYOUT
-            elif end_index < 2:
-                raise UnknownPageStateError("Kadocomi double-END has an unsupported initial spread")
             elif direct_first:
-                # Observed direct singleton, then pairs, then two empty main END slides;
-                # unlike paired_first_double_end, this profile has no PR or final singleton.
+                # The direct first canvas can lead immediately to the two empty
+                # END slides, or be followed by pairs of body pages.
                 layout = _DIRECT_FIRST_DOUBLE_END_LAYOUT
                 if pr_markers:
                     raise UnknownPageStateError("Kadocomi direct-first double-END has unexpected PR markers")
+            elif end_index < 2:
+                raise UnknownPageStateError("Kadocomi double-END has an unsupported initial spread")
             elif (
                 beginning_markers
                 or len(pr_markers) != 1

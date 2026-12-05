@@ -978,6 +978,21 @@ independent source observer was run. Completed live/ZIP evidence is in
 
 ## Current P2 capture implementation
 
+### 本文1ページと連続する主終端（2026-12-05）
+
+「プラス的 異世界の過ごし方」の「【コミックス2巻発売告知！】」
+（Item 62049 / Source 62356）は、本文1ページ・PRなし・直後に主END番号
+`1,2` が2スライド続く構成で、初期検証が `unsupported initial spread` になった。
+`direct_first_double_end` は、先頭の正しい `beginning` 配下の単一canvasから
+複数の本文見開きを経て終端に至る場合と、単一canvasから直ちに終端に至る場合に対応する。
+全本文を取得後に検証済みのArrowLeftを1回送り、最初の主ENDで完了する。
+両方の主ENDの番号・位置・幾何と、両スライドに本文がないことを検証する。
+
+対象話を共有CDPの分離コンテキストで直接取得し、ENDとWebP1ページのZIPを確認した。
+ZIPのCRC、展開画像のSHA-256、WebPデコードを検証済み。
+実サイトの記録は `.tmp/batch-three-20261205/report.json`。人工ブラウザーでは
+RunnerとBatchの完了・ZIP出力、および最初の終端スライドを飛ばした場合の拒否を検証する。
+
 ### 連続するPRスライドと見開き1組の終端（2026-12-02）
 
 21:59開始の通常Batchは50件を試行し、33件が完了した。17件は
