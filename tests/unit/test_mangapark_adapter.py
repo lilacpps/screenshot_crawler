@@ -57,3 +57,16 @@ async def test_malformed_catalog_native_identity_is_rejected() -> None:
 
     with pytest.raises(UnknownPageStateError, match="identity is malformed"):
         await adapter.configure_target_identity("31705:0", "manual-work-key")
+
+
+async def test_output_metadata_uses_observed_work_chapter_order_and_genre() -> None:
+    adapter = MangaParkAdapter()
+    adapter._work_title = "Synthetic Work"
+    adapter._episode_title = "Synthetic chapter"
+    adapter._episode_order = "7"
+
+    assert adapter.get_output_metadata() == {
+        "title": "Synthetic Work - Synthetic chapter",
+        "order": "7",
+        "genre": "漫画",
+    }

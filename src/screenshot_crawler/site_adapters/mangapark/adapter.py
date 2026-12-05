@@ -391,7 +391,9 @@ class MangaParkAdapter(SiteAdapter):
         self._expected_episode_id: str | None = None
         self._guard: _MangaParkRequestGuard | None = None
         self._viewer: ElementHandle | None = None
+        self._work_title: str | None = None
         self._episode_title: str | None = None
+        self._episode_order: str | None = None
         self._total_slots: int | None = None
         self._intro_slots: int | None = None
         self._body_slot_total: int | None = None
@@ -407,6 +409,14 @@ class MangaParkAdapter(SiteAdapter):
 
     def get_access_profile(self):
         return _access_profile()
+
+    def get_output_metadata(self) -> dict[str, str | None]:
+        title = None
+        if self._work_title and self._episode_title:
+            title = f"{self._work_title} - {self._episode_title}"
+        elif self._episode_title:
+            title = self._episode_title
+        return {"title": title, "order": self._episode_order, "genre": "漫画"}
 
     def get_initialize_timeout_ms(self, default_ms: int) -> int:
         return max(default_ms, 85_000)
@@ -604,7 +614,7 @@ class MangaParkAdapter(SiteAdapter):
     async def _require_listing_preflight(self, page: Page) -> None:
         assert self._work_id is not None
         try:
-            _work_title, rows = await read_mangapark_listing(page, work_id=self._work_id)
+            work_title, rows = await read_mangapark_listing(page, work_id=self._work_id)
         except (DiscoveryIncompleteError, PlaywrightError) as exc:
             raise UnknownPageStateError(
                 "Manga Park fresh Work listing preflight did not complete"
@@ -618,6 +628,8 @@ class MangaParkAdapter(SiteAdapter):
             raise AccessResourceUnavailableError(
                 "Manga Park chapter is no longer publicly Free"
             )
+        self._work_title = work_title
+        self._episode_order = str(selected[0].global_position)
         if sum(row.title == selected[0].title for row in rows) != 1:
             raise UnknownPageStateError(
                 "Manga Park chapter title is not unique within the Work listing"
@@ -820,6 +832,33 @@ class MangaParkAdapter(SiteAdapter):
         self._last_snapshot = snapshot
         self._last_state = PageState.CONTENT
         return PageState.CONTENT
+
+    async def has_readable_current_episode(self, page: Page, *, source_url: str) -> bool:
+        """Prove this direct Source still shows its exact decoded public body."""
+
+        parsed = parse_mangapark_source_url(source_url)
+        if parsed is None or parsed != (self._work_id, self._episode_id):
+            return False
+        if (
+            self._expected_work_id != parsed[0]
+            or self._expected_episode_id != parsed[1]
+            or self._episode_title is None
+            or self._total_slots is None
+            or self._terminal_confirmed
+        ):
+            return False
+        try:
+            snapshot = await self._read_snapshot(page, allow_startup_loading=True)
+            if (
+                snapshot is None
+                or snapshot.title != self._episode_title
+                or snapshot.denominator != self._total_slots
+            ):
+                return False
+            self._require_content_snapshot(snapshot)
+            return True
+        except (AccessResourceUnavailableError, UnknownPageStateError):
+            return False
 
     async def get_content_context(self, page: Page) -> ContentContext:
         self._require_source()

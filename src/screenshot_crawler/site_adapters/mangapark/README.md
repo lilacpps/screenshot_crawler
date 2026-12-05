@@ -2,11 +2,11 @@
 
 ## Current scope
 
-This package implements Phase 02 metadata Discovery and Phase 03 free-only
-Viewer capture. It can open an exact public Free chapter through the Work page
-and save the decoded pixels currently displayed by the browser. It does not
-use tickets, coins, or paid/quota access. Site Policy, Batch registration, and
-GUI wiring remain later workflow phases.
+This package implements Phase 02 metadata Discovery, Phase 03 free-only Viewer
+capture, and Phase 04 direct-only Batch. It can open an exact public Free
+chapter through the Work page and save the decoded pixels currently displayed
+by the browser. The policy and adapter do not use tickets, coins, or paid/quota
+access. GUI wiring remains Phase 05.
 
 Register a canonical Work page such as
 `https://manga-park.com/title/31705`. A chapter URL alone is rejected because
@@ -102,6 +102,34 @@ It never clicks a next-chapter control. Free-only runs accept `auto` or
 `direct`, reject quota strategy/resources, and reject entry-only execution
 before Work navigation.
 
+## Free-only Batch policy and output metadata
+
+`MangaparkSitePolicy` keeps Catalog ordering and admits only the correct-site,
+available `free` Source as `direct`. An absent `free_until` is allowed because
+Manga Park Discovery has no observed expiry field; an explicit expiry must be a
+valid timezone-aware timestamp later than the plan time. Active or malformed
+`access_granted_until` values are rejected. An expired grant does not authorize
+access. Quota, paid, unknown, owned, rental, grant, and unavailable Sources are
+skipped. The policy exposes no resource pass, grant-only path, or cooldown.
+
+The manual, Batch adapter, Discovery adapter, and Batch policy are registered
+under `mangapark`. `crawler.yaml` sets 5000 ms between Discovery targets and
+Batch candidates, 1500 ms per page turn, and enables stop-on-403, 429,
+challenge, and CAPTCHA. Adapter output metadata uses the Work title plus
+chapter title, the observed native global chapter position, and the established
+`漫画` genre. Explicit Batch Catalog metadata retains higher precedence.
+
+The synthetic Batch integration exercises the standard Planner, Executor,
+CrawlerRunner, Packager, and Catalog path. It checks ZIP page pixels against
+the test Manifest, Catalog completion and replan exclusion, disappearance of
+Free before entry, incomplete terminal failure, and fatal access-stop
+short-circuiting. All requests in these browser fixtures are locally fulfilled
+or denied.
+
+After a post-entry `UNKNOWN`, the common Batch continuation check permits later
+candidates only if the same Source and pinned Viewer still show a visible,
+decoded body with no access gate. The failed chapter remains pending.
+
 ## Live evidence and limits
 
 On 2026-12-05, the Lead verified an anonymous public listing for Cestas
@@ -121,10 +149,17 @@ startup on Cestas chapter `383635` using `direct` and a custom Catalog Work
 key. The expected `31705:383635` identity and first logical page were
 confirmed; no capture method or output artifact was produced. Live end state
 was observed separately during investigation, but live image capture has not
-been performed. Batch, GUI, and archive wiring remain later phases.
+been performed. On 2026-12-06, a read-only isolated CLI pass completed Full
+Discovery (`new=230`, complete), Incremental Discovery (`known=230`, `new=0`,
+exhausted), and Batch Plan (3 direct, 227 skipped as quota, none quota-executed).
+It did not start a Reader or save content. GUI registration remains Phase 05;
+live Batch execution and archive creation are unverified because capture
+permission has not been established.
 
 Synthetic Viewer coverage is in
 `tests/integration/test_mangapark_viewer_browser.py`; Source/Catalog identity
 checks are in `tests/unit/test_mangapark_adapter.py`. Fixtures deny unmatched
 network requests and compare every saved PNG pixel with generated synthetic
-images.
+images. Site Policy and registry tests are in
+`tests/unit/test_mangapark_policy.py`; the same browser file contains the
+standard Batch pipeline coverage.

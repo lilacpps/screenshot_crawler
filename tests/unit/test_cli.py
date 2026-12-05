@@ -1181,6 +1181,7 @@ def test_batch_policy_registry_contains_supported_sites() -> None:
         "kadocomi",
         "magapoke",
         "mangaone",
+        "mangapark",
         "piccoma",
         "yanmaga",
         "younganimal",
@@ -1246,6 +1247,7 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
         "kadocomi",
         "magapoke",
         "mangaone",
+        "mangapark",
         "piccoma",
         "yanmaga",
         "younganimal",
@@ -1263,6 +1265,7 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
         "kadocomi",
         "magapoke",
         "mangaone",
+        "mangapark",
         "piccoma",
         "yanmaga",
         "younganimal",
@@ -1285,6 +1288,7 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
         "kadocomi",
         "magapoke",
         "mangaone",
+        "mangapark",
         "piccoma",
         "yanmaga",
         "younganimal",
@@ -1297,10 +1301,15 @@ def test_discovery_and_batch_registries_contain_supported_sites() -> None:
     assert "herosweb" in cli._batch_policy_registry().sites()
     assert "younganimal" in cli._batch_policy_registry().sites()
     assert "comicfuz" in cli._batch_policy_registry().sites()
+    assert "mangapark" in cli._batch_policy_registry().sites()
     assert cli._registry().create("championcross").__class__.__name__ == "ChampioncrossAdapter"
     assert cli._batch_adapter_registry({}).create("championcross").__class__.__name__ == "ChampioncrossAdapter"
     assert cli._discovery_registry().create("championcross").__class__.__name__ == "ChampioncrossDiscoveryAdapter"
     assert cli._batch_policy_registry().create("championcross").__class__.__name__ == "ChampioncrossSitePolicy"
+    assert cli._registry().create("mangapark").__class__.__name__ == "MangaParkAdapter"
+    assert cli._batch_adapter_registry({}).create("mangapark").__class__.__name__ == "MangaParkAdapter"
+    assert cli._discovery_registry().create("mangapark").__class__.__name__ == "MangaParkDiscoveryAdapter"
+    assert cli._batch_policy_registry().create("mangapark").__class__.__name__ == "MangaparkSitePolicy"
     assert cli._registry().create("kadocomi").__class__.__name__ == "KadocomiAdapter"
     assert cli._registry().create("yanmaga").__class__.__name__ == "YanmagaAdapter"
     assert cli._registry().create("ebookjapan").__class__.__name__ == "EbookJapanAdapter"

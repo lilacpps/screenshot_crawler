@@ -39,9 +39,14 @@ def _work_document(
     delayed_counter_ms: int = 0,
     delayed_replacement_ms: int = 0,
     permanent_stale_spread: bool = False,
+    free_badge: bool = True,
 ) -> str:
     encoded = json.dumps(page_sets)
     title = "Synthetic chapter"
+    badge_markup = (
+        f'<div class="free-badge"><img src="{BADGE_PATH}"></div>'
+        if free_badge else '<div class="free-badge"></div>'
+    )
     return f'''<!doctype html><html><head><meta charset="utf-8"><style>
       * {{ box-sizing: border-box }} body {{ margin:0 }} .hidden {{ display:none }}
       .main-container {{ width:1000px; margin:0 auto }}
@@ -67,7 +72,7 @@ def _work_document(
       <div class="row title"><div class="chapter"><ul>
         <li data-chapter-id="{EPISODE_ID}" data-chapter-name="1" data-url="/chapter/{EPISODE_ID}">
           <div class="chapter-container pointer">
-            <div class="free-badge"><img src="{BADGE_PATH}"></div>
+            {badge_markup}
             <div class="thumbnail"><img class="chapterThumb" src="/synthetic-thumbnail.png"></div>
             <div class="info"><div class="info-body"><p class="chapterTitle">{title}</p></div>
               <div class="info-footer"><div class="flex"><div></div><div></div></div>
@@ -290,6 +295,40 @@ async def test_single_body_slot_can_reach_the_verified_end(browser_page, tmp_pat
     assert len(result.pages) == 1
 
 
+async def test_readable_current_episode_is_read_only_and_source_bound(
+    browser_page, monkeypatch
+) -> None:
+    document = _work_document(page_sets=[["#16a34a"]], total_slots=1)
+    await _install_offline_transport(browser_page, monkeypatch, document)
+    adapter = MangaParkAdapter()
+    await adapter.configure_target_identity(f"{WORK_ID}:{EPISODE_ID}", "mangapark-audit")
+    await adapter.prepare_page(browser_page)
+    navigation_url = adapter.resolve_initial_navigation_url(SOURCE_URL)
+    response = await browser_page.goto(navigation_url, wait_until="commit")
+    assert response is not None and response.status == 200
+    await adapter.initialize(browser_page)
+
+    assert await adapter.has_readable_current_episode(
+        browser_page, source_url=SOURCE_URL
+    ) is True
+    assert await adapter.has_readable_current_episode(
+        browser_page,
+        source_url=f"{BASE}/title/{WORK_ID}#chapter-383002",
+    ) is False
+    assert adapter._expected_numerator == 1
+    assert adapter._captured_body_slots == []
+
+    await browser_page.evaluate(
+        "document.querySelector('.popup-container').insertAdjacentHTML('beforeend', "
+        "'<div class=popupVerification>Verification</div>')"
+    )
+    assert await adapter.has_readable_current_episode(
+        browser_page, source_url=SOURCE_URL
+    ) is False
+    assert adapter._expected_numerator == 1
+    assert adapter._captured_body_slots == []
+
+
 async def test_nonconsecutive_reused_rendered_image_fails_before_saving_it(
     browser_page, tmp_path, monkeypatch
 ) -> None:
@@ -403,3 +442,244 @@ async def test_entry_only_is_rejected_before_work_navigation(
         await CrawlerRunner(_run_config(tmp_path, entry_only=True)).run(browser_page, adapter)
 
     assert browser_page.url == "about:blank"
+
+
+def _mangapark_batch_fixture(tmp_path: Path, episode_ids: tuple[str, ...]):
+    from datetime import datetime
+
+    from screenshot_crawler.batch import BatchExecutor, BatchPlanner
+    from screenshot_crawler.catalog import (
+        CatalogService,
+        ItemInput,
+        SourceInput,
+        SourceTargetInput,
+        WorkInput,
+    )
+    from screenshot_crawler.catalog.service import JST
+    from screenshot_crawler.cli import _batch_adapter_registry, _batch_policy_registry
+    from screenshot_crawler.runtime_settings import load_runtime_settings
+    from tests.helpers.acquisition_scope import synchronized_legacy_watchlist
+
+    now = datetime(2026, 12, 6, 12, 0, tzinfo=JST)
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    work = catalog.create_work(WorkInput(work_key="mangapark-audit", title="Synthetic Work"))
+    records = []
+    for position, episode_id in enumerate(episode_ids, start=1):
+        item = catalog.create_item(
+            ItemInput(
+                item_title=f"Synthetic chapter {position}",
+                kind="episode",
+                order_key=f"{position:03d}",
+                order_label=str(position),
+            ),
+            work_id=work.id,
+        )
+        source = catalog.create_source(
+            SourceInput(
+                site="mangapark",
+                external_id=f"{WORK_ID}:{episode_id}",
+                discovery_key="mangapark-audit",
+                access_mode="free",
+                available=True,
+                display_position=position,
+            ),
+            item_id=item.id,
+        )
+        target = catalog.create_source_target(
+            SourceTargetInput(
+                backend="web",
+                locator=f"{BASE}/title/{WORK_ID}#chapter-{episode_id}",
+            ),
+            source_id=source.id,
+        )
+        records.append((item, source, target))
+    watchlist = synchronized_legacy_watchlist(catalog)
+    policies = _batch_policy_registry()
+    adapters = _batch_adapter_registry({})
+    library_dir = tmp_path / "Books"
+    planner = BatchPlanner(
+        catalog, policies, watchlist=watchlist, library_dir=library_dir
+    )
+    executor = BatchExecutor(
+        catalog,
+        policies,
+        adapters,
+        watchlist=watchlist,
+        library_dir=library_dir,
+        runtime_settings=load_runtime_settings(
+            Path(__file__).parents[2] / "crawler.yaml"
+        ).for_site("mangapark"),
+    )
+    plan = planner.plan(site="mangapark", now=now)
+    return catalog, planner, executor, plan, records, now, library_dir
+
+
+async def test_standard_batch_packages_manifest_and_catalog_then_excludes_completed(
+    browser_page, tmp_path, monkeypatch
+) -> None:
+    import io
+    import zipfile
+
+    from PIL import Image
+
+    catalog, planner, executor, plan, records, now, library_dir = _mangapark_batch_fixture(
+        tmp_path, (EPISODE_ID,)
+    )
+    assert [candidate.access_strategy for candidate in plan.candidates] == ["direct"]
+    document = _work_document(
+        page_sets=[["#e11c23", "#2563eb"], ["#16a34a"]], total_slots=3
+    )
+    await _install_offline_transport(browser_page, monkeypatch, document)
+    manifests: list[dict] = []
+    package_crawl_output = executor.package_function
+
+    def capture_manifest_before_standard_package(output_dir, metadata, **kwargs):
+        manifests.append(
+            json.loads((Path(output_dir) / "manifest.json").read_text(encoding="utf-8"))
+        )
+        return package_crawl_output(output_dir, metadata, **kwargs)
+
+    executor.package_function = capture_manifest_before_standard_package
+
+    result = await executor.execute_candidate(
+        browser_page,
+        plan.candidates[0],
+        output_root=tmp_path / "batch",
+        library_dir=library_dir,
+        max_pages=3,
+        now=now,
+    )
+
+    assert result.page_count == 3
+    assert catalog.get_item(records[0][0].id).status == "completed"
+    assert catalog.list_crawl_runs(item_id=records[0][0].id)[0].status == "succeeded"
+    assert len(catalog.list_artifacts(item_id=records[0][0].id)) == 1
+    assert len(manifests) == 1
+    assert len(manifests[0]["pages"]) == 3
+    with zipfile.ZipFile(result.archive_path) as archive:
+        expected = ["#e11c23", "#2563eb", "#16a34a"]
+        assert set(archive.namelist()) == {record["file"] for record in manifests[0]["pages"]}
+        for record, color in zip(manifests[0]["pages"], expected, strict=True):
+            with Image.open(io.BytesIO(archive.read(record["file"]))) as image:
+                assert image.size == (4, 3)
+                assert image.convert("RGB").tobytes() == _expected_pixels(color)
+
+    rerun = planner.plan(site="mangapark", now=now)
+    assert rerun.candidates == []
+    assert any(skipped.item_id == records[0][0].id and skipped.reason == "completed" for skipped in rerun.skipped)
+
+
+async def test_standard_batch_refuses_chapter_after_current_free_marker_disappears(
+    browser_page, tmp_path, monkeypatch
+) -> None:
+    from screenshot_crawler.core.errors import AccessResourceUnavailableError
+
+    catalog, _planner, executor, plan, records, now, library_dir = _mangapark_batch_fixture(
+        tmp_path, (EPISODE_ID,)
+    )
+    document = _work_document(
+        page_sets=[["#e11c23"]], total_slots=1, free_badge=False
+    )
+    await _install_offline_transport(browser_page, monkeypatch, document)
+
+    with pytest.raises(AccessResourceUnavailableError, match="no longer publicly Free"):
+        await executor.execute_candidate(
+            browser_page,
+            plan.candidates[0],
+            output_root=tmp_path / "batch",
+            library_dir=library_dir,
+            max_pages=1,
+            now=now,
+        )
+
+    assert await browser_page.evaluate("window.__readerOpened === true") is False
+    assert catalog.get_item(records[0][0].id).status == "pending"
+    assert catalog.list_artifacts(item_id=records[0][0].id) == []
+    assert catalog.list_crawl_runs(item_id=records[0][0].id)[0].status == "failed"
+
+
+async def test_standard_batch_incomplete_terminal_keeps_item_pending(
+    browser_page, tmp_path, monkeypatch
+) -> None:
+    from screenshot_crawler.batch import CandidateExecutionError
+
+    catalog, _planner, executor, plan, records, now, library_dir = _mangapark_batch_fixture(
+        tmp_path, (EPISODE_ID,)
+    )
+    document = _work_document(
+        page_sets=[["#e11c23", "#2563eb"], ["#16a34a"]],
+        total_slots=3,
+        permanent_stale_spread=True,
+    )
+    await _install_offline_transport(browser_page, monkeypatch, document)
+
+    with pytest.raises(CandidateExecutionError):
+        await executor.execute_candidate(
+            browser_page,
+            plan.candidates[0],
+            output_root=tmp_path / "batch",
+            library_dir=library_dir,
+            max_pages=3,
+            now=now,
+        )
+
+    assert catalog.get_item(records[0][0].id).status == "pending"
+    assert catalog.list_artifacts(item_id=records[0][0].id) == []
+    assert catalog.list_crawl_runs(item_id=records[0][0].id)[0].status == "failed"
+
+
+async def test_standard_batch_fatal_access_stop_does_not_start_later_candidate(
+    browser_context, tmp_path, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    from screenshot_crawler.batch.models import BatchExecutionError
+    from screenshot_crawler.cli import _execute_batch_candidates
+
+    catalog, _planner, executor, plan, records, _now, _library_dir = _mangapark_batch_fixture(
+        tmp_path, (EPISODE_ID, "383002")
+    )
+    assert len(plan.candidates) == 2
+    page_counter = 0
+    document = _work_document(page_sets=[["#e11c23"]], total_slots=1)
+
+    class OfflineBatchSession:
+        async def new_page(self):
+            nonlocal page_counter
+            page_counter += 1
+            page = await browser_context.new_page()
+            await _install_offline_transport(page, monkeypatch, document)
+
+            async def reject_work(route):
+                await route.fulfill(
+                    status=403, content_type="text/plain", body="synthetic access denied"
+                )
+
+            await page.route(f"{BASE}/title/{WORK_ID}", reject_work)
+            return page
+
+        async def close_page(self, page):
+            await page.close()
+
+    args = SimpleNamespace(
+        output_root=tmp_path / "batch",
+        library_dir=tmp_path / "Books",
+        max_pages=1,
+        max_same_content=2,
+        keep_open=False,
+        failed_item_ids=set(),
+    )
+
+    with pytest.raises(BatchExecutionError, match="Fatal access stop"):
+        await _execute_batch_candidates(
+            args,
+            OfflineBatchSession(),  # type: ignore[arg-type]
+            executor,
+            plan.candidates,
+            phase="synthetic",
+            inter_candidate_delay_ms=0,
+        )
+
+    assert page_counter == 1
+    assert catalog.get_item(records[1][0].id).status == "pending"
+    assert catalog.list_crawl_runs(item_id=records[1][0].id) == []

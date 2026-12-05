@@ -7,8 +7,9 @@ Phase 02 metadata Discovery and Phase 03 free-only Viewer capture for Manga
 Park. Discovery plugs into the existing `DiscoveryService`; it has no Catalog
 dependency and performs no direct Catalog writes. The Viewer opens only
 verified public Free chapters through a Work page and saves decoded displayed
-pixels. Neither phase uses tickets, coins, or paid/quota access. Site Policy,
-Batch policy, and GUI wiring are later phases.
+pixels. Phase 04 adds a direct-only Site Policy and connects the standard Batch
+pipeline. No phase uses tickets, coins, or paid/quota access. GUI wiring remains
+Phase 05.
 
 Registration accepts only `https://manga-park.com/title/<positive-numeric-id>`
 with optional trailing slash and canonicalizes away the slash. A chapter URL
@@ -91,6 +92,37 @@ marker with the Viewer and Work URL pinned. No next-chapter control is
 clicked. `auto` and `direct` are accepted; quota strategies/resources and
 entry-only runs are rejected before navigation.
 
+## Free-only Batch policy and output metadata
+
+`MangaparkSitePolicy` uses Catalog ordering. It admits only a same-site,
+available `free` Source as `direct`. Manga Park has no observed free expiry
+field, so `free_until=None` is allowed. If an expiry is present, it must be a
+valid timezone-aware timestamp strictly after planning time; malformed or
+expired values are skipped. An active or malformed `access_granted_until` is
+also skipped. An expired grant does not authorize a nonfree Source. Quota,
+paid, unknown, owned, rental, grant, unavailable, and unsupported modes are
+ineligible. There are no resource passes, grant-only flows, or cooldowns.
+
+The manual Viewer, Batch Viewer, Discovery, and policy registries expose the
+`mangapark` site key. Runtime pacing in `crawler.yaml` is 5000 ms between
+Discovery targets, 5000 ms between candidates, and 1500 ms per page turn; the
+403, 429, challenge, and CAPTCHA stop flags are enabled. Adapter output
+metadata uses the validated Work title with chapter title, native global
+chapter position, and the existing `漫画` genre. Explicit Batch Catalog
+metadata takes precedence field by field.
+
+The synthetic Batch browser test uses the standard Planner, Executor,
+CrawlerRunner, Packager, and Catalog. It validates the test Manifest against
+ZIP page entries and every synthetic image pixel, confirms Catalog completion
+and completed-item exclusion on replan, blocks entry after a current Free
+marker disappears, keeps an incomplete terminal pending, and confirms a fatal
+access stop does not start the next candidate. Fixture traffic is locally
+fulfilled or denied.
+After a post-entry `UNKNOWN`, the shared Batch continuation check permits
+later candidates only when the same Source and pinned Viewer still prove a
+visible decoded body without an access gate; the failed chapter remains
+pending.
+
 ## Verification and known limits
 
 The Lead's anonymous live checks on 2026-12-05 verified the layout on
@@ -108,7 +140,12 @@ chapter `383635`: direct strategy, custom Work key, expected identity
 `31705:383635`, and slot one. No capture method or output artifact was
 produced. The live end marker was observed separately during investigation;
 live image capture remains unverified. Ticket and quota behavior remain
-unexamined. Batch, GUI, ZIP, and packaging are later phases.
+unexamined. On 2026-12-06 the Lead ran an isolated read-only CLI verification:
+Full Discovery found 230 rows and completed; Incremental observed 230 known
+rows and 0 new rows; Batch Plan selected 3 direct candidates and skipped 227
+quota candidates. No Reader was entered and no content was saved. Live Batch,
+ZIP, and archive behavior remain unverified because live capture authorization
+has not been established; GUI registration remains Phase 05.
 
 Discovery tests are in `tests/unit/test_mangapark_discovery.py` and
 `tests/integration/test_mangapark_discovery_browser.py`. Viewer/Catalog
@@ -116,4 +153,6 @@ identity tests are in `tests/unit/test_mangapark_adapter.py`; synthetic
 browser capture and transition tests are in
 `tests/integration/test_mangapark_viewer_browser.py`. The browser fixtures
 deny unmatched network requests and verify every output PNG pixel against
-generated synthetic source pixels.
+generated synthetic source pixels. Site Policy/registry tests are in
+`tests/unit/test_mangapark_policy.py`, and the browser module includes the
+standard Batch pipeline cases.

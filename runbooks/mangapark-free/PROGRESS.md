@@ -1,10 +1,11 @@
 # マンガPark Free-only Site Adapter — Progress
 
 Initialized: 2026-12-05 JST  
-Status: **IN PROGRESS — Phase 04 Free-only Batch**
+Status: **IN PROGRESS — Phase 05 URL Registration / GUI**
 
 Site key: `mangapark`  
-Planned implementation branch: `feat/mangapark-free`  
+Implementation branch: `feat/mangapark-free`
+
 Authority: [README.md](README.md), subordinate to AGENTS.md and repository design documents.
 
 ## Confirmed scope / user evidence
@@ -22,8 +23,8 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 | 01 Site Probe | PASS（観測範囲） | 匿名の公開一覧3作品、Free入口2作品、セスタス第1話の終端。実素材の保存許諾、日付なしの実rowは NOT VERIFIED |
 | 02 Discovery / Catalog | PASS | Unit / browser Integration 42件成功、スキップなし。独立Reviewer BLOCKING 0。実サイトの一覧照合済み |
 | 03 Viewer / Capture | PASS | Live Freeの先頭状態、対象61件成功。独立Reviewer BLOCKING 0。実サイト保存は NOT VERIFIED |
-| 04 Free-only Batch | IN PROGRESS | Policy・registry・標準Batch・非free除外 |
-| 05 URL registration / GUI | NOT STARTED | URL登録、preview/exclusion/save |
+| 04 Free-only Batch | PASS | 標準Batchのfixture検証・実サイトのCLI Discovery / Plan・独立Reviewer BLOCKING 0 |
+| 05 URL registration / GUI | IN PROGRESS | URL登録、preview/exclusion/save |
 | 06 E2E / review | NOT STARTED | 隔離E2E、独立audit、回帰、最終review |
 
 ## Baseline / handoff
@@ -72,6 +73,7 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 - **独立レビューの追加再現と修正**: クリックが待機している間にFree画像のopacityが0になると、Playwrightの表示判定では対象に残る。このfixtureでReader入口の判定差を再現し、待機中の変化をクリックのcapture phaseでも検証するよう修正した。
 - **Fixture PASS**: Unit 7件、Browser Integration 12件、スキップなし。遅れて生成されるカウンター、画像切替の遅延とタイムアウト、1/1の本文、先頭案内の有無、見開きと片側、先頭復帰、画像再出現、最終見開きの終端、クリック待ち中のバッジ消失・非表示・競合・opacity変化、およびPNGの全画素一致を確認した。クリック検証追加後も実サイトの先頭識別が成功した。
 - **Independent review PASS**: DiscoveryとViewerの61件を独立再実行し、スキップなし。対象Ruff成功。opacityのみが変わった場合もReaderを開かないこと、別話タイトル・時期尚早なEND・END欠落で正常終了しないことを独立fixtureで確認。BLOCKING 0。
+- Phase 03のレビュー済み差分を作業ブランチ上のコミット `9fd6bad` に保存した。
 - 作品一覧の再照合で、指定IDかつFreeの行が1つ確認できた場合に、その行だけを通常クリックする。Viewerのタイトルは一覧上の対象話と一意に結び付ける。作品URL・対象話のタイトル・同じViewerを確認できない場合は停止する。
 - カウンターをスロットの番号として検証し、先頭の案内は本文から除く。表示中の単ページまたは右から左の見開きを順に扱う。未読込、番号の飛び、欠落、先頭案内以外の未知HTML、別話遷移、既知の終端表示がない場合は完了にしない。
 - 自作fixtureで描画済み画像のPNG保存、順序、寸法、pixel equalityを確認する。市販作品の画像データ、blob URLの取得・保存、保護機能を回避する操作は検証に含めない。
@@ -81,3 +83,10 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 - Explorerが手動Crawl・Batch Viewer・Discovery・Site Policyの4 registry、既存の `crawler.yaml`、完全一覧previewの `PREVIEW_SITES` を接続箇所として確認。GUIのURLサイト判定はDiscoveryの `registration_hosts`、手動Watchlist入力は既存のsite欄を使用する。
 - 既存のGUIは利用可能なGrant-only resourceが空のサイトでも「all」を提示し、workerで弾かれることを確認。サイトの対応resourceで実行可否を判断し、マンガPark単独および他サイトとの混在選択で意図しないGrant-only要求を作成しない設計とする。
 - 話のfragment付きlocatorはCrawl targetの識別子。既存登録での所属照合では、locatorを書き換えず、Discovery keyと同じ既存Workの正規作品URLを使用する共通fallbackを検証する。
+
+## Phase 04 の実サイトメタデータ検証
+
+- **CLI PASS**: 専用Watchlist / Catalogを `output/mpl/` に作り、標準 `watch add` でセスタスの作品URLを登録。共通Crawler Chromeで `discover --mode full` が新規230、一覧完了を記録。 `discover --mode incremental` では既知230、新規0、一覧末尾まで照合した。
+- **Batch Plan PASS**: 同じ専用Catalogの `batch plan` はdirect 3件、quota実行候補0件、quota扱いで除外227件。既存Catalogの候補順で話IDは383638、383635、383632。実サイトではReaderへ入らず、Batch実行と保存は自作素材の検証に限定した。
+- **Batch fixture PASS**: 実装担当の選択実行はUnit 238件、Browser Integration 38件成功。Leadの別選択はCLI・Policy・runtime・URL resolver 454件、Batch/body Browser Integration 5件成功。いずれもスキップなし。標準実行で3ページのPNG、Manifest、ZIP、Catalog完了と再計画除外が整合し、Free失効、終端未確認、致命的403で誤完了・後続入場がないことを確認した。
+- **Independent review PASS**: Unit 22件、Batch/body Browser Integration 5件成功、スキップなし。対応resourceを提供しないPolicy、4 registry、期限判定、metadata優先順位、完全なZIP・Catalog更新、失敗時保持を検証した。対象Ruffと差分チェックも成功、BLOCKING 0。

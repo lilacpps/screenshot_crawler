@@ -17,6 +17,7 @@ from screenshot_crawler.site_policies.jumpplus import JumpPlusSitePolicy
 from screenshot_crawler.site_policies.kadocomi import KadocomiSitePolicy
 from screenshot_crawler.site_policies.magapoke import MagapokeSitePolicy
 from screenshot_crawler.site_policies.mangaone import MangaOneSitePolicy
+from screenshot_crawler.site_policies.mangapark import MangaparkSitePolicy
 from screenshot_crawler.site_policies.piccoma import PiccomaSitePolicy
 from screenshot_crawler.site_policies.registry import SitePolicyRegistry
 from screenshot_crawler.site_policies.yanmaga import YanmagaSitePolicy
@@ -36,6 +37,7 @@ __all__ = [
     "KadocomiSitePolicy",
     "MagapokeSitePolicy",
     "MangaOneSitePolicy",
+    "MangaparkSitePolicy",
     "PiccomaSitePolicy",
     "PolicyDecision",
     "SitePolicy",

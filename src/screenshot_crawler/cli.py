@@ -561,6 +561,7 @@ def _registry(values: dict[str, str] | None = None) -> AdapterRegistry:
     from screenshot_crawler.site_adapters.kadocomi import KadocomiAdapter
     from screenshot_crawler.site_adapters.magapoke import MagapokeAdapter
     from screenshot_crawler.site_adapters.mangaone import MangaOneAdapter
+    from screenshot_crawler.site_adapters.mangapark import MangaParkAdapter
     from screenshot_crawler.site_adapters.piccoma import PiccomaAdapter
     from screenshot_crawler.site_adapters.yanmaga import YanmagaAdapter
     from screenshot_crawler.site_adapters.younganimal.adapter import YounganimalAdapter
@@ -570,6 +571,7 @@ def _registry(values: dict[str, str] | None = None) -> AdapterRegistry:
     registry.register("championcross", ChampioncrossAdapter)
     registry.register("jumpplus", JumpPlusAdapter)
     registry.register("magapoke", MagapokeAdapter)
+    registry.register("mangapark", MangaParkAdapter)
     registry.register("mangaone", MangaOneAdapter)
     registry.register("zeblack", ZeblackAdapter)
     registry.register("comicdays", ComicDaysAdapter)
@@ -607,6 +609,7 @@ def _batch_adapter_registry(values: dict[str, str]) -> AdapterRegistry:
     from screenshot_crawler.site_adapters.kadocomi import KadocomiAdapter
     from screenshot_crawler.site_adapters.magapoke import MagapokeAdapter
     from screenshot_crawler.site_adapters.mangaone import MangaOneAdapter
+    from screenshot_crawler.site_adapters.mangapark import MangaParkAdapter
     from screenshot_crawler.site_adapters.piccoma import PiccomaAdapter
     from screenshot_crawler.site_adapters.yanmaga import YanmagaAdapter
     from screenshot_crawler.site_adapters.younganimal.adapter import YounganimalAdapter
@@ -622,6 +625,7 @@ def _batch_adapter_registry(values: dict[str, str]) -> AdapterRegistry:
     registry.register("championcross", ChampioncrossAdapter)
     registry.register("jumpplus", JumpPlusAdapter)
     registry.register("magapoke", MagapokeAdapter)
+    registry.register("mangapark", MangaParkAdapter)
     registry.register("mangaone", MangaOneAdapter)
     registry.register("zeblack", ZeblackAdapter)
     registry.register("comicdays", ComicDaysAdapter)
@@ -654,6 +658,7 @@ def _discovery_registry() -> DiscoveryAdapterRegistry:
     from screenshot_crawler.site_adapters.kadocomi import KadocomiDiscoveryAdapter
     from screenshot_crawler.site_adapters.magapoke import MagapokeDiscoveryAdapter
     from screenshot_crawler.site_adapters.mangaone import MangaOneDiscoveryAdapter
+    from screenshot_crawler.site_adapters.mangapark import MangaParkDiscoveryAdapter
     from screenshot_crawler.site_adapters.piccoma import PiccomaDiscoveryAdapter
     from screenshot_crawler.site_adapters.yanmaga import YanmagaDiscoveryAdapter
     from screenshot_crawler.site_adapters.younganimal import YounganimalDiscoveryAdapter
@@ -664,6 +669,7 @@ def _discovery_registry() -> DiscoveryAdapterRegistry:
     registry.register("championcross", ChampioncrossDiscoveryAdapter)
     registry.register("jumpplus", JumpPlusDiscoveryAdapter)
     registry.register("magapoke", MagapokeDiscoveryAdapter)
+    registry.register("mangapark", MangaParkDiscoveryAdapter)
     registry.register("mangaone", MangaOneDiscoveryAdapter)
     registry.register("piccoma", PiccomaDiscoveryAdapter)
     registry.register("zeblack", ZeblackDiscoveryAdapter)
@@ -691,11 +697,13 @@ def _batch_policy_registry() -> SitePolicyRegistry:
     from screenshot_crawler.site_policies.comicdays import ComicDaysSitePolicy
     from screenshot_crawler.site_policies.hanayume import HanayumeSitePolicy
     from screenshot_crawler.site_policies.herosweb import HeroswebSitePolicy
+    from screenshot_crawler.site_policies.mangapark import MangaparkSitePolicy
     from screenshot_crawler.site_policies.yanmaga import YanmagaSitePolicy
     from screenshot_crawler.site_policies.younganimal import YounganimalSitePolicy
     registry.register("comicdays", ComicDaysSitePolicy)
     registry.register("championcross", ChampioncrossSitePolicy)
     registry.register("piccoma", PiccomaSitePolicy)
+    registry.register("mangapark", MangaparkSitePolicy)
     registry.register("hanayume", HanayumeSitePolicy)
     registry.register("herosweb", HeroswebSitePolicy)
     registry.register("kadocomi", KadocomiSitePolicy)
