@@ -1035,9 +1035,10 @@ class WorkFinalizationDialog(QDialog):
             no_rename = row.status in {"UNCHANGED", "EXCLUDED"} or (
                 row.status == "NO_ARTIFACT" and row.item.status != "completed"
             )
+            status_issue = row.status_warning not in {None, "STATUS_MISSING"}
             review = bool(
                 (row.status != "RENAME" and not no_rename)
-                or ((row.status != "UNCHANGED" or counts["rename"]) and (row_blockers or row.status_warning))
+                or ((row.status != "UNCHANGED" or counts["rename"]) and (row_blockers or status_issue))
             )
             needs_review += review
             unresolved |= review and not no_rename
@@ -1045,6 +1046,8 @@ class WorkFinalizationDialog(QDialog):
                 continue
             label = row.item.order_label or row.item.item_title or f"Item {row.item.id}"
             warning = _RENUMBER_STATUS_WARNINGS.get(row.status_warning, row.status_warning)
+            if row.status == "RENAME" and row.status_warning == "STATUS_MISSING":
+                warning = "取得記録JSONなし（ZIPのみ改名）"
             if row.detail and row.detail.startswith("Catalog Artifact SHA-256/byte_size"):
                 reason = "ZIPがCatalogと不一致。「品質確認・再取得準備」で確認してください。"
             else:
@@ -1099,8 +1102,12 @@ class WorkFinalizationDialog(QDialog):
         plan = self.renumber_plan
         if self.busy or plan is None or not plan.executable_entries or plan.strict_blockers:
             return
+        missing = sum(row.status_warning == "STATUS_MISSING" for row in plan.executable_entries)
+        message = f"この作品の改名予定 {len(plan.executable_entries)} 件を適用しますか？"
+        if missing:
+            message += f"\n取得記録JSONのない {missing} 件はZIP名とCatalogの保存先を更新します。"
         confirmed = QMessageBox.question(
-            self, "採番整理", f"この作品の改名予定 {len(plan.executable_entries)} 件を適用しますか？",
+            self, "採番整理", message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

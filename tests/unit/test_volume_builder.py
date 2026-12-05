@@ -839,7 +839,7 @@ def test_offscreen_renumber_shows_work_order_and_blocking_reasons(library, monke
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMessageBox
 
     from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
 
@@ -891,16 +891,30 @@ def test_offscreen_renumber_shows_work_order_and_blocking_reasons(library, monke
     assert "改名予定 1件" in dialog.renumber_overview.text()
     dialog.renumber_filter.setCurrentText("改名予定")
     assert rows(1) == ["第1話"]
+    assert "ZIPのみ改名" in table.item(0, 5).text()
     assert str(original) in dialog.renumber_summary.toPlainText()
     assert str(planned) in dialog.renumber_summary.toPlainText()
     dialog.renumber_filter.setCurrentText("要確認")
-    assert rows(1) == ["第1巻", "第1話", "第2話"]
+    assert rows(1) == ["第2話"]
     assert [path.read_bytes() for path in observed] == before
     assert not planned.exists()
 
-    original.rename(planned)
-    catalog.update_artifact_locators({artifact.id: (original.as_posix(), planned.as_posix())})
     changed.write_bytes(original_pages)
+    dialog._preview_renumber()
+    wait()
+    assert table.rowCount() == 0
+    assert dialog.apply_renumber_button.isEnabled()
+
+    def confirm(_dialog, _title, message, *_args):
+        assert "取得記録JSONのない 1 件" in message
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    dialog.apply_renumber_button.click()
+    wait()
+    assert planned.read_bytes() == before[0] and not original.exists()
+    assert catalog.get_artifact(artifact.id).locator == planned.as_posix()
+    assert not dialog.completion.status.exists()
     dialog._preview_renumber()
     wait()
     assert table.rowCount() == 0

@@ -735,8 +735,10 @@ IMPLEMENTED.
   For NEVER-MANAGED legacy Works, `STATUS_MISSING` and `STATUS_MISMATCH` remain
   warnings that do not block a ZIP rename. A matching status file is renamed
   safely and only its `archive_path` value is changed; target collisions block
-  that Artifact. Managed Works use strict whole-work preflight: missing,
-  mismatched, duplicate, or ambiguous status sidecars block all apply.
+  that Artifact. Managed Works also treat an absent status sidecar as a warning
+  after checking both namespaced and flat old/new candidates. The ZIP and Catalog
+  locator can be updated without creating a new sidecar. Mismatched, duplicate,
+  ambiguous, or non-participating status files at target paths block all apply.
 - `CatalogService.update_artifact_locators()` performs one compare-and-set
   transaction after all filesystem/status mutations. It validates every
   Artifact id and expected locator before updating only `locator` and

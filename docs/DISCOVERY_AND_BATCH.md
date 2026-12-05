@@ -2499,8 +2499,11 @@ overwriteはしない。実行対象はZIPを短い`.archive-renumber-{artifact_
 `.status-renumber-{artifact_id}.tmp`へ移してからfinalへ移す二段階renameを使う。rollback時も
 `.archive-rollback-{artifact_id}.tmp`と`.status-rollback-{artifact_id}.tmp`を分離し、元の長い
 basenameはtemp名へ含めない。matching `crawl-status/<genre>/<title>/<old-stem>.json` はJSONの`archive_path`がold locatorと同一fileを
-指す場合だけrenameし、`archive_path`以外のfieldは保持する。status missing/mismatchはwarningで
-ZIPをblockしない。Catalogはlocator/updated_atだけを更新する一括compare-and-set transactionを
+指す場合だけrenameし、`archive_path`以外のfieldは保持する。status JSONの欠損は警告として表示し、
+管理対象WorkでもZIPの所有、ハッシュ・サイズ、改名先、statusの候補パスを確認できればZIPだけを改名する。
+管理対象Workでは、現にあるstatusの参照不一致・曖昧さや、改名先を占有する対象外statusにより適用を停止する。
+未管理の旧Workではstatusの参照不一致を従来どおり警告として扱う。
+Catalogはlocator/updated_atだけを更新する一括compare-and-set transactionを
 使い、Catalog更新失敗時はZIP/statusをrollbackし、rollback不能時は`RECOVERY_REQUIRED`を出す。以前の
 scope-local positionでrename済みのarchiveは、fixed full Discoveryでcorrected `Source.display_position`を
 得た後、通常の`renumber_archives.py --dry-run` -> `--apply`で再renameでき、専用migrationは不要である。

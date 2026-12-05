@@ -73,6 +73,7 @@ class RenumberEntry:
     status_stage1_attempted: bool = False
     status_final_attempted: bool = False
     archive_position: int | None = None
+    missing_status_paths: tuple[Path, ...] = ()
 
 
 @dataclass(slots=True)
@@ -448,7 +449,7 @@ def build_archive_renumber_plan(
                 f"Source {entry.source.id}: {entry.status}"
                 + (f" ({entry.detail})" if entry.detail else "")
             )
-        if entry.status_warning is not None:
+        if entry.status_warning not in {None, "STATUS_MISSING"}:
             strict_blockers.append(
                 f"Source {entry.source.id}: {entry.status_warning}"
             )
@@ -562,6 +563,7 @@ def _archive_renumber_plan_revision(plan: ArchiveRenumberPlan) -> str:
                 entry.new_path.as_posix() if entry.new_path else None,
                 entry.status_path.as_posix() if entry.status_path else None,
                 entry.new_status_path.as_posix() if entry.new_status_path else None,
+                [path.as_posix() for path in entry.missing_status_paths],
             ]
             for entry in plan.entries
         ],
@@ -889,21 +891,34 @@ def _select_current_archive(
     return None, None, "NO_ARTIFACT"
 
 
+def _status_candidates(entry: RenumberEntry, status_dir: Path, zip_path: Path) -> tuple[Path, Path]:
+    namespaced_dir = status_dir / safe_component(
+        entry.work.genre, fallback="小説"
+    ) / safe_component(entry.work.title, fallback="unknown-title")
+    return (
+        namespaced_dir / f"{zip_path.stem}.json",
+        # Keep explicit renumber compatible with status JSON produced before
+        # work-scoped status directories were introduced.
+        status_dir / f"{zip_path.stem}.json",
+    )
+
+
+def _path_occupied(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _inspect_status_candidate(
     entry: RenumberEntry, status_dir: Path, *, strict: bool = False
 ) -> None:
     assert entry.old_path is not None
     assert entry.new_path is not None
-    namespaced_dir = status_dir / safe_component(
-        entry.work.genre, fallback="小説"
-    ) / safe_component(entry.work.title, fallback="unknown-title")
-    candidates = (
-        namespaced_dir / f"{entry.old_path.stem}.json",
-        # Keep explicit renumber compatible with status JSON produced before
-        # work-scoped status directories were introduced.
-        status_dir / f"{entry.old_path.stem}.json",
-    )
-    existing = [candidate for candidate in candidates if candidate.is_file()]
+    candidates = _status_candidates(entry, status_dir, entry.old_path)
+    is_present = _path_occupied if strict else Path.is_file
+    existing = [candidate for candidate in candidates if is_present(candidate)]
     if strict and len(existing) > 1:
         entry.status_warning = "STATUS_AMBIGUOUS"
         entry.detail = (
@@ -912,7 +927,7 @@ def _inspect_status_candidate(
         )
         return
     for candidate in existing:
-        payload = _read_matching_status(candidate, entry.old_path)
+        payload = _read_matching_status(candidate, entry.old_path) if candidate.is_file() else None
         if payload is None:
             entry.status_warning = "STATUS_MISMATCH"
             return
@@ -926,6 +941,15 @@ def _inspect_status_candidate(
 
     entry.new_status_path = status_dir / f"{entry.new_path.stem}.json"
     entry.status_warning = "STATUS_MISSING"
+    if strict and entry.status == "RENAME":
+        entry.missing_status_paths = candidates + _status_candidates(entry, status_dir, entry.new_path)
+
+
+def _occupied_missing_status_path(entry: RenumberEntry, moving_statuses: set[str]) -> Path | None:
+    return next(
+        (path for path in entry.missing_status_paths if _path_occupied(path) and _path_key(path) not in moving_statuses),
+        None,
+    )
 
 
 def _read_matching_status(path: Path, old_path: Path | None) -> dict[str, Any] | None:
@@ -999,6 +1023,10 @@ def _preflight_collisions(entries: list[RenumberEntry]) -> None:
                 _collision(entry, "non-participating target file exists")
                 changed = True
                 continue
+            if occupied := _occupied_missing_status_path(entry, active_status_old):
+                _collision(entry, f"non-participating status path exists: {occupied}")
+                changed = True
+                continue
             if (
                 entry.status_path is not None
                 and entry.new_status_path is not None
@@ -1060,6 +1088,8 @@ def _recheck_before_mutation(entries: list[RenumberEntry]) -> None:
             raise ArchiveRenumberPreflightError(f"temporary path appeared: {entry.temporary_path}")
         if entry.new_path.exists() and _path_key(entry.new_path) not in active_old:
             raise ArchiveRenumberPreflightError(f"target path appeared: {entry.new_path}")
+        if occupied := _occupied_missing_status_path(entry, active_status_old):
+            raise ArchiveRenumberPreflightError(f"status path appeared: {occupied}")
         if entry.status_path is None:
             continue
         assert entry.new_status_path is not None

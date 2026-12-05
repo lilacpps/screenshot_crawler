@@ -700,6 +700,47 @@ def test_ordered_work_strict_renumber_blocks_hash_or_status_drift(
     assert catalog.get_artifact(plan.entries[0].artifact.id).locator == old_path.as_posix()
 
 
+@pytest.mark.parametrize("status_file", ["missing", "target_namespaced", "target_flat", "late_source"])
+def test_strict_renumber_with_missing_status_checks_both_namespaces(tmp_path: Path, status_file: str) -> None:
+    catalog, work, item, source, target, watchlist = _synced_ordered_source(tmp_path)
+    old_path = tmp_path / "old.zip"
+    artifact = _add_real_archive(catalog, item.id, source.id, target.id, old_path)
+    contents = old_path.read_bytes()
+    new_path = tmp_path / f"{catalog_archive_stem(work, item, source, archive_position=1)}.zip"
+    status_dir = tmp_path / "status"
+    namespaced = status_dir / work.genre / work.title
+    conflict = None
+    if status_file in {"target_namespaced", "target_flat"}:
+        conflict = (namespaced if status_file == "target_namespaced" else status_dir) / new_path.with_suffix(".json").name
+        atomic_write_json(conflict, {"archive_path": "another.zip"})
+
+    plan = build_archive_renumber_plan(
+        catalog, work_key=work.work_key, status_dir=status_dir, watchlist=watchlist,
+    )
+    assert plan.strict_work_keys == (work.work_key,)
+    assert plan.entries[0].status_warning == "STATUS_MISSING"
+    if conflict:
+        assert plan.strict_blockers and plan.entries[0].status == "COLLISION"
+    else:
+        assert not plan.strict_blockers and plan.entries[0].status == "RENAME"
+    if status_file == "late_source":
+        conflict = namespaced / "old.json"
+        atomic_write_json(conflict, {"archive_path": old_path.as_posix(), "status": "completed"})
+    original_status = conflict.read_bytes() if conflict else None
+
+    result = apply_archive_renumber_plan(plan)
+    if conflict:
+        assert result.error is not None
+        assert old_path.read_bytes() == contents and not new_path.exists()
+        assert conflict.read_bytes() == original_status
+        assert catalog.get_artifact(artifact.id).locator == old_path.as_posix()
+    else:
+        assert result.error is None and (result.renamed, result.status_updated) == (1, 0)
+        assert new_path.read_bytes() == contents and not old_path.exists()
+        assert not status_dir.exists()
+        assert catalog.get_artifact(artifact.id).locator == new_path.as_posix()
+
+
 @pytest.mark.parametrize("flat_status", ["matching", "mismatched"])
 def test_strict_renumber_blocks_duplicate_namespaced_and_flat_status_files(
     tmp_path: Path, flat_status: str
