@@ -362,8 +362,9 @@ def test_piccoma_auto_tickets_cli_option_is_removed_but_worker_consent_remains()
         )
 
 
+@pytest.mark.parametrize("stop", [None, "cooperative", "during-close"])
 async def test_piccoma_batch_run_persists_attempt_through_metrics_sink(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, stop: str | None,
 ) -> None:
     candidate = SimpleNamespace(
         item_id=1,
@@ -379,16 +380,22 @@ async def test_piccoma_batch_run_persists_attempt_through_metrics_sink(
         consumes_quota=True,
         locator="https://piccoma.com/web/viewer/23222/896199",
     )
+    candidates = [candidate]
+    if stop == "cooperative":
+        candidates.append(SimpleNamespace(**{
+            **vars(candidate), "work_id": 8, "item_id": 4, "source_id": 5, "target_id": 6,
+        }))
     plan = SimpleNamespace(
-        candidates=[candidate],
+        candidates=candidates,
         skipped=[],
         warnings=[],
         direct_count=0,
-        quota_count=1,
+        quota_count=len(candidates),
         quota_available=None,
         quota_remaining=None,
     )
     received_options: dict[str, object] = {}
+    completed = False
 
     class FakePolicy:
         def resolve_batch_quota_per_work(self) -> bool:
@@ -421,7 +428,8 @@ async def test_piccoma_batch_run_persists_attempt_through_metrics_sink(
             return None
 
         async def close(self) -> None:
-            return None
+            if stop == "during-close":
+                raise asyncio.CancelledError
 
     class FakeExecutor:
         def __init__(self, *_args: object, **kwargs: object) -> None:
@@ -437,6 +445,7 @@ async def test_piccoma_batch_run_persists_attempt_through_metrics_sink(
         async def execute_candidate(
             self, _page: object, _candidate: object, **kwargs: object
         ) -> object:
+            nonlocal completed
             assert kwargs.get("allow_quota_access", False) is False
             sink = received_options["access_attempt_sink"]
             assert callable(sink)
@@ -450,6 +459,7 @@ async def test_piccoma_batch_run_persists_attempt_through_metrics_sink(
                     observed_at=datetime.now(UTC),
                 )
             )
+            completed = True
             return SimpleNamespace(archive_path=Path("synthetic.zip"))
 
     monkeypatch.setattr(cli, "WatchlistService", lambda *_args: object())
@@ -482,13 +492,26 @@ async def test_piccoma_batch_run_persists_attempt_through_metrics_sink(
         ]
     )
     args.metrics_root = metrics_root
-    await cli._run_batch_run_locked(args, object())
+    emitted = []
+    args.event_sink = lambda name, **fields: emitted.append((name, fields))
+    args.cancel_check = lambda: completed and stop == "cooperative"
+    if stop:
+        with pytest.raises(cli.BatchInterruptedError):
+            await cli._run_batch_run_locked(args, object())
+    else:
+        await cli._run_batch_run_locked(args, object())
+    (finished,) = (fields for name, fields in emitted if name == "batch_finished")
+    assert finished["result"] == ("cancelled" if stop else "succeeded")
 
     assert "executing: direct + work-stock-selected quota" in capsys.readouterr().out
     assert callable(received_options["access_attempt_sink"])
     metric_files = list(metrics_root.glob("*.jsonl"))
     assert len(metric_files) == 1
     events = [json.loads(line) for line in metric_files[0].read_text(encoding="utf-8").splitlines()]
+    summary = next(event for event in events if event["type"] == "batch_summary")
+    assert summary["candidates_completed"] == 1
+    assert summary["candidates_failed"] == 0
+    assert summary["stop_reason"] == ("interrupted" if stop else None)
     attempt = next(event for event in events if event["type"] == "access_attempt")
     assert attempt["event"] == "attempting"
     assert attempt["item_id"] == 1

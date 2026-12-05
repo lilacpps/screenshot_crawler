@@ -1472,6 +1472,14 @@ The fixed header and Jobs history use `安全停止` for the active job. The GUI
 `cancel.request` file at its existing safe boundaries. Active work can take
 until the next checkpoint to finish. The worker records cancellation and any
 confirmed progress. A verified success wins if the stop request arrived too late.
+Batch reports a caught `BatchInterruptedError` as `batch_finished/cancelled` and
+keeps its `interrupted` metrics stop reason. The monitor omits lifecycle-only
+cancellation from Structured Problems, including historical `batch_finished`
+events that labeled `BatchInterruptedError` as failed. Candidate failures and
+unknown resource outcomes remain visible. The 2026-12-05 Piccoma run had all 18
+started candidates complete and zero candidate failures before its cooperative
+stop. Replaying its stored events through the presenter confirms that the
+Piccoma cancellation is omitted while the other sites' failures stay visible.
 Other reservations remain eligible and start after the supervisor releases the
 worker. Shared Chrome stays open. Worker identity, process-start and ownership
 checks remain part of supervision. Offscreen tests use a synthetic worker to

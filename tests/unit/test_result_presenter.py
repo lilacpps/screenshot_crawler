@@ -73,6 +73,35 @@ def test_presenter_reports_missing_expected_batch_metrics_only(tmp_path):
     assert any(problem.event_type == "metrics" and "missing" in problem.reason for problem in result.problems)
 
 
+@pytest.mark.parametrize("legacy_batch_event", [False, True])
+def test_presenter_excludes_cancelled_lifecycle_events_but_keeps_candidate_errors(
+    tmp_path, legacy_batch_event,
+):
+    store = JobStore(tmp_path / "management.sqlite")
+    job_id = _job(store, _request("batch"))
+    task_id = f"{job_id}:mangaone"
+    store.append_event(JobEvent(
+        job_id, "candidate_finished", task_id=task_id, site="mangaone",
+        item_id=7, source_id=8, result="failed", reason="capture failed",
+    ))
+    store.append_event(JobEvent(
+        job_id, "batch_finished", task_id=task_id, site="mangaone",
+        result="failed" if legacy_batch_event else "cancelled", reason="BatchInterruptedError",
+    ))
+    store.append_event(JobEvent(job_id, "task_failed", task_id=task_id, result="cancelled"))
+    store.append_event(JobEvent(job_id, "job_finished", result="cancelled"))
+    store.append_event(JobEvent(job_id, "process_exited", result="cancelled"))
+    store.append_event(JobEvent(
+        job_id, "grant_unknown", task_id=task_id, site="mangaone",
+        item_id=9, source_id=10, result="unknown", reason="unconfirmed debit",
+    ))
+    store.set_state(job_id, "cancelled", summary={})
+
+    result = JobResultPresenter(store).present(job_id)
+    assert result.state == "cancelled"
+    assert {problem.event_type for problem in result.problems} == {"candidate_finished", "grant_unknown"}
+
+
 def test_presenter_batch_aggregates_metrics_skips_and_latest_grants(tmp_path):
     metrics_root = tmp_path / "metrics"
     metrics_root.mkdir()

@@ -406,6 +406,16 @@ class JobResultPresenter:
         for event in events:
             event_type = _text(event.get("event_type"))
             result = _text(event.get("result"))
+            if result == "cancelled" and event_type in {
+                "batch_finished", "task_failed", "job_finished", "process_exited",
+            }:
+                continue
+            # Older Batch events tagged the worker's cancellation as a failure.
+            if (
+                event_type == "batch_finished" and result == "failed"
+                and event.get("reason") == "BatchInterruptedError"
+            ):
+                continue
             if event_type == "process_exited" and result in {"", "succeeded", "success"}:
                 continue
             payload = _payload(event) if event_type == "discovery_result" else {}

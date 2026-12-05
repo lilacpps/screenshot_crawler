@@ -2801,16 +2801,18 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
                     )
         if cleanup_interruption is not None:
             metrics.finish(stop_reason="interrupted")
-            print(f"  metrics: {metrics.path}")
-            metrics.close()
-            raise cleanup_interruption
+            primary_error = cleanup_interruption
         metrics.finish()
         failed = len(failed_item_ids) - previous_failures
+        if isinstance(primary_error, BatchInterruptedError):
+            result = "cancelled"
+        else:
+            result = "failed" if primary_error is not None or failed else "succeeded"
         _execution_event(
             args,
             "batch_finished",
             phase="batch",
-            result="failed" if primary_error is not None or failed else "succeeded",
+            result=result,
             reason=(
                 type(primary_error).__name__ if primary_error is not None
                 else "candidate_failed" if failed else None
@@ -2819,6 +2821,8 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
         )
         print(f"  metrics: {metrics.path}")
         metrics.close()
+        if cleanup_interruption is not None:
+            raise cleanup_interruption
     return failed
 
 
