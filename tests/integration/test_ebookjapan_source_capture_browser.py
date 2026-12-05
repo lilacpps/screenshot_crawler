@@ -105,11 +105,11 @@ async def isolated_runner_page(integration_browser: Browser) -> Page:
         await context.close()
 
 
-def _generated_vp8_webp() -> bytes:
-    image = Image.new("RGB", (SOURCE_WIDTH, SOURCE_HEIGHT), "white")
+def _generated_vp8_webp(width: int = SOURCE_WIDTH, height: int = SOURCE_HEIGHT) -> bytes:
+    image = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(image)
-    roi_width = SOURCE_WIDTH // ROIS_X
-    roi_height = SOURCE_HEIGHT // ROIS_Y
+    roi_width = width // ROIS_X
+    roi_height = height // ROIS_Y
     for row in range(ROIS_Y):
         for column in range(ROIS_X):
             color = (
@@ -154,32 +154,34 @@ def _reader_html(
     clip_second_source: bool = False,
     source_url: str = SOURCE_URL,
     tile_layout: str = "plain",
+    source_dimensions: tuple[int, int] = (SOURCE_WIDTH, SOURCE_HEIGHT),
 ) -> str:
+    source_width, source_height = source_dimensions
     clip_statement = (
-        "context.beginPath();context.rect(0,0,1088,1600);context.clip();"
+        f"context.beginPath();context.rect(0,0,{source_width},{source_height});context.clip();"
         if clip_source
         else ""
     )
     clip_second_statement = (
-        "context.beginPath();context.rect(0,0,1088,1600);context.clip();"
+        f"context.beginPath();context.rect(0,0,{source_width},{source_height});context.clip();"
         if clip_second_source
         else ""
     )
-    target_width, target_height = SOURCE_WIDTH, SOURCE_HEIGHT
+    target_width, target_height = source_dimensions
+    tile_width, tile_height = source_width // ROIS_X, source_height // ROIS_Y
     draw_tiles = f"""
         for(let row=0;row<{ROIS_Y};row++)for(let column=0;column<{ROIS_X};column++){{
-          const sx=column*{SOURCE_WIDTH // ROIS_X},sy=row*{SOURCE_HEIGHT // ROIS_Y};
-          context.drawImage(image,sx,sy,{SOURCE_WIDTH // ROIS_X},{SOURCE_HEIGHT // ROIS_Y},
-            sx,sy,{SOURCE_WIDTH // ROIS_X},{SOURCE_HEIGHT // ROIS_Y});
+          const sx=column*{tile_width},sy=row*{tile_height};
+          context.drawImage(image,sx,sy,{tile_width},{tile_height},sx,sy,{tile_width},{tile_height});
         }}
     """
     if tile_layout != "plain":
-        target_width, target_height = SOURCE_WIDTH - 3, SOURCE_HEIGHT - 5
+        target_width, target_height = source_width - 3, source_height - 5
         unsupported = "context.translate(1,0);context.setTransform(1,0,0,1,0,0);"
         draw_tiles = f"""
           {unsupported if tile_layout == "unsupported-transform" else ""}
           const edge=64;
-          for(let row=0;row<{SOURCE_HEIGHT // 64};row++)for(let column=0;column<{SOURCE_WIDTH // 64};column++){{
+          for(let row=0;row<{source_height // 64};row++)for(let column=0;column<{source_width // 64};column++){{
             const x=column*edge,y=row*edge,q=(row+column+1)%4;
             const [dx,dy]=[[x,y],[y,-x-edge],[-x-edge,-y-edge],[-y-edge,x]][q];
             if(q)context.rotate(q*Math.PI/2);
@@ -385,6 +387,7 @@ async def _open_owned_reader(
     clip_second_source: bool = False,
     source_host: str = CACHE_SOURCE_HOST,
     tile_layout: str = "plain",
+    source_dimensions: tuple[int, int] = (SOURCE_WIDTH, SOURCE_HEIGHT),
 ) -> EbookJapanAdapter:
     # Model only the exact v3 profile admitted for comparison. This is a local
     # generated fixture and does not restore or call the hidden methods.
@@ -421,6 +424,7 @@ async def _open_owned_reader(
                 clip_second_source=clip_second_source,
                 source_url=source_url,
                 tile_layout=tile_layout,
+                source_dimensions=source_dimensions,
             ),
         ),
     )
@@ -599,11 +603,14 @@ async def test_source_clip_keeps_the_complete_capture_on_d(c2_browser: Page) -> 
     assert outcome.safe_projection()["provenance"] == "NOT_ESTABLISHED"
 
 
+@pytest.mark.parametrize(
+    "source_dimensions", [(SOURCE_WIDTH, SOURCE_HEIGHT), (1440, 2048)], ids=["baseline", "1440x2048"]
+)
 async def test_public_capture_adopts_only_the_complete_verified_source_spread(
-    c2_browser: Page,
+    c2_browser: Page, source_dimensions: tuple[int, int],
 ) -> None:
-    webp_bytes = _generated_vp8_webp()
-    adapter = await _open_owned_reader(c2_browser, webp_bytes)
+    webp_bytes = _generated_vp8_webp(*source_dimensions)
+    adapter = await _open_owned_reader(c2_browser, webp_bytes, source_dimensions=source_dimensions)
     await adapter.get_content_identity(c2_browser)
 
     captures = await adapter.capture_page(c2_browser)
@@ -613,7 +620,7 @@ async def test_public_capture_adopts_only_the_complete_verified_source_spread(
     assert captures is not None and len(captures) == 1
     assert captures[0].mime_type == "image/webp"
     assert captures[0].file_extension == ".webp"
-    assert (captures[0].width, captures[0].height) == (SOURCE_WIDTH, SOURCE_HEIGHT)
+    assert (captures[0].width, captures[0].height) == source_dimensions
     assert metadata["capture_method"] == "C_source_roi_lossless"
     assert metadata["capture_class"] == "C"
     assert metadata["ebookjapan_capture_policy_revision"] == SOURCE_POLICY_REVISION

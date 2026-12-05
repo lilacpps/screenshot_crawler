@@ -1,5 +1,29 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## Native 1440 × 2048 Reader pages (2026-12-06)
+
+Batch diagnostics for Item 60659 / Source 60966 recorded a purchased Reader at
+its first content frame with zero pages saved. The selected 1440 × 2048 canvas
+exceeded the former 2,000,000-pixel limit during viewport fitting. The
+adapter now uses one 2,949,120-pixel limit per part for viewport fitting,
+compositor PNG decoding, and source ROI reconstruction and output. Oversized
+PNGs are rejected before pixel decoding. The 4096 CSS-pixel per-axis viewport
+limit and the existing frame, surface and pixel proof rules still apply.
+Normal Batch uses the new limit automatically through its existing settings.
+
+A generated Chromium regression reproduced the failure with the former limit
+and verified C WebP output at 1440 × 2048 after the fix. A unit regression
+checks that a 1441 × 2048 compositor PNG is rejected before decoding. In
+shared Crawler Chrome, a bounded production Runner with the same target
+identity as Batch saved the owned volume's cover and first spread as three
+1440 × 2048 C WebP pages. The saved file and decoded RGBA hashes matched the
+manifest for all three pages. The Runner stopped at the explicit
+`max_pages=3` guard. The isolated manifest is in
+`output/verification/ej-canvas-20261206-runner-041631244729/`. This run
+performed no Catalog writes. Full-volume END and ZIP creation were outside
+the verification scope. The ebookjapan Unit and Integration selection passed
+505 tests with zero skips, and Ruff passed.
+
 ## Archive check and recrawl preparation (2026-11-29)
 
 `python scripts/prepare_recrawl.py --site ebookjapan --show-all` checks completed

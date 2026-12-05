@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import io
 from collections.abc import Mapping
 
 import pytest
+from PIL import Image, PngImagePlugin
 
 from screenshot_crawler.core.errors import UnknownPageStateError
 from screenshot_crawler.site_adapters.ebookjapan.adapter import (
@@ -18,6 +20,21 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     resolve_owned_card_title,
     resolve_owned_subtitled_title,
 )
+
+
+def test_oversized_compositor_png_is_rejected_before_decoding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buffer = io.BytesIO()
+    with Image.new("RGB", (1441, 2048)) as image:
+        image.save(buffer, format="PNG")
+
+    def unexpected_load(*args, **kwargs):
+        pytest.fail("oversized compositor pixels must not be decoded")
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", unexpected_load)
+    with pytest.raises(UnknownPageStateError, match="PNG dimensions exceed the per-part bound"):
+        EbookJapanAdapter._decode_png(buffer.getvalue())
 
 
 @pytest.mark.parametrize(

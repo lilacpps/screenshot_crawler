@@ -11,7 +11,6 @@ SLOT_SELECTOR = ".comic-viewer__page-slot"
 END_SELECTOR = ".next-item.book-last-dead-end__next"
 MAX_SLOTS = 2_000
 MAX_DRAW_CALLS = 20_000
-MAX_PART_PIXELS = 2_000_000
 
 _COUNTER = re.compile(r"^(\d+)\s*/\s*(\d+)$")
 _CARD_VOLUME_SUFFIX = re.compile(r"^(?P<base>.+?)(?P<number>[1-9][0-9]{0,2})巻$")

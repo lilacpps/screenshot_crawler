@@ -54,6 +54,7 @@ from screenshot_crawler.site_adapters.ebookjapan.source_observer import (
     SourceObserverProofError,
 )
 from screenshot_crawler.site_adapters.ebookjapan.source_pixels import (
+    MAX_TARGET_PIXEL_COUNT,
     ReferencePixels,
     SourcePixelProofError,
     encode_lossless_candidate,
@@ -62,7 +63,6 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
     ANCHOR_READER_JS,
     CAPTURE_OBSERVER_JS,
     FRAME_STATE_JS,
-    MAX_PART_PIXELS,
     MAX_SLOTS,
     NAVIGATION_TARGET_JS,
     normalize_title,
@@ -1203,8 +1203,13 @@ class EbookJapanAdapter(SiteAdapter):
             if not isinstance(part, Mapping):
                 raise UnknownPageStateError("ebookjapan Reader canvas geometry is malformed")
             width, height = part.get("backingWidth"), part.get("backingHeight")
-            if type(width) is not int or type(height) is not int or width < 2 or height < 100 or width * height > MAX_PART_PIXELS:
-                raise UnknownPageStateError("ebookjapan Reader canvas exceeds its observed size bounds")
+            if type(width) is not int or type(height) is not int:
+                raise UnknownPageStateError("ebookjapan Reader canvas geometry is malformed")
+            if width < 2 or height < 100 or width * height > MAX_TARGET_PIXEL_COUNT:
+                raise UnknownPageStateError(
+                    "ebookjapan Reader canvas exceeds its observed size bounds "
+                    f"({width}x{height}, pixel limit {MAX_TARGET_PIXEL_COUNT})"
+                )
             dimensions.append((width, height))
         target_viewport = (
             sum(width for width, _height in dimensions) if len(dimensions) == 2 else dimensions[0][0] * 2,
@@ -1710,7 +1715,7 @@ class EbookJapanAdapter(SiteAdapter):
             if not isinstance(part, Mapping):
                 raise UnknownPageStateError("ebookjapan visible page part is malformed")
             width, height = part.get("backingWidth"), part.get("backingHeight")
-            if type(width) is not int or type(height) is not int or width * height > MAX_PART_PIXELS:
+            if type(width) is not int or type(height) is not int or width * height > MAX_TARGET_PIXEL_COUNT:
                 raise UnknownPageStateError("ebookjapan part exceeds the verified D pixel limit")
             locator = await self._pinned_canvas_locator(page, part)
             if not await locator.is_visible():
@@ -3334,13 +3339,12 @@ class EbookJapanAdapter(SiteAdapter):
             raise UnknownPageStateError("ebookjapan compositor returned an invalid or oversized PNG")
         try:
             with Image.open(io.BytesIO(data)) as image:
+                width, height = image.size
+                if width < 1 or height < 1 or width * height > MAX_TARGET_PIXEL_COUNT:
+                    raise UnknownPageStateError("ebookjapan compositor PNG dimensions exceed the per-part bound")
                 image.load()
-                rgba = image.convert("RGBA")
-                width, height = rgba.size
-                pixel_hash = hashlib.sha256(rgba.tobytes()).hexdigest()
-                rgba.close()
+                with image.convert("RGBA") as rgba:
+                    pixel_hash = hashlib.sha256(rgba.tobytes()).hexdigest()
         except (OSError, ValueError, Image.DecompressionBombError):
             raise UnknownPageStateError("ebookjapan compositor PNG could not be decoded") from None
-        if width < 1 or height < 1 or width * height > MAX_PART_PIXELS:
-            raise UnknownPageStateError("ebookjapan compositor PNG dimensions exceed the per-part bound")
         return pixel_hash, width, height
