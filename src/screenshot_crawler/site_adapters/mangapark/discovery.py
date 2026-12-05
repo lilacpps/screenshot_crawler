@@ -66,17 +66,6 @@ class MangaParkListingRow:
     global_position: int
 
 
-@dataclass(frozen=True, slots=True)
-class _RowSnapshot:
-    episode_id: str
-    episode_url: str
-    native_position: str
-    title: str
-    date_state: str
-    date_value: str | None
-    badge_state: str
-
-
 def _strict_match(url: str, pattern: re.Pattern[str]) -> re.Match[str] | None:
     if (
         not isinstance(url, str)

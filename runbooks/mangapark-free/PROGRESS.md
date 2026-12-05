@@ -1,7 +1,7 @@
 # マンガPark Free-only Site Adapter — Progress
 
 Initialized: 2026-12-05 JST  
-Status: **IN PROGRESS — Phase 03 Viewer / Capture**
+Status: **IN PROGRESS — Phase 04 Free-only Batch**
 
 Site key: `mangapark`  
 Planned implementation branch: `feat/mangapark-free`  
@@ -21,8 +21,8 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 | --- | --- | --- |
 | 01 Site Probe | PASS（観測範囲） | 匿名の公開一覧3作品、Free入口2作品、セスタス第1話の終端。実素材の保存許諾、日付なしの実rowは NOT VERIFIED |
 | 02 Discovery / Catalog | PASS | Unit / browser Integration 42件成功、スキップなし。独立Reviewer BLOCKING 0。実サイトの一覧照合済み |
-| 03 Viewer / Capture | IN PROGRESS | 正規Free entry、ページ順・本文・END、自作素材での保存 |
-| 04 Free-only Batch | NOT STARTED | Policy・registry・標準Batch・非free除外 |
+| 03 Viewer / Capture | PASS | Live Freeの先頭状態、対象61件成功。独立Reviewer BLOCKING 0。実サイト保存は NOT VERIFIED |
+| 04 Free-only Batch | IN PROGRESS | Policy・registry・標準Batch・非free除外 |
 | 05 URL registration / GUI | NOT STARTED | URL登録、preview/exclusion/save |
 | 06 E2E / review | NOT STARTED | 隔離E2E、独立audit、回帰、最終review |
 
@@ -59,12 +59,19 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 - 検証環境ではPython 3.14とPlaywright既定キャッシュのChromiumを使用。pytest一時ディレクトリは `output/mangapark_experiment/` 配下に隔離した。変更前のGUI smoke＋registryは38件成功。全体Ruffは変更前に12件（花ゆめadapterのSIM102 1件、既存Unit群のRUF100 11件）を検出。
 - **Fixture PASS**: Phase 02の対象Unit / browser Integration は42件成功し、スキップなし。実際のローカルHTTP 302でリダイレクト先への送信がないことを確認。Fullで同期し、Incrementalでquota→freeになっても手動タイトル・完了状態・Artifactが残り、不完全な次回FullでSourceがunavailableにならないことを検証した。
 - **Independent review PASS**: Reviewerがターゲット42件を独立再実行（スキップなし）し、対象Ruff・site README・noteの同期を確認。合成画像をローカルルートで配信し、未定義のfixture通信を遮断した修正後のdiffはBLOCKING 0。
+- Phase 02のレビュー済み差分を作業ブランチ上のコミット `3820c79` に保存した。
 - **Windowsテストパス**: 長い `--basetemp` で、変更前のChampioncross Batchテストが候補ディレクトリ作成時に WinError 206 になった。同じテストは `--basetemp output/mpb` で成功。この条件で始めたベースライン全体テストは中止し、Batch/ZIPを含む後続検証は短い専用の一時パスを使う。
 - **登録・Batch接続前の回帰ベースライン**: 短い一時パスで、Batch/Executor/Scope/Catalog/Discoveryの既存Unit 356件、CLI/registry/GUI URL登録・Watchlist編集/Registrationの既存Unit 553件が成功。両実行とも失敗・スキップなし。
 
 ## Phase 03 の受け入れ条件
 
 - **追加の通常操作観測**: セスタスの別のFree分割話（383635）は、1280px幅で先頭案内が表示されず、1–10が画像2枚ずつ、11が中央の画像1枚だった。11/11からArrowLeft 1回で、同じViewerのまま専用終端が表示された。先頭案内の有無は実際のDOMで判定し、全話に案内があるとは仮定しない。
+- 実装初版のread-only Viewer照合は、Free行のクリック後に画面構造の検証で停止した。表示中の要素そのものに付く `.manga-page-image` / `.manga-page-html` と、通常時は隠れるツールバー内の話タイトルを、実DOMどおりに照合するよう修正する。本文の保存処理は呼び出していない。
+- **追加の起動観測**: Viewerの表示直後はページカウンター要素自体が未生成の場合がある。同じViewer内で約1秒後に1/11が現れ、安定した先頭frameとの一致を確認した。起動待機を有界にし、重複や不正なカウンターは停止条件にする。
+- **Live Viewer startup PASS**: 修正後のAdapterを `direct` として起動し、任意のWork keyと期待native ID `31705:383635` を渡した。セスタスの公開Free行から入場し、対象話と先頭位置（CONTENT、page 1）が一致。本文の保存処理は呼び出していない。
+- **独立レビューの追加再現と修正**: クリックが待機している間にFree画像のopacityが0になると、Playwrightの表示判定では対象に残る。このfixtureでReader入口の判定差を再現し、待機中の変化をクリックのcapture phaseでも検証するよう修正した。
+- **Fixture PASS**: Unit 7件、Browser Integration 12件、スキップなし。遅れて生成されるカウンター、画像切替の遅延とタイムアウト、1/1の本文、先頭案内の有無、見開きと片側、先頭復帰、画像再出現、最終見開きの終端、クリック待ち中のバッジ消失・非表示・競合・opacity変化、およびPNGの全画素一致を確認した。クリック検証追加後も実サイトの先頭識別が成功した。
+- **Independent review PASS**: DiscoveryとViewerの61件を独立再実行し、スキップなし。対象Ruff成功。opacityのみが変わった場合もReaderを開かないこと、別話タイトル・時期尚早なEND・END欠落で正常終了しないことを独立fixtureで確認。BLOCKING 0。
 - 作品一覧の再照合で、指定IDかつFreeの行が1つ確認できた場合に、その行だけを通常クリックする。Viewerのタイトルは一覧上の対象話と一意に結び付ける。作品URL・対象話のタイトル・同じViewerを確認できない場合は停止する。
 - カウンターをスロットの番号として検証し、先頭の案内は本文から除く。表示中の単ページまたは右から左の見開きを順に扱う。未読込、番号の飛び、欠落、先頭案内以外の未知HTML、別話遷移、既知の終端表示がない場合は完了にしない。
 - 自作fixtureで描画済み画像のPNG保存、順序、寸法、pixel equalityを確認する。市販作品の画像データ、blob URLの取得・保存、保護機能を回避する操作は検証に含めない。

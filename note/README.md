@@ -34,7 +34,7 @@ noteと上位authorityまたはcode/testsが食い違う場合、noteを現行�
 - `12_kadocomi.md`: Kadocomi Discovery scope, access classification, history behavior, source-native capture evidence, CLI, and verification limits
 - `16_herosweb.md`: HERO'S WEB Discovery/access evidence, manual Viewer and rendered-PNG capture, direct-only Batch policy, validation, and remaining native limits
 - `17_championcross.md`: Championcross Discovery, free-only Batch policy, rendered Viewer capture contract, guarded episode-to-Work registration conversion, GUI preview wiring, and live/test limits
-- `18_mangapark.md`: Manga Park Phase 02 Discovery, access classification, listing identity and completeness checks, Catalog safety, and live/test limits
+- `18_mangapark.md`: Manga Park Phase 02 Discovery and Phase 03 free-only Viewer capture, access classification, listing identity/completeness checks, capture limits, and live/test evidence
 - `10_hanayume.md`: Hanayume-specific Discovery, access classification, range navigation, and live verification limits
 - `03_magapoke_access_plan.md`: Magapoke固有の採用済み未実装resource計画（PLANNED only）
 - `04_access_control_plan.md`: shared access-control / pacing / metrics / resource selectionの採用済み未実装計画（PLANNED only）

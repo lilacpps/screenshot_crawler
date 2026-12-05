@@ -1,17 +1,19 @@
-# Manga Park Discovery
+# Manga Park Free Viewer Adapter
 
 ## Current scope
 
-This package implements the Phase 02 metadata Discovery adapter. It does not
-open chapters, use tickets or coins, or capture reader content. Viewer, free
-only Batch policy, and GUI registration remain later workflow phases.
+This package implements Phase 02 metadata Discovery and Phase 03 free-only
+Viewer capture. It can open an exact public Free chapter through the Work page
+and save the decoded pixels currently displayed by the browser. It does not
+use tickets, coins, or paid/quota access. Site Policy, Batch registration, and
+GUI wiring remain later workflow phases.
 
 Register a canonical Work page such as
 `https://manga-park.com/title/31705`. A chapter URL alone is rejected because
 the Work relationship must be independently confirmed. The site-local Source
-locator is the Work URL with a `#chapter-<native-id>` fragment; the future
-Viewer must resolve that fragment against a fresh Work listing before entering
-the in-page reader.
+locator is the Work URL with a `#chapter-<native-id>` fragment. The Viewer
+resolves that fragment against a fresh full Work listing before entering the
+in-page reader.
 
 ## Discovery contract
 
@@ -54,6 +56,52 @@ that document request, blocks same-origin write requests and later document
 navigation, stops on 403, 429, challenge, or login/verification gates, caps
 rows before serialization, and bounds snapshot evaluation and listing waits.
 
+## Free-only Viewer and capture
+
+`MangaParkAdapter` checks that the Source Work and chapter IDs match the
+configured Catalog external ID. It preserves the Catalog's user-defined Work
+key. A fresh full listing must still contain exactly one matching Free row,
+and its chapter title must be unique within the Work. The exact row and its
+relative `/chapter/<id>` value are revalidated immediately before click.
+
+The Playwright click remains bound to that row and a visible exact Free image.
+A short-lived capture-phase admission check repeats the Work URL, pinned card,
+title, exact badge source, absence of competing badge content, decoded image,
+and rendered opacity checks at click dispatch. If the row changes during
+Playwright's actionability wait, the click is stopped before the site's
+handler runs.
+
+The chapter opens inside the Work page, and the URL must remain unchanged.
+The adapter pins the unique Viewer element and checks its chapter title
+throughout the run. The page counter and `#minobi` must be inside that Viewer.
+Missing startup counter/Minobi nodes and an initializing face are polled
+within a bounded wait; duplicate selectors and populated malformed counters
+fail closed. A saved reading position is rewound with bounded `ArrowRight`
+steps, each requiring an exact reverse slot transition.
+
+Active logical pages are direct children of the active `.manga-face`. The
+only accepted HTML page is `.manga-page.manga-page-html` at slot one, with its
+direct `.go-to-next-page` child. That intro may appear alone or beside the
+first image. Body pages are `.manga-page.manga-page-image` elements with one
+direct `img.manga-image`. A spread has at most two decoded, visible images;
+two-image DOM order must be right-to-left. A centered odd last image and a
+single-body-page chapter are supported. The adapter checks stable counters,
+constant totals, image identity, and exact contiguous slot transitions.
+
+Capture draws each already displayed and decoded image into a bounded canvas
+and saves its pixels as PNG. It does not request or read source URL/blob
+bytes. Ephemeral hashes of `currentSrc` reject duplicate images across
+previously captured slots; the raw image URL is not returned as provenance.
+Generic screenshot fallback is disabled. Unknown markup, partial spreads,
+stale/reused images, page skips, navigation drift, or failed encoding stop
+the run.
+
+After all body images are saved, the adapter presses `ArrowLeft` once and
+requires the observed end marker while the Viewer and Work URL remain pinned.
+It never clicks a next-chapter control. Free-only runs accept `auto` or
+`direct`, reject quota strategy/resources, and reject entry-only execution
+before Work navigation.
+
 ## Live evidence and limits
 
 On 2026-12-05, the Lead verified an anonymous public listing for Cestas
@@ -68,5 +116,15 @@ No actual missing-date non-Free row or paid row has been observed live. The
 runbook rule. One dated non-Free row displayed a future date relative to the
 probe date; date presence is used only to classify `quota`, and does not infer
 current availability or expiry. Ticket, quota, and payment behavior remain
-unexamined. Live Viewer, Batch, GUI, archive, and output verification are not
-part of this Discovery phase.
+unexamined. On 2026-12-06, the Lead read-only checked the current Viewer
+startup on Cestas chapter `383635` using `direct` and a custom Catalog Work
+key. The expected `31705:383635` identity and first logical page were
+confirmed; no capture method or output artifact was produced. Live end state
+was observed separately during investigation, but live image capture has not
+been performed. Batch, GUI, and archive wiring remain later phases.
+
+Synthetic Viewer coverage is in
+`tests/integration/test_mangapark_viewer_browser.py`; Source/Catalog identity
+checks are in `tests/unit/test_mangapark_adapter.py`. Fixtures deny unmatched
+network requests and compare every saved PNG pixel with generated synthetic
+images.
