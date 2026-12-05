@@ -1,4 +1,4 @@
-"""Viewer and capture adapter for publicly free Championcross episodes."""
+"""Viewer and capture adapter for free and already-rented Championcross episodes."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import base64
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -28,8 +29,8 @@ from screenshot_crawler.site_adapters.championcross.access import (
     ChampioncrossEpisodeProof,
     championcross_access_profile,
     parse_episode_proof_url,
-    require_current_public_free_episode,
-    wait_for_public_free_episode,
+    require_current_episode_access,
+    wait_for_episode_access,
 )
 from screenshot_crawler.site_adapters.championcross.discovery import (
     ALLOWED_HOST,
@@ -646,6 +647,7 @@ class ChampioncrossAdapter(SiteAdapter):
         self._target_url: str | None = None
         self._episode_id: str | None = None
         self._expected_work_id: str | None = None
+        self._catalog_grant_until: datetime | None = None
         self._expected_episode_id: str | None = None
         self._work_key: str | None = None
         self._proof: ChampioncrossEpisodeProof | None = None
@@ -686,6 +688,9 @@ class ChampioncrossAdapter(SiteAdapter):
         self._expected_episode_id = match.group("episode")
         self._work_key = work_key
 
+    def configure_existing_access_grant(self, access_granted_until: datetime | None) -> None:
+        self._catalog_grant_until = access_granted_until
+
     async def prepare_page(self, page: Page) -> None:
         self._guard = _ChampioncrossNavigationGuard(page)
         if self._target_url is not None:
@@ -701,7 +706,7 @@ class ChampioncrossAdapter(SiteAdapter):
         del page
         if access_strategy not in {"auto", "direct"}:
             raise UnsupportedAccessStrategyError(
-                "Championcross free Viewer supports direct access only"
+                "Championcross Viewer supports non-consuming direct access only"
             )
 
     async def configure_quota_resource(self, page: Page, quota_resource: str | None) -> None:
@@ -715,9 +720,10 @@ class ChampioncrossAdapter(SiteAdapter):
         if self._guard is None or not self._guard.initial_navigation_seen:
             raise UnknownPageStateError("Championcross entry was not loaded through its exact document route")
         assert self._target_url is not None and self._episode_id is not None
-        self._proof = await wait_for_public_free_episode(
+        self._proof = await wait_for_episode_access(
             page, episode_url=self._target_url, episode_id=self._episode_id,
             expected_work_id=self._expected_work_id, allow_listing_lookup=self._expected_work_id is None,
+            catalog_grant_until=self._catalog_grant_until,
         )
         first = await self._wait_stable_snapshot(page)
         first_body_slots = tuple(index for index in first.body_slots if index < first.seek_step)
@@ -753,7 +759,7 @@ class ChampioncrossAdapter(SiteAdapter):
             if self._captured_slots != list(observation.body_slots):
                 raise UnknownPageStateError("Championcross END arrived before complete body coverage")
             assert self._proof is not None and self._target_url is not None
-            await require_current_public_free_episode(
+            await require_current_episode_access(
                 page, episode_url=self._target_url, proof=self._proof
             )
             self._ended = True
@@ -785,13 +791,14 @@ class ChampioncrossAdapter(SiteAdapter):
         try:
             self._raise_if_guard_failed()
             if self._proof is not None:
-                await require_current_public_free_episode(
+                await require_current_episode_access(
                     page, episode_url=self._target_url, proof=self._proof
                 )
             else:
-                await wait_for_public_free_episode(
+                await wait_for_episode_access(
                     page, episode_url=self._target_url, episode_id=self._episode_id or "",
                     expected_work_id=self._expected_work_id,
+                    catalog_grant_until=self._catalog_grant_until,
                 )
             return await has_visible_reader_body(
                 page, self._target_url, BODY_CANVAS_SELECTOR, gate_selector=".ep-charge-act-btn",
@@ -818,7 +825,7 @@ class ChampioncrossAdapter(SiteAdapter):
         if any(not observation.slots[index].rendered for index in observation.active_body_slots):
             raise UnknownPageStateError("Championcross active body canvas is still loading")
         assert self._proof is not None and self._target_url is not None
-        await require_current_public_free_episode(
+        await require_current_episode_access(
             page, episode_url=self._target_url, proof=self._proof
         )
         offset = len(self._captured_slots)
@@ -1013,7 +1020,7 @@ class ChampioncrossAdapter(SiteAdapter):
             )
             self._require_layout(observed)
             assert self._proof is not None and self._target_url is not None
-            await require_current_public_free_episode(
+            await require_current_episode_access(
                 page, episode_url=self._target_url, proof=self._proof
             )
             self._pending = None
@@ -1127,7 +1134,7 @@ class ChampioncrossAdapter(SiteAdapter):
     async def _arm_native_capture(self, page: Page, slots: tuple[int, ...]) -> None:
         assert self._target_url is not None and self._proof is not None
         if slots:
-            await require_current_public_free_episode(
+            await require_current_episode_access(
                 page, episode_url=self._target_url, proof=self._proof
             )
         try:

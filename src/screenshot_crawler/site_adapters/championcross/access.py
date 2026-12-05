@@ -1,9 +1,10 @@
-"""Non-consuming public access proof for Championcross episode readers."""
+"""Non-consuming free and existing rental access proof for Championcross readers."""
 
 from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -26,6 +27,11 @@ from screenshot_crawler.site_adapters.championcross.discovery import (
     canonical_championcross_work_url,
     parse_championcross_episode_url,
 )
+from screenshot_crawler.site_adapters.championcross.rental import (
+    RENTAL_COUNTDOWN_JS,
+    parse_rental_countdown,
+    rental_grant_until,
+)
 
 ACCESS_WAIT_MS = 12_000
 ACCESS_POLL_MS = 200
@@ -39,6 +45,8 @@ class ChampioncrossEpisodeProof:
     episode_title: str
     free_badge: tuple[str, str] | None
     from_work_listing: bool = False
+    rental: bool = False
+    rental_granted_until: datetime | None = None
 
     def snapshot_expected(self, episode_url: str) -> dict[str, object]:
         return {
@@ -48,11 +56,12 @@ class ChampioncrossEpisodeProof:
             "freeBadgeLabels": FREE_BADGE_LABELS,
             "memberMarker": MEMBER_FREE_MARKER,
             "listingBadge": self.free_badge if self.from_work_listing else None,
-            "catalogHeaderProof": self.free_badge is None,
+            "catalogHeaderProof": self.free_badge is None and not self.rental,
         }
 
 
 _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
+  RENTAL_COUNTDOWN_HELPER
   const norm = value => (value || '').replace(/\s+/g, ' ').trim();
   const visible = element => {
     const rect = element?.getBoundingClientRect();
@@ -61,6 +70,25 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
       style.display !== 'none' && style.visibility !== 'hidden';
   };
   const badgeSelector = '[data-e2e="eliFreeBadge"], [data-e2e="eliMemFreeBadge"]';
+  const rentalSelector = '[data-e2e="eliRentStat"]';
+  const exactQuotaIcons = row => {
+    const wrappers = [...row.querySelectorAll('.series-eplist-item-access')];
+    const wrapper = wrappers.length === 1 ? wrappers[0] : null;
+    const content = wrapper?.children.length === 1 ? wrapper.firstElementChild : null;
+    if (content?.tagName !== 'DIV' || content.children.length !== 2 ||
+        norm(wrapper.textContent) !== '') return false;
+    const icons = [...content.children];
+    const markers = icons.map(node => node.dataset.e2e).sort();
+    const signals = [...row.querySelectorAll('.series-eplist-item-access-text, ' +
+      '.series-eplist-item-access-icon, .series-eplist-item-access-paid, ' +
+      '[data-e2e="eliWfIcon"], [data-e2e="eliIfIcon"], [data-e2e="eliPrice"], [data-e2e="eliCoinIcon"], ' +
+      badgeSelector + ', ' + rentalSelector)];
+    return JSON.stringify(markers) === JSON.stringify(['eliIfIcon', 'eliWfIcon']) &&
+      icons.every(node => node.tagName === 'svg' &&
+        node.getAttribute('class') === 'series-eplist-item-access-icon') &&
+      wrapper.querySelectorAll('[data-e2e]').length === 2 &&
+      signals.length === 2 && signals.every(node => icons.includes(node));
+  };
   const exactFreeBadge = row => {
     const wrappers = [...row.querySelectorAll('.series-eplist-item-access')];
     const wrapper = wrappers.length === 1 ? wrappers[0] : null;
@@ -76,7 +104,7 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
     const unknownMarkers = wrapper ? [...wrapper.querySelectorAll('[data-e2e]')].filter(node =>
       node.dataset.e2e !== marker) : [];
     const allSignals = [...row.querySelectorAll(
-      '.series-eplist-item-access-text, .series-eplist-item-access-icon, .series-eplist-item-access-paid, [data-e2e="eliWfIcon"], [data-e2e="eliIfIcon"], [data-e2e="eliPrice"], [data-e2e="eliCoinIcon"], ' + badgeSelector)];
+      '.series-eplist-item-access-text, .series-eplist-item-access-icon, .series-eplist-item-access-paid, [data-e2e="eliWfIcon"], [data-e2e="eliIfIcon"], [data-e2e="eliPrice"], [data-e2e="eliCoinIcon"], ' + badgeSelector + ', ' + rentalSelector)];
     return wrappers.length === 1 && !!content && content.children.length === 1 &&
       badges.length === 1 && badges[0].tagName === 'SPAN' && badges[0].parentElement === content &&
       JSON.stringify(badgeClasses) === JSON.stringify(['mode-free', 'series-eplist-item-access-text']) &&
@@ -143,9 +171,10 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
   const titles = allTitles.filter(node => node.tagName === 'SPAN' && node.dataset.e2e === 'eliTitle');
   const href = links.length === 1 ? links[0].href : '';
   const title = titles.length === 1 ? norm(titles[0].textContent) : '';
-  const publicBadge = current && current.children.length === 1 && allLinks.length === 1 &&
+  const publicRowBound = current && current.children.length === 1 && allLinks.length === 1 &&
     links.length === 1 && allTitles.length === 1 && titles.length === 1 &&
-    links[0].contains(current.querySelector('.series-eplist-item-access')) ? exactFreeBadge(current) : null;
+    links[0].contains(current.querySelector('.series-eplist-item-access'));
+  const publicBadge = publicRowBound ? exactFreeBadge(current) : null;
   const previewOmitsEpisode = (root, branches) =>
     branches.length === 2 &&
       branches.every(branch => branch.querySelector('a.series-eplist-item-link[data-e2e="eliLnk"]')) &&
@@ -158,6 +187,7 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
   let omittedOwnerReady = false;
   let userCurrentMatches = userState === 'absent' || userState === 'no-user';
   let userBadge = null;
+  let userRentalCountdown = null;
   if (userState === 'absent') {
     ownerReady = visible(publicRoot);
   } else if (userState === 'no-user') {
@@ -177,9 +207,10 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
       publicStyle.display === 'none' && visible(userRoot) && userBranches.length === publicBranches.length;
     ownerReady = userOwnsListing && userCurrentMatches;
     omittedOwnerReady = userOwnsListing && previewOmitsEpisode(userRoot, userBranches);
-    if (userCurrentMatches && userRow.children.length === 1 &&
+    if (ownerReady && userRow.children.length === 1 &&
       userLinks[0].contains(userRow.querySelector('.series-eplist-item-access'))) {
       userBadge = exactFreeBadge(userRow);
+      userRentalCountdown = rentalCountdown(userRow);
     }
   }
   const result = {
@@ -209,6 +240,10 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
   const rowReady = viewerReady && title.length > 0 && href === expected.episodeUrl && ownerReady &&
     currentRows.length === 1 && publicBadge !== null && (publicBadge[0] !== expected.memberMarker ||
       (userState === 'has-eps' && JSON.stringify(userBadge) === JSON.stringify(publicBadge)));
+  const rentalReady = viewerReady && publicRowBound && href === expected.episodeUrl &&
+    title.length > 0 && title === headerTitle && header?.dataset.e2e === 'ehSeriesLnk' &&
+    ownerReady && exactQuotaIcons(current) && userRentalCountdown !== null;
+  result.rentalCountdown = rentalReady ? userRentalCountdown : null;
   if (expected.listingBadge) {
     const ready = omittedPreviewReady &&
       (expected.listingBadge[0] !== expected.memberMarker || (userState === 'has-eps' && omittedOwnerReady));
@@ -217,8 +252,9 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
   const ready = expected.catalogHeaderProof
     ? omittedPreviewReady || (rowReady && title === headerTitle)
     : rowReady;
-  return {ready, omittedPreviewReady, targetMismatch, entryBlocked, result};
-}"""
+  return {ready, omittedPreviewReady, authenticatedOmittedReady: omittedPreviewReady && omittedOwnerReady,
+    targetMismatch, entryBlocked, result};
+}""".replace("RENTAL_COUNTDOWN_HELPER", RENTAL_COUNTDOWN_JS)
 
 
 def championcross_access_profile() -> AccessProfile:
@@ -251,9 +287,10 @@ def parse_episode_proof_url(url: str) -> tuple[str, str] | None:
     return canonical, episode_id
 
 
-async def wait_for_public_free_episode(
+async def wait_for_episode_access(
     page: Page, *, episode_url: str, episode_id: str, expected_work_id: str | None = None,
     allow_listing_lookup: bool = False, timeout_ms: int = ACCESS_WAIT_MS,
+    catalog_grant_until: datetime | None = None,
 ) -> ChampioncrossEpisodeProof:
     parsed = parse_episode_proof_url(episode_url)
     if parsed is None or parsed != (episode_url, episode_id):
@@ -305,35 +342,54 @@ async def wait_for_public_free_episode(
             if value.get("entryBlocked") is True:
                 raise AccessResourceUnavailableError("championcross_direct_entry_requires_login_or_resource")
         ready = isinstance(snapshot, dict) and value.get("ready") is True
+        rental_ready = isinstance(snapshot, dict) and parse_rental_countdown(
+            snapshot.get("rentalCountdown")
+        ) is not None
+        # When the preview omits a rental, Batch needs both the saved deadline
+        # and a signed-in Viewer. Manual crawl checks the exact Work listing row.
         omitted_with_viewer = isinstance(snapshot, dict) and value.get("omittedPreviewReady") is True
-        omitted_ready = omitted_with_viewer and (expected_work_id is not None or allow_listing_lookup)
-        if (ready or omitted_ready) and snapshot == previous:
+        omitted_ready = omitted_with_viewer and (
+            allow_listing_lookup or (expected_work_id is not None and (
+                catalog_grant_until is None or (
+                    catalog_grant_until > datetime.now(UTC) and value.get("authenticatedOmittedReady") is True
+                )
+            ))
+        )
+        proven = ready or rental_ready or omitted_ready
+        if proven and snapshot == previous:
             if ready:
                 return ChampioncrossEpisodeProof(
                     episode_id=episode_id, work_id=work_id, episode_title=snapshot["title"],
                     free_badge=tuple(snapshot["publicBadge"]),
                 )
+            if rental_ready:
+                return ChampioncrossEpisodeProof(
+                    episode_id=episode_id, work_id=work_id, episode_title=snapshot["headerTitle"],
+                    free_badge=None, rental=True,
+                )
             if expected_work_id is not None:
                 return ChampioncrossEpisodeProof(
                     episode_id=episode_id, work_id=work_id, episode_title=snapshot["headerTitle"],
-                    free_badge=None,
+                    free_badge=None, rental=catalog_grant_until is not None,
+                    rental_granted_until=catalog_grant_until,
                 )
-            return await _prove_campaign_from_listing(
+            return await _prove_access_from_listing(
                 page, episode_url=episode_url, episode_id=episode_id,
                 work_id=work_id, header_title=snapshot["headerTitle"],
             )
-        previous = snapshot if ready or omitted_ready else None
+        previous = snapshot if proven else None
         await page.wait_for_timeout(ACCESS_POLL_MS)
     if expected_work_id is not None:
         raise UnknownPageStateError("Championcross episode has no settled same-document direct Viewer proof")
     raise UnknownPageStateError(
-        "Championcross episode has no settled same-document public free proof"
+        "Championcross episode has no settled same-document public free or rental proof"
     )
 
 
-async def _prove_campaign_from_listing(
+async def _prove_access_from_listing(
     page: Page, *, episode_url: str, episode_id: str, work_id: str, header_title: str,
 ) -> ChampioncrossEpisodeProof:
+    observed_at = datetime.now(UTC)
     try:
         async with asyncio.timeout(LISTING_LOOKUP_TIMEOUT_MS / 1000):
             listing_page = await page.context.new_page()
@@ -346,25 +402,30 @@ async def _prove_campaign_from_listing(
     except DiscoveryIncompleteError as exc:
         if isinstance(exc.__cause__, AccessStopError):
             raise exc.__cause__ from None
-        raise UnknownPageStateError("Championcross campaign listing proof could not be read") from exc
+        raise UnknownPageStateError("Championcross listing access proof could not be read") from exc
     except (PlaywrightError, TimeoutError) as exc:
-        raise UnknownPageStateError("Championcross campaign listing proof could not be read") from exc
-    if (
-        row.title != header_title
-        or row.access.access_mode != "free"
-        or row.access.raw_labels != (CAMPAIGN_FREE_LABEL,)
-        or row.access.free_badge_marker is None
-    ):
-        raise UnknownPageStateError("Championcross listing does not prove this episode is campaign free")
-    proof = ChampioncrossEpisodeProof(
-        episode_id=episode_id, work_id=work_id, episode_title=row.title,
-        free_badge=(row.access.free_badge_marker, CAMPAIGN_FREE_LABEL), from_work_listing=True,
-    )
-    await require_current_public_free_episode(page, episode_url=episode_url, proof=proof)
+        raise UnknownPageStateError("Championcross listing access proof could not be read") from exc
+    grant_until = rental_grant_until(observed_at, row.access.rental_remaining)
+    badge = row.access.free_badge_marker
+    if row.title != header_title:
+        raise UnknownPageStateError("Championcross listing title differs from the current episode")
+    if row.access.access_mode == "free" and row.access.raw_labels == (CAMPAIGN_FREE_LABEL,) and badge:
+        proof = ChampioncrossEpisodeProof(
+            episode_id=episode_id, work_id=work_id, episode_title=row.title,
+            free_badge=(badge, CAMPAIGN_FREE_LABEL), from_work_listing=True,
+        )
+    elif grant_until is not None and grant_until > datetime.now(UTC):
+        proof = ChampioncrossEpisodeProof(
+            episode_id=episode_id, work_id=work_id, episode_title=row.title,
+            free_badge=None, rental=True, rental_granted_until=grant_until,
+        )
+    else:
+        raise UnknownPageStateError("Championcross listing does not prove a campaign or active rental")
+    await require_current_episode_access(page, episode_url=episode_url, proof=proof)
     return proof
 
 
-async def require_current_public_free_episode(
+async def require_current_episode_access(
     page: Page, *, episode_url: str, proof: ChampioncrossEpisodeProof
 ) -> None:
     """Recheck the Viewer gate and bound episode without waiting or navigating."""
@@ -375,8 +436,23 @@ async def require_current_public_free_episode(
             proof.snapshot_expected(episode_url),
         )
     except PlaywrightError as exc:
-        raise UnknownPageStateError("Championcross current public access state could not be rechecked") from exc
+        raise UnknownPageStateError("Championcross current access state could not be rechecked") from exc
     snapshot = value.get("result") if isinstance(value, dict) else None
+    if proof.rental:
+        if (
+            isinstance(snapshot, dict)
+            and snapshot.get("headerTitle") == proof.episode_title
+            and (
+                parse_rental_countdown(snapshot.get("rentalCountdown")) is not None
+                or (
+                    value.get("authenticatedOmittedReady") is True
+                    and proof.rental_granted_until is not None
+                    and proof.rental_granted_until > datetime.now(UTC)
+                )
+            )
+        ):
+            return
+        raise UnknownPageStateError("Championcross current Viewer no longer proves active rental access")
     if (
         not isinstance(value, dict)
         or value.get("ready") is not True
@@ -399,6 +475,6 @@ __all__ = [
     "ChampioncrossEpisodeProof",
     "championcross_access_profile",
     "parse_episode_proof_url",
-    "require_current_public_free_episode",
-    "wait_for_public_free_episode",
+    "require_current_episode_access",
+    "wait_for_episode_access",
 ]

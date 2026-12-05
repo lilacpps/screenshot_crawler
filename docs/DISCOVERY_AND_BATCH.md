@@ -1,5 +1,25 @@
 # Discovery / Catalog / Batch Design
 
+## Championcross manually acquired rentals (2026-12-06)
+
+When the public row has the exact waiting/instant-ticket icon pair, the
+matching visible authenticated row may confirm an active rental through
+`mode-read` and `eliRentStat` with the `レンタル中` and `閲覧期限` lines and
+a finite positive countdown. Discovery retains `access_mode=quota` and
+stores a conservative `access_granted_until` at scan start plus the displayed
+duration minus one hour. Durations of at most one hour supply no Batch grant.
+Known free, quota and paid observations replace or clear the previous bound.
+This applies to both Full and Incremental Discovery.
+
+Batch schedules an available quota source with a future bound as `direct`
+without recording new quota use. The exact episode reader must show the
+matching active rental on its settled authenticated current row, or, when
+both previews omit the target, retain its bound Work and episode identity,
+settled authenticated listing, ungated Viewer and future Catalog grant.
+The adapter rechecks access before capture and END. Manual crawl can use a
+matching current rental row or the bounded Work lookup for an omitted rental.
+Automatic rental and Grant-only remain unsupported.
+
 ## Championcross campaign free episodes (2026-12-02)
 
 Championcross maps the exact row-local `eliFreeBadge` with `無料` or

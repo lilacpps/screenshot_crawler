@@ -37,7 +37,7 @@ def _source(
     )
 
 
-def test_only_available_free_uses_direct_and_no_resource_passes() -> None:
+def test_available_free_uses_direct_and_no_resource_passes() -> None:
     policy = ChampioncrossSitePolicy()
     decision = policy.evaluate(
         _source("free", access_granted_until="2099-11-22T12:00:00+09:00"),
@@ -63,7 +63,6 @@ def test_only_available_free_uses_direct_and_no_resource_passes() -> None:
 @pytest.mark.parametrize(
     ("access_mode", "reason"),
     [
-        ("quota", "quota_not_supported"),
         ("paid", "paid_not_supported"),
         ("unknown", "unknown"),
         ("owned", "owned_not_supported"),
@@ -94,15 +93,16 @@ def test_all_nonfree_modes_are_excluded_even_with_active_or_expired_grants(
         None,
         reason,
     )
-    assert decision.pending_quota is (access_mode == "quota")
+    assert not decision.pending_quota
     assert not decision.consumes_quota
     assert decision.quota_resource is None
     assert (source.quota_started_at, source.access_granted_until) == before
 
 
-def test_unavailable_free_is_excluded() -> None:
+@pytest.mark.parametrize("access_mode", ["free", "quota"])
+def test_unavailable_source_is_excluded(access_mode: str) -> None:
     decision = ChampioncrossSitePolicy().evaluate(
-        _source("free", available=False),
+        _source(access_mode, available=False, access_granted_until="2099-11-22T12:00:00+09:00"),
         now=NOW,
         quota_available=None,
     )
@@ -111,3 +111,29 @@ def test_unavailable_free_is_excluded() -> None:
         None,
         "unavailable",
     )
+
+
+@pytest.mark.parametrize(
+    ("grant", "eligible", "reason"),
+    [
+        (None, False, "quota_not_supported"),
+        ("invalid", False, "quota_not_supported"),
+        ("2099-11-22T12:00:00", False, "quota_not_supported"),
+        ("2026-11-21T12:00:00+09:00", False, "expired_rental"),
+        ("2026-11-22T12:00:00+09:00", False, "expired_rental"),
+        ("2026-11-22T12:01:00+09:00", True, "active_rental"),
+    ],
+)
+def test_quota_requires_a_future_aware_rental_grant(grant, eligible, reason) -> None:
+    decision = ChampioncrossSitePolicy().evaluate(
+        _source("quota", access_granted_until=grant), now=NOW, quota_available=0
+    )
+
+    assert (decision.eligible, decision.access_strategy, decision.reason) == (
+        eligible,
+        "direct" if eligible else None,
+        reason,
+    )
+    assert not decision.consumes_quota
+    assert decision.quota_resource is None
+    assert decision.pending_quota is not eligible

@@ -1,12 +1,12 @@
 # Championcross Discovery and Viewer
 
-This package implements **Phase 02 Discovery, Phase 03 Viewer, and Phase 04
-free-only Batch**. Discovery reads and verifies all public episode ranges
-before yielding records. The Viewer requires fresh proof of direct free
-access. It prefers verified source Canvas pixels and
+Discovery reads and verifies all public episode ranges before yielding
+records. The Viewer requires fresh proof of free access or an existing
+rental. It prefers verified source Canvas pixels and
 uses rendered Canvas PNG when source evidence is unavailable.
-Batch selects only available `free` sources and uses the existing direct
-runner, packager, and Catalog completion path. CLI registries, runtime
+Batch selects available free episodes and quota episodes with active grants
+through the existing direct runner, packager, and Catalog completion path.
+CLI registries, runtime
 defaults, URL registration, and complete-list preview are connected through the
 existing GUI registration flow.
 
@@ -59,9 +59,12 @@ existing GUI registration flow.
 | `unknown` | Any missing, conflicting, duplicated, unfamiliar, or unproven access structure |
 
 A single quota icon is unknown. Campaign expiry is unset. Rows are `available=True`
-because they are in the public Work listing; that field does not approve a
-Batch action. This adapter performs no ticket, coin, login, purchase, or grant
-operation.
+when they appear in the public Work listing. A matching authenticated quota
+row with `mode-read` and one exact `eliRentStat` badge confirms an existing
+rental. Discovery keeps `quota` and records the scan start plus the displayed
+countdown minus one hour as the scheduling bound. A countdown of at most one
+hour supplies no Batch grant. Normal free, quota, and paid rows clear a
+previous grant when they no longer show the supported rental evidence.
 
 ## Viewer and capture contract
 
@@ -71,19 +74,23 @@ operation.
   Viewer `data-series-id`, and the settled current public episode row to agree.
   The exact badge pairs above apply to either observed preview branch.
   Member-only campaign access requires the matching authenticated current row.
+  Current-row rental proof requires the public quota icons and the matching
+  authenticated `eliRentStat` countdown.
 - Batch opens the exact Catalog episode URL once per attempt. If both
   branches of the observed preview omit that episode, the adapter checks the
   unique episode header, canonical URL and Work identity, and the live Viewer
-  mode on the same document. It performs no Work listing navigation. A route,
+  mode on the same document. For an omitted rental it also checks the settled
+  authenticated listing and a future Catalog grant. It performs no Work
+  listing navigation. A route,
   canonical URL, Work, or current-row mismatch stops the acquisition. A known
   charge gate on the exact target leaves the candidate pending and eligible
   for a later run after access changes.
-- Manual crawl uses a separate tab for the omitted-preview campaign lookup.
+- Manual crawl uses a separate tab for an omitted-preview campaign or rental lookup.
   It stops at the first validated Work range containing the exact episode,
   with the existing 3-second range pacing, 100-range bound, and a 6-minute
-  lookup deadline. The exact campaign-free row and header episode title must
-  agree. The tab closes before capture. Member-only campaign access also
-  requires a settled authenticated Viewer listing.
+  lookup deadline. The episode row and header episode title must agree.
+  The tab closes before capture. Member-only campaign and rental access
+  require a settled authenticated Viewer listing.
 - The current document must also have one `.ep-main-content.mode-viewer`, no
   visible `.ep-charge-act-btn`, and no visible sign-in/register control inside
   an access dialog. The adapter rechecks the bound episode and those gates
@@ -115,7 +122,7 @@ operation.
   observed minimum and accepts END only when `mode-last-page`, the exact active
   terminal wrapper group, and complete body coverage agree.
 - For the first or next expected body group, a bounded observer snapshots a
-  matching Canvas source at draw time after fresh public free proof. Source
+  matching Canvas source at draw time after fresh direct access proof. Source
   evidence requires a full-source origin-clean sRGB draw and exact pixel
   equality when the snapshot is replayed onto a Canvas with the display
   dimensions and draw settings. The entire group must pass. Source pixels
@@ -135,14 +142,14 @@ operation.
   `/api/episodes/<id>/readCompleted` are aborted before dispatch. Unexpected
   writes, redirects and top-level navigations stop the Viewer.
 
-## Free-only Batch policy
+## Direct Batch policy
 
-`ChampioncrossSitePolicy` uses Catalog ordering and permits only an
-`available=True`, `access_mode="free"` source as `direct`. Quota, paid,
-unknown, owned, rental, grant, unavailable, and unfamiliar modes are excluded.
-An active or expired `access_granted_until` does not make any non-free source
-eligible. Quota is retained only as a display-only pending classification;
-the policy exposes no resource passes, grant-only flow, or quota path.
+`ChampioncrossSitePolicy` uses Catalog ordering. An available `free` source
+or an available `quota` source with an aware future `access_granted_until`
+uses `direct` without recording new consumption. Quota without such a grant
+stays pending. Automatic rental and Grant-only are unsupported. Run
+Discovery in the signed-in Crawler profile after renting on the site to
+refresh the Catalog before Batch.
 
 The CLI manual and Batch adapter registries, Discovery registry, and Batch
 policy registry include Championcross. `crawler.yaml` uses a 10 s delay between
@@ -195,8 +202,8 @@ replay, range redirect rejection, settled user mirrors, malformed markers,
 `tests/integration/test_championcross_viewer_browser.py` covers Runner output,
 rewind, single and spread ordering, odd terminal layout, lazy canvas loading,
 non-body slots, fresh-access/work drift, duplicate canvases, and navigation
-blocking, and observed telemetry abort rules. Its Batch cases verify free-only
-planning against quota/paid/unknown/granted rows, then exercise Catalog →
+blocking, and observed telemetry abort rules. Its Batch cases verify free and
+active rental planning and exclusion of expired or unproven access, then exercise Catalog →
 BatchExecutor → Runner → ZIP → Catalog completion and pending status when END
 is not verified. Fixtures contain only synthetic HTML and generated colors;
 no real page content is stored.

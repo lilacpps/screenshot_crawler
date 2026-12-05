@@ -29,7 +29,7 @@ from screenshot_crawler.core.state import PageState
 from screenshot_crawler.runtime_settings import SiteRuntimeSettings
 from screenshot_crawler.site_adapters.championcross import adapter as championcross_adapter
 from screenshot_crawler.site_adapters.championcross import discovery as championcross_discovery
-from screenshot_crawler.site_adapters.championcross.access import wait_for_public_free_episode
+from screenshot_crawler.site_adapters.championcross.access import wait_for_episode_access
 from screenshot_crawler.site_adapters.championcross.adapter import ChampioncrossAdapter
 from screenshot_crawler.site_adapters.registry import AdapterRegistry
 from screenshot_crawler.site_policies import SitePolicyRegistry
@@ -46,6 +46,7 @@ EPISODE_URL = f"{BASE}/episodes/{EPISODE_ID}"
 NOW = datetime(2026, 11, 22, 12, 0, tzinfo=JST)
 WORK_URL = f"{BASE}/series/{WORK_ID}"
 EPISODE_TITLE = "Synthetic episode"
+RENTAL_GRANT = "2099-11-22T12:00:00+09:00"
 
 
 def _episode_row(marker: str, label: str, *, current: bool = False) -> str:
@@ -58,6 +59,18 @@ def _episode_row(marker: str, label: str, *, current: bool = False) -> str:
         </div></div>
       </a>
     </div>"""
+
+
+def _rental_rows(*, current: bool = False) -> tuple[str, str]:
+    tag = '<span class="series-eplist-item-access-text mode-free" data-e2e="eliFreeBadge">無料</span>'
+    row = _episode_row("eliFreeBadge", "無料", current=current)
+    public = row.replace(tag, "".join(
+        f'<svg class="series-eplist-item-access-icon" data-e2e="{marker}"></svg>'
+        for marker in ("eliWfIcon", "eliIfIcon")
+    ))
+    user = row.replace('class="series-eplist-item', 'class="series-eplist-item mode-read', 1)
+    user = user.replace(tag, '<span class="series-eplist-item-access-text" data-e2e="eliRentStat">レンタル中<br>閲覧期限<br>2日+23時間</span>')
+    return public, user
 
 
 def _fixture_html(
@@ -104,11 +117,19 @@ def _fixture_html(
             f'<div class="series-eplist-default mode-last">{other}</div>'
         )
         user_preview = f'<div class="series-eplist mode-user mode-has-eps">{public_preview}</div>'
-    if access_variant == "omitted":
+    if access_variant in {"omitted", "rental-omitted"}:
         public_preview = (
             f'<div class="series-eplist-default">{other}</div>{empty_tail}'
             f'<div class="series-eplist-default mode-last">{other.replace("0000000000001", "0000000000002")}</div>'
         )
+    if access_variant == "rental":
+        public_row, user_row = _rental_rows(current=True)
+        public_preview = f'<div class="series-eplist-default mode-last">{public_row}</div>'
+        user_preview = f'<div class="series-eplist mode-user mode-has-eps"><div class="series-eplist-default mode-last">{user_row}</div></div>'
+        public_style = ' style="display:none"'
+    if access_variant == "rental-omitted":
+        user_preview = f'<div class="series-eplist mode-user mode-has-eps">{public_preview}</div>'
+        public_style = ' style="display:none"'
     return f'''<!doctype html>
 <html><head><link rel="canonical" href="{EPISODE_URL}"></head><body>
   <header id="xHeader" data-series-hash="{WORK_ID}">
@@ -215,14 +236,21 @@ async def _install_document_route(
             document_urls.append(request.url)
         if request.url == EPISODE_URL and request.method == "GET":
             await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
-        elif access_variant == "omitted" and request.url in {WORK_URL, f"{WORK_URL}/1"}:
+        elif access_variant in {"omitted", "rental-omitted"} and request.url in {WORK_URL, f"{WORK_URL}/1"}:
             selected = " mode-current" if request.url.endswith("/1") else ""
             row = _episode_row("eliFreeBadge", listing_label)
+            public_style = ""
+            user_root = ""
+            if access_variant == "rental-omitted":
+                row, user_row = _rental_rows()
+                public_style = ' style="display:none"'
+                user_root = f'<div class="series-eplist mode-user mode-has-eps"><div class="series-eplist-default mode-last">{user_row}</div></div>'
             await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=f"""
                 <link rel="canonical" href="{request.url}">
                 <h1 class="series-h-title">Synthetic work</h1>
                 <div class="series-eplist-wrap"><div class="series-eplist-main">
-                  <div class="series-eplist"><div class="series-eplist-default mode-last">{row}</div></div>
+                  <div class="series-eplist"{public_style}><div class="series-eplist-default mode-last">{row}</div></div>
+                  {user_root}
                   <a class="series-sort-link{selected}" href="{WORK_URL}/1">1-1</a>
                   <a class="series-sort-link" href="{WORK_URL}/new">最新話から</a>
                 </div></div>""")
@@ -239,7 +267,7 @@ async def _install_document_route(
         "_fetch_main_document_response_without_redirect",
         continue_to_fixture,
     )
-    if access_variant == "omitted":
+    if access_variant in {"omitted", "rental-omitted"}:
         monkeypatch.setattr(
             championcross_discovery, "_fetch_main_document_response_without_redirect", continue_to_fixture
         )
@@ -263,15 +291,15 @@ async def _prepare_fixture(
     return adapter
 
 
-def _make_batch(tmp_path):
+def _make_batch(tmp_path, *, rented: bool = False):
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     work = catalog.create_work(
         WorkInput(work_key="championcross-work-fixture", title="Catalog Work")
     )
     sources = []
     rows = [
-        (EPISODE_ID, "free", True, None),
-        ("4c540e7f913c1", "quota", True, "2099-11-22T12:00:00+09:00"),
+        (EPISODE_ID, "quota" if rented else "free", True, RENTAL_GRANT if rented else None),
+        ("4c540e7f913c1", "quota", True, None),
         ("1111111111111", "paid", True, "2099-11-22T12:00:00+09:00"),
         ("2222222222222", "quota", True, "2026-11-21T12:00:00+09:00"),
         ("3333333333333", "unknown", True, None),
@@ -537,11 +565,13 @@ async def test_core_runner_records_capture_provenance_and_exact_pixels(
         ("campaign", False),
         ("member", False),
         ("omitted", False),
+        ("rental", False),
+        ("rental-omitted", False),
         ("campaign", True),
     ],
-    ids=["ordinary", "campaign", "member", "omitted", "campaign-top-empty"],
+    ids=["ordinary", "campaign", "member", "omitted", "rental", "rental-omitted", "campaign-top-empty"],
 )
-async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
+async def test_direct_batch_plans_executes_packages_and_completes_catalog(
     browser_context, browser_page, monkeypatch, tmp_path, access_variant, top_empty
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
@@ -557,7 +587,8 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
         browser_context, monkeypatch, native_source=True, access_variant=access_variant,
         page_roles=page_roles,
     )
-    catalog, executor, plan, sources = _make_batch(tmp_path)
+    rented = access_variant.startswith("rental")
+    catalog, executor, plan, sources = _make_batch(tmp_path, rented=rented)
 
     assert len(plan.candidates) == 1
     candidate = plan.candidates[0]
@@ -588,7 +619,7 @@ async def test_free_only_batch_plans_executes_packages_and_completes_catalog(
     assert result.status_path.is_file()
     assert catalog.get_item(candidate.item_id).status == "completed"
     assert catalog.get_source(candidate.source_id).quota_started_at is None
-    assert catalog.get_source(candidate.source_id).access_granted_until is None
+    assert catalog.get_source(candidate.source_id).access_granted_until == (RENTAL_GRANT if rented else None)
     assert len(catalog.list_crawl_runs(item_id=candidate.item_id, status="succeeded")) == 1
     assert len(catalog.list_artifacts(item_id=candidate.item_id, state="present")) == 1
     assert all(catalog.get_item(item.id).status == "pending" for item, _, _ in sources[1:])
@@ -635,10 +666,42 @@ async def test_viewer_without_current_row_requires_matching_campaign_listing(
     await adapter.prepare_page(browser_page)
     await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL))
 
-    with pytest.raises(UnknownPageStateError, match="does not prove this episode is campaign free"):
+    with pytest.raises(UnknownPageStateError, match="does not prove a campaign or active rental"):
         await adapter.initialize(browser_page)
     assert document_urls == [EPISODE_URL, WORK_URL, f"{WORK_URL}/1"]
     assert len(browser_context.pages) == 1
+
+
+async def test_manual_viewer_proves_rental_missing_from_preview(browser_context, browser_page, monkeypatch):
+    document_urls = await _install_document_route(
+        browser_context, monkeypatch, access_variant="rental-omitted",
+    )
+    adapter = ChampioncrossAdapter()
+    await adapter.prepare_page(browser_page)
+    await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL))
+
+    await adapter.initialize(browser_page)
+
+    assert adapter._proof.rental
+    assert document_urls == [EPISODE_URL, WORK_URL, f"{WORK_URL}/1"]
+    assert len(browser_context.pages) == 1
+
+
+@pytest.mark.parametrize("variant", ["rental", "rental-omitted"])
+async def test_rental_access_drift_stops_capture(browser_context, browser_page, monkeypatch, variant):
+    await _install_document_route(browser_context, monkeypatch, access_variant=variant)
+    adapter = ChampioncrossAdapter()
+    await adapter.configure_target_identity(f"{WORK_ID}:{EPISODE_ID}", "work")
+    adapter.configure_existing_access_grant(datetime.fromisoformat(RENTAL_GRANT))
+    await adapter.prepare_page(browser_page)
+    await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL))
+    await adapter.initialize(browser_page)
+    assert await adapter.detect_state(browser_page) is PageState.CONTENT
+
+    await browser_page.locator(".series-eplist.mode-user").evaluate("node => node.remove()")
+
+    with pytest.raises(UnknownPageStateError, match="no longer proves active rental access"):
+        await adapter.capture_page(browser_page)
 
 
 @pytest.mark.parametrize("entry_case", ["different_canonical", "different_work", "different_row", "charge_gate"])
@@ -700,8 +763,8 @@ async def test_member_campaign_requires_matching_signed_in_viewer_row(
         "node => { node.textContent = '待つと無料'; }"
     )
 
-    with pytest.raises(UnknownPageStateError, match="no settled same-document public free proof"):
-        await wait_for_public_free_episode(
+    with pytest.raises(UnknownPageStateError, match="no settled same-document public free or rental proof"):
+        await wait_for_episode_access(
             browser_page, episode_url=EPISODE_URL, episode_id=EPISODE_ID, timeout_ms=500,
         )
 

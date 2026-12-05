@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -32,6 +33,9 @@ def _row(
         access = f'<span class="series-eplist-item-access-text mode-free" data-e2e="{marker}">今なら無料</span>'
     elif observed == "quota":
         access = '<svg class="series-eplist-item-access-icon" data-e2e="eliWfIcon"></svg><svg class="series-eplist-item-access-icon" data-e2e="eliIfIcon"></svg>'
+    elif observed.startswith("rent:"):
+        countdown = observed.removeprefix("rent:")
+        access = f'<span class="series-eplist-item-access-text" data-e2e="eliRentStat">レンタル中<br>閲覧期限<br>{countdown}</span>'
     elif observed == "paid":
         access = '<div class="series-eplist-item-access-paid"><span class="series-eplist-item-access-paid-item" data-e2e="eliPrice">80<img data-e2e="eliCoinIcon" alt="コイン"></span></div>'
     else:
@@ -45,7 +49,8 @@ def _row(
         if access_drift == "outside_free"
         else ""
     )
-    return f'''<div class="series-eplist-item" data-e2e="eli">
+    row_class = "series-eplist-item mode-read" if observed.startswith("rent:") else "series-eplist-item"
+    return f'''<div class="{row_class}" data-e2e="eli">
       <a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/{_episode_id(position)}">
         <span class="series-eplist-item-h-text" data-e2e="eliTitle">第{position}話</span>
         <div class="series-eplist-item-access"><div>{access}</div></div>{outside}
@@ -53,9 +58,13 @@ def _row(
     </div>'''
 
 
-def _mirror_row(position: int, *, identity_position: int | None = None) -> str:
+def _mirror_row(
+    position: int, *, identity_position: int | None = None, rental_countdown: str | None = None
+) -> str:
     if position == 5 and identity_position is None:
         return _row(position)
+    if position == 3 and identity_position is None and rental_countdown is not None:
+        return _row(position, label=f"rent:{rental_countdown}")
     episode_position = position if identity_position is None else identity_position
     return f'''<div class="series-eplist-item" data-e2e="eli">
       <a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/{_episode_id(episode_position)}">
@@ -91,6 +100,7 @@ def _document(
     loading_user_rows: bool = False,
     delayed_user_hydration: bool = False,
     challenge_marker: bool = False,
+    rental_countdown: str | None = None,
 ) -> str:
     if path == f"/series/{WORK_ID}":
         positions = [TOTAL]
@@ -111,6 +121,7 @@ def _document(
             _mirror_row(
                 position,
                 identity_position=(position + 1 if mirror_mismatch and position == positions[0] else None),
+                rental_countdown=rental_countdown,
             )
             for position in positions
         )
@@ -169,6 +180,7 @@ async def _install_routes(
     status_path: str | None = None,
     status_code: int = 200,
     challenge_marker: bool = False,
+    rental_countdown: str | None = None,
 ) -> list[str]:
     requested: list[str] = []
 
@@ -201,6 +213,7 @@ async def _install_routes(
                 loading_user_rows=loading_user_rows,
                 delayed_user_hydration=delayed_user_hydration,
                 challenge_marker=challenge_marker,
+                rental_countdown=rental_countdown,
             ),
         )
 
@@ -230,9 +243,15 @@ def _target(*, scope: DiscoveryScope | None = None) -> WatchlistTarget:
     )
 
 
-async def test_discovery_buffers_ranges_and_preserves_global_positions(browser_page, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("countdown", "grant_offset"),
+    [(None, None), ("2日+23時間", timedelta(days=2, hours=22)), ("45分", None), ("2日+24時間", None)],
+)
+async def test_discovery_buffers_ranges_and_preserves_global_positions(
+    browser_page, monkeypatch, countdown, grant_offset
+) -> None:
     monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
-    requested = await _install_routes(browser_page)
+    requested = await _install_routes(browser_page, rental_countdown=countdown)
     await _use_fixture_transport(monkeypatch)
     adapter = ChampioncrossDiscoveryAdapter()
 
@@ -252,6 +271,9 @@ async def test_discovery_buffers_ranges_and_preserves_global_positions(browser_p
         "free",
     ]
     assert records[-1].source.external_id == f"{WORK_ID}:{_episode_id(1)}"
+    quota = records[-3].source
+    assert quota.access_granted_until_observed
+    assert quota.access_granted_until == (quota.access_checked_at + grant_offset if grant_offset else None)
     assert adapter.complete_listing_inventory is not None
 
 

@@ -6,7 +6,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -36,6 +36,11 @@ from screenshot_crawler.registration.models import (
     UrlResolution,
     conversion_now,
     resolved_url,
+)
+from screenshot_crawler.site_adapters.championcross.rental import (
+    RENTAL_COUNTDOWN_JS,
+    parse_rental_countdown,
+    rental_grant_until,
 )
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
@@ -87,6 +92,7 @@ class ChampioncrossAccessObservation:
     access_mode: str
     raw_labels: tuple[str, ...] = ()
     free_badge_marker: str | None = None
+    rental_remaining: timedelta | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,7 +404,10 @@ def classify_championcross_access(
         and raw.get("quota_icon_markers_valid") is True
         and no_paid
     ):
-        return ChampioncrossAccessObservation("quota")
+        # The public row supplies the access mode. The matched signed-in row
+        # can additionally supply a countdown for an existing rental.
+        remaining = parse_rental_countdown(member_row.get("rental_countdown")) if member_row else None
+        return ChampioncrossAccessObservation("quota", rental_remaining=remaining)
 
     price = paid.get("price")
     if (
@@ -653,6 +662,7 @@ async def _read_range_rows(
     page: Page, *, first_position: int
 ) -> tuple[list[ChampioncrossListingRow], dict[str, object]]:
     script = r"""() => {
+      RENTAL_COUNTDOWN_HELPER
       const wrappers = [...document.querySelectorAll('.series-eplist-wrap')];
       const wrapper = wrappers.length === 1 ? wrappers[0] : null;
       const mains = wrapper ? [...wrapper.querySelectorAll('.series-eplist-main')] : [];
@@ -746,6 +756,8 @@ async def _read_range_rows(
           titleMarker: titles.length === 1 ? titles[0].dataset.e2e : null,
           titleTag: titles.length === 1 ? titles[0].tagName : null,
           title: titles.length === 1 ? (titles[0].textContent || '').replace(/\s+/g, ' ').trim() : null,
+          rental_countdown: row.children.length === 1 && links.length === 1 &&
+            links[0].contains(accessWrapper) ? rentalCountdown(row) : null,
           labels: accessTexts.map(node => (node.textContent || '').replace(/\s+/g, ' ').trim()),
           free_badges: freeBadges,
           access_text: accessText,
@@ -836,11 +848,13 @@ async def _read_range_rows(
         ownerState: !userRoot ? 'public-visible' : isUserIndex
           ? 'authenticated-public-mirror' : 'empty-user-mirror',
         rows: publicRows,
-        memberRows: mirrorMatches ? publicRows.map((row, index) =>
-          row.free_badges.some(badge => badge.marker === 'eliMemFreeBadge')
-            ? readRow(userStructuralRows[index]) : null) : null
+        memberRows: mirrorMatches ? publicRows.map((row, index) => {
+          const userRow = userStructuralRows[index];
+          return row.free_badges.some(badge => badge.marker === 'eliMemFreeBadge') ||
+            userRow.querySelector('[data-e2e="eliRentStat"]') ? readRow(userRow) : null;
+        }) : null
       };
-    }"""
+    }""".replace("RENTAL_COUNTDOWN_HELPER", RENTAL_COUNTDOWN_JS)
     try:
         snapshot = await asyncio.wait_for(
             page.evaluate(script), timeout=OBSERVATION_TIMEOUT_SECONDS
@@ -906,7 +920,8 @@ async def _read_range_rows(
 
 
 def _records_from_rows(
-    *, rows_oldest_first: Sequence[ChampioncrossListingRow], work_id: str, work_title: str
+    *, rows_oldest_first: Sequence[ChampioncrossListingRow], work_id: str, work_title: str,
+    observed_at: datetime,
 ) -> list[DiscoveredRecord]:
     if not rows_oldest_first or len(rows_oldest_first) > MAX_LISTING_ROWS:
         raise DiscoveryIncompleteError("Championcross listing is empty or exceeds its row bound")
@@ -927,7 +942,9 @@ def _records_from_rows(
                 url=f"https://{ALLOWED_HOST}/episodes/{row.episode_id}",
                 access_mode=row.access.access_mode,
                 available=True,
-                access_checked_at=datetime.now(UTC),
+                access_checked_at=observed_at,
+                access_granted_until=rental_grant_until(observed_at, row.access.rental_remaining),
+                access_granted_until_observed=row.access.access_mode != "unknown",
                 global_display_position=row.global_position,
             ),
         )
@@ -1179,9 +1196,10 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
                 "Championcross Discovery requires the canonical Work listing URL"
             )
         assert work_id is not None
+        observed_at = datetime.now(UTC)
         work_title, rows = await self._read_listing(page, work_id)
         return _records_from_rows(
-            rows_oldest_first=rows, work_id=work_id, work_title=work_title
+            rows_oldest_first=rows, work_id=work_id, work_title=work_title, observed_at=observed_at
         )
 
     async def find_episode(

@@ -1,7 +1,8 @@
 # Championcross
 
-**Current implementation snapshot — Discovery (Phase 02), Viewer (Phase 03), free-only Batch (Phase 04), and registration/preview wiring (Phase 05).**
-Discovery code is in `discovery.py` and direct free access proof is in `access.py`.
+**Current implementation snapshot — Discovery, Viewer, direct Batch for free and already-rented episodes, and registration/preview.**
+Discovery code is in `discovery.py`, direct access proof is in `access.py`,
+and the rental badge and countdown parser are in `rental.py`.
 Viewer capture is in `adapter.py` and `native_capture.py`, and URL registration is in
 `discovery.py`, all under
 `src/screenshot_crawler/site_adapters/championcross/`. Batch policy is in
@@ -65,8 +66,8 @@ The public row classification is intentionally narrow:
 - `quota`: exactly one each of the `eliWfIcon` and `eliIfIcon` SVG markers,
   both carrying the exact `series-eplist-item-access-icon` class, and empty
   access wrapper text, with no free, paid, or unfamiliar marker. A single icon
-  is `unknown`. This is classification only; the
-  adapter does not inspect ticket stock or interact with any ticket.
+  is `unknown`. This public classification may carry a rental grant when
+  the matched authenticated row confirms one.
 - `paid`: one settled paid wrapper with one exact positive numeric
   `SPAN[data-e2e="eliPrice"]` and one nested
   `IMG[data-e2e="eliCoinIcon"][alt="コイン"]`, where normalized wrapper text
@@ -74,10 +75,14 @@ The public row classification is intentionally narrow:
 - Everything else is `unknown`, including an unconfirmed member-only campaign,
   blank access wrappers, mismatched labels, and unfamiliar markers.
 
-All listed rows have `available=True`, which records listing presence and does
-not grant permission for Batch. No `free_until`, grant expiry, or entitlement
-is inferred from listing metadata. Full or Incremental Discovery refreshes the
-access mode of existing in-scope Catalog sources.
+All listed rows have `available=True` to record listing presence. Full and
+Incremental Discovery refresh existing in-scope Catalog sources. A matched
+visible authenticated quota row with `mode-read` and one exact `eliRentStat`
+badge shows `レンタル中`, `閲覧期限`, and a finite positive countdown.
+Discovery keeps `quota` and stores the scan start plus the countdown minus
+one hour in `access_granted_until`. Durations of at most one hour supply no
+Batch grant. Known free, paid, and quota observations replace or clear the
+stored bound. Campaign `free_until` remains unset.
 
 ## Viewer and capture
 
@@ -92,26 +97,29 @@ access mode of existing in-scope Catalog sources.
   canonical episode URL, `header#xHeader[data-series-hash]`, unique
   `a.ep-h-main-h-series` work URL, Viewer `data-series-id`, and the current
   public `mode-current` row all identify the same Work/Episode. The row may be
-  in either observed preview branch and must show one of the exact free badge
-  pairs. A member-only campaign also requires the same badge on the matching
-  current row in the settled authenticated mirror.
+  in either observed preview branch. Free entries use the exact free badges.
+  A member-only campaign also requires the matching authenticated badge.
+  A rental with a current row requires the exact public quota icons and a
+  positive `eliRentStat` countdown on the matching authenticated row.
 - Batch sends the exact Catalog episode URL to the Runner for its only
   main-document navigation in each attempt. In the observed two-branch preview
   that omits the exact episode, the canonical episode, marked header title,
   Work header and Viewer Work ID, and current ungated Viewer mode prove its
-  direct entry. Batch does not navigate to the Work or enumerate ranges.
+  direct entry. When a saved rental is absent from both previews, Batch
+  also requires a settled authenticated listing and the future Catalog bound.
+  Batch does not navigate to the Work or enumerate ranges.
   Explicit URL, Work, or current-row identity mismatches fail before capture.
   An exact charge screen with a visible scoped action raises
   `championcross_direct_entry_requires_login_or_resource` and leaves the
   candidate pending. An unproven identity or ambiguous gate is an unknown
   state. The Batch follow-up check needs the current identity, the gate check,
   and a visible body canvas before treating an unknown state as local.
-- Manual crawl still opens a separate tab for an omitted-preview campaign
+- Manual crawl opens a separate tab for an omitted-preview campaign or rental
   episode and validates canonical Work ranges until the first exact episode
   match. It retains 3-second range pacing, a 100-range maximum, and a 6-minute
-  lookup timeout. That tab closes before capture. The verified `今なら無料`
-  row must match the original Viewer header episode title. Member-only access
-  also requires the settled authenticated Viewer branch.
+  lookup timeout. That tab closes before capture. The verified campaign or
+  rental row must match the Viewer header episode title. Member-only access
+  and rental access also require the settled authenticated Viewer branch.
 - The same-document entry must have exactly one `.ep-main-content.mode-viewer`
   and no visible `.ep-charge-act-btn` or visible sign-in/register control in a
   dialog. The adapter rechecks the bound episode and these gates directly
@@ -147,10 +155,10 @@ access mode of existing in-scope Catalog sources.
   `mode-loaded mode-rendered` and exactly one positive-size canvas. The adapter
   rewinds using the public seek value, captures only the next contiguous body
   slot(s), advances by the observed step, then seeks to the minimum only after
-  all body slots are captured. END requires the same Work/Episode, fresh free
+  all body slots are captured. END requires the same Work/Episode, fresh access
   proof, `mode-last-page`, minimum seek, and exact last active slot group.
 - The native observer arms at most two expected body slots after the
-  verified free access. It snapshots a bounded full-page 2D Canvas
+  verified direct access. It snapshots a bounded full-page 2D Canvas
   source during a matching draw and releases the group at capture or rearm.
   Every slot must have an opaque sRGB source snapshot. Replaying each draw
   with the recorded destination dimensions and smoothing must reproduce the
@@ -172,16 +180,16 @@ access mode of existing in-scope Catalog sources.
   current one and performs no login, charge, ticket, coin, purchase, rental, or
   grant action.
 
-## Free-only Batch policy
+## Direct Batch policy
 
-`ChampioncrossSitePolicy` orders candidates by Catalog order and allows only
-`available=True` plus `access_mode="free"`, using `direct`. Every other mode
-is ineligible, including quota, paid, unknown, owned, rental, and grant. It
-does not consult `access_granted_until`; active or expired grants do not
-authorize a non-free source. Quota may be reported as display-only pending
-quota, but the policy has no supported access resources, resource passes,
-quota selection, or grant-only flow. Unavailable sources are excluded before
-mode evaluation.
+`ChampioncrossSitePolicy` orders candidates by Catalog order. Available
+`free` sources and `quota` sources with a future aware
+`access_granted_until` use `direct` without a new quota use. Quota without a
+valid grant remains pending. The policy exposes no resource passes or
+Grant-only path. Unavailable sources are excluded before mode evaluation.
+After renting on the site, run Discovery in the same signed-in profile
+before planning Batch for the Work. Manual URL crawl supports `auto` and
+`direct` for an already accessible episode.
 
 The CLI manual Viewer, Batch Viewer, Discovery, and Batch policy registries
 include Championcross. Runtime defaults are 10,000 ms between Discovery
@@ -222,6 +230,16 @@ Catalog/request metadata precedence remains in the packager.
   was added.
 
 ## Live evidence and limits
+
+On 2026-12-06, Incremental Discovery of `きみは四葉のクローバー` in the shared
+signed-in Crawler Chrome refreshed all 106 existing episodes. The matching
+authenticated rows for episodes 101 and 102 showed `14日+23時間` and
+`2日+23時間` respectively. Catalog saved both as quota with future grant
+bounds, and Batch plan selected both as `direct`, with zero quota uses in
+the plan. The production route guard and access check opened both episode
+URLs and revalidated their access. Episode 101 was absent from both previews
+and used its saved grant. Episode 102 had the matching authenticated rental
+row. No live panels were saved.
 
 A live GUI check through the shared Crawler Chrome prefilled the official Work
 title for `e1aa05ff39ede`, without the hidden site-name prefix. The draft still
@@ -267,9 +285,9 @@ history, or protected source was read or saved.
 - On a different public Work, a quota candidate had exactly the `eliWfIcon`
   and `eliIfIcon` SVG markers. An anonymous direct route showed a registration
   gate; a separate authenticated-profile observation displayed the ordinary
-  `待つと無料で読む` action for that same public identity. Production does not
-  use profile access or click the action; the exact icon pair is kept as
-  `quota` and single/unfamiliar icons remain `unknown`.
+  `待つと無料で読む` action for that same public identity. The action is outside
+  the direct path. The exact icon pair is kept as `quota` and
+  single/unfamiliar icons remain `unknown`.
 - In the authenticated default profile, a visible `.mode-user.mode-has-eps`
   branch and hidden public branch were observed. Their ordered public episode
   links and titles matched on the checked ranges. The adapter also checks the
@@ -350,12 +368,12 @@ history, or protected source was read or saved.
   It covers foreign canonical, Work, and current-row identity and the
   exact charge gate. Each failed entry leaves the Item pending and creates no
   artifact. The manual omitted-preview test still visits the Work and range.
-- `tests/unit/test_championcross_policy.py` checks free-only decisions,
-  available status, active/expired grants, and the absence of quota or
-  grant-only resources. Synthetic Batch browser cases verify only the free
-  source is planned, then exercise Catalog → BatchExecutor → Runner → ZIP →
-  Catalog completion; missing END leaves the item pending without an artifact
-  or ZIP.
+- `tests/unit/test_championcross_policy.py` checks free and future rental
+  decisions, unavailable sources, malformed or expired grants, and resource
+  exclusion. Synthetic Batch browser cases exercise free and rental sources
+  through Catalog → BatchExecutor → Runner → ZIP → Catalog completion.
+  Rental cases with a present or omitted current preview use one episode
+  request, record no new quota use, and stop if access changes before capture.
 - `tests/integration/test_championcross_registration_browser.py` checks one
   inert episode conversion, exact identity binding, rejection of mismatched
   Work/canonical/link data and redirects, safe static Work-title observation,
@@ -377,9 +395,9 @@ history, or protected source was read or saved.
 
 - A read-only live Viewer DOM entry and structure were observed. Production
   Viewer capture and save remain **NOT VERIFIED**; no real canvas was captured.
-- No ticket, coin, purchase, rental, grant, or login handling is implemented.
+- The site handles login and any ticket, coin, purchase, or rental acquisition.
 - Service terms permit in-service use but do not establish automated saving
   authorization. Real-site capture and save remain **NOT VERIFIED**; no live
   content was captured.
-- Ownership/rental overlays and unobserved access layouts remain unknown until
+- Ownership and unobserved access layouts remain unknown until
   non-consuming evidence proves a precise classification.
