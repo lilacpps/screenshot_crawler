@@ -669,6 +669,15 @@ PR n=2 と同居する末尾の本文1ページ、空の PR n=1/n=2、
 スライド上の本文数、ページ送り先を検証する。WebPの全RGBA画素の照合には表示canvasと同じ
 2Dコンテキスト属性を使う。対象と検証結果は `note/12_kadocomi.md` に記録する。
 
+## 末尾の本文とPRが同居し、終了後に推薦が続く構成（2026-12-06）
+
+冒頭は、main END n=1 を伴う本文1ページ、または番号なしの secondary END を
+内包する空の開始スライド。本文の見開きに続き、最後の本文1ページと PR n=2 が
+同居する。その後に空の PR n=1/n=2、空の main END n=1/n=2、推薦スライドが続く。
+開始スライドがある場合は、マーカーを検証して最初の見開きに進む。最後の本文を
+保存してからPR専用スライドを通過し、正規の main END で終了する。推薦の secondary END は
+所在と形状を照合する。確認した対象は `note/12_kadocomi.md` を参照。
+
 ## Operational validation
 
 Use only a dedicated Watchlist and Catalog beneath ignored `work/kadocomi/`; never point at the normal user Catalog/output. Real-site browser access uses the existing shared Crawler Chrome through CDP and Playwright. The adapter does not launch Chrome or select a profile. Do not log in, buy, consume tickets/coins/points, access rental/purchased content, or bypass gates.
