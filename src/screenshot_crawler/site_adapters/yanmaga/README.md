@@ -85,6 +85,8 @@ same-work next link. Wait-countdown, ready-wait and point-rental cards retain
 their exact native structure/action/label checks, with the source-bound response
 replacing listing-title adjacency. The author-follow-only branch requires no
 native next link; engagement retains its current-episode forms/share proof.
+The wait-countdown accepts one-digit hours and the site's zero-padded hours
+(`あと09:01で無料`), with hours 0–23 and minutes 00–59.
 Missing responses, altered titles/forms, wrong IDs/codes, duplicate roots,
 unknown request shapes, wrong MIME/status, oversize HTML, hidden or obstructed
 cards, access gates and incomplete body sequences cannot prove END.

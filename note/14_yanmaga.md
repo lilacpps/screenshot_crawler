@@ -1,5 +1,20 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## 終端の待ち時間表示（2026-12-05）
+
+「パラレルパラダイス」第113話（Item 49901 / Source 50208）は、本文18枚を
+保存した後、終端の `あと09:01で無料` を判定できず `go_next` でタイムアウトした。
+待ち時間の時は0〜23、分は00〜59とし、時の1桁表示とサイトが返すゼロ埋め2桁表示を
+受け入れる。最終カウンター、同一話へのネイティブ応答の紐付け、本文全ページ、
+終端カードの表示・形状は従来どおり検証する。CLIと出力形式は既存の設定を使う。
+
+実サイトの既存レンタルを共有CDPの専用Pageで確認し、`あと08:40で無料` から
+`18/18` で終了した。WebP 18枚は失敗runのSHA-256とも一致し、分離ZIPのCRCと
+画像デコードを検証した。初回無料入場とfirst-party non-GETは0件。
+通常Catalogへの書き込みはなく、検証結果は
+`.tmp/yanmaga-50208-20261205/verified-b9352304/report.json`。
+人工Chromiumでゼロ埋め時の成功と、時が24または分が90の場合の終了拒否を検証する。
+
 ## Common Batch retry boundary (2026-11-22)
 
 Normal CLI/GUI Batch can retry an eligible acquisition timeout once on a fresh

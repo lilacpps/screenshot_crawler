@@ -92,7 +92,7 @@ _WAIT_END_CLOCK_SRC = (
     "https://viewer-assets.yanmaga.jp/viewer/assets/img/"
     "icon_clock-048e89030730e8f736d174dde55780bad06a38135282b236b2c20ae032812836.svg"
 )
-_WAIT_END_LABEL = re.compile(r"^\u3042\u3068(?:[0-9]|1[0-9]|2[0-3]):[0-5][0-9]\u3067\u7121\u6599$")
+_WAIT_END_LABEL = re.compile(r"^\u3042\u3068(?:0?[0-9]|1[0-9]|2[0-3]):[0-5][0-9]\u3067\u7121\u6599$")
 _LATEST_AUTHOR_FOLLOW_LABEL = "\u4f5c\u8005\u3092\u30d5\u30a9\u30ed\u30fc\u3057\u3066\u6b21\u306e\u66f4\u65b0\u3092\u5f85\u3064\uff01"
 _LATEST_AUTHOR_LINK_SRC = (
     "https://viewer-assets.yanmaga.jp/viewer/assets/img/"

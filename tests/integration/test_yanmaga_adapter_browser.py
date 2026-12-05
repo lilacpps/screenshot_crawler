@@ -436,12 +436,16 @@ def _viewer_html(
         "engagement_with_next": engagement_control + next_control,
         "engagement_semantic_dialog": engagement_control + '<div role="dialog">ログイン</div>',
     })
-    if terminal_control == "wait_countdown_bad_time":
+    wait_time_overrides = {
+        "wait_countdown_padded": "09:01",
+        "wait_countdown_bad_time": "22:90",
+        "wait_countdown_bad_hour": "24:04",
+    }
+    if terminal_control in wait_time_overrides:
         controls[terminal_control] = controls["wait_countdown"].replace(
-            "あと22:04で無料", "あと22:90で無料"
+            "22:04", wait_time_overrides[terminal_control]
         )
     elif terminal_control in {
-        "wait_countdown_bad_time",
         "wait_countdown_wrong_title",
         "wait_countdown_semantic_dialog",
         "wait_countdown_missing_marker",
@@ -2316,8 +2320,10 @@ async def test_yanmaga_hides_fresh_reader_menu_with_normal_roundtrip_before_capt
         ("signup_and_next", False),
         ("duplicate_signup", False),
         ("wait_countdown", True),
+        ("wait_countdown_padded", True),
         ("wait_countdown_wrong_title", False),
         ("wait_countdown_bad_time", False),
+        ("wait_countdown_bad_hour", False),
         ("wait_countdown_missing_marker", False),
         ("wait_countdown_semantic_dialog", False),
         ("point_rental", True),
@@ -2415,7 +2421,7 @@ async def test_yanmaga_terminal_signup_boundary_is_exact_and_never_activated(
     assert browser_page.url == VIEWER_NAVIGATION_URL
     assert not any(urlsplit(url).path == "/customers/sign-up" for url in requested)
     assert not any(urlsplit(url).path == "/viewer/rental" for url in requested)
-    if terminal_control == "wait_countdown":
+    if wait_countdown and accepted:
         assert await browser_page.locator(".episode-modal-wait.content").is_visible()
         assert await browser_page.locator("#js-btn-valid-next-episode").count() == 0
     if engagement:
