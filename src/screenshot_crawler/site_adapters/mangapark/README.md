@@ -3,10 +3,14 @@
 ## Current scope
 
 This package implements Phase 02 metadata Discovery, Phase 03 free-only Viewer
-capture, and Phase 04 direct-only Batch. It can open an exact public Free
-chapter through the Work page and save the decoded pixels currently displayed
-by the browser. The policy and adapter do not use tickets, coins, or paid/quota
-access. GUI wiring remains Phase 05.
+capture, and Phase 04 direct-only Batch. Phase 05 adds MangaPark Work URL
+registration and complete-list editing through the existing generic GUI. The
+GUI disables Grant-only unless every selected site advertises grant resources;
+MangaPark has none, so its Grant-only control and resource selector stay
+disabled. Ordinary Batch and Discovery remain available. The adapter can open
+an exact public Free chapter through the Work page and save decoded pixels
+currently displayed by the browser. No phase uses tickets, coins, or paid/quota
+access.
 
 Register a canonical Work page such as
 `https://manga-park.com/title/31705`. A chapter URL alone is rejected because
@@ -130,6 +134,24 @@ After a post-entry `UNKNOWN`, the common Batch continuation check permits later
 candidates only if the same Source and pinned Viewer still show a visible,
 decoded body with no access gate. The failed chapter remains pending.
 
+## URL registration and GUI
+
+The existing URL registration flow accepts only the canonical MangaPark Work
+path `/title/<numeric-id>` with an optional trailing slash. A slash alias is
+normalized to the Work URL; a chapter URL and another host are rejected. The
+operator supplies the Work key, label, and stable Watchlist key. Complete-list
+preview reads all rows and supports exclusion scopes through the existing Work
+editor. Preview and cancel do not write the Watchlist or Catalog; confirmed
+save updates only the Watchlist. The generic GUI does not add a MangaPark
+branch. Grant-only is independently rechecked before queue submission and is
+blocked for MangaPark because the policy advertises no grant resources.
+
+An offline browser integration test resolves a slash alias, rejects chapter
+and foreign-host URLs, previews a four-row synthetic listing, saves a scope
+excluding one row, runs Full Discovery and verifies the Batch Plan contains
+only the remaining direct Free row. It uses isolated Catalog/Watchlist files
+and locally fulfilled or denied requests.
+
 ## Live evidence and limits
 
 On 2026-12-05, the Lead verified an anonymous public listing for Cestas
@@ -152,9 +174,11 @@ was observed separately during investigation, but live image capture has not
 been performed. On 2026-12-06, a read-only isolated CLI pass completed Full
 Discovery (`new=230`, complete), Incremental Discovery (`known=230`, `new=0`,
 exhausted), and Batch Plan (3 direct, 227 skipped as quota, none quota-executed).
-It did not start a Reader or save content. GUI registration remains Phase 05;
-live Batch execution and archive creation are unverified because capture
-permission has not been established.
+It did not start a Reader or save content. GUI URL registration, complete-list
+preview, exclusion save, Discovery, and Batch Plan are covered by synthetic
+integration tests only; no live GUI or registration check was performed. Live
+Batch execution and archive creation are unverified because capture permission
+has not been established.
 
 Synthetic Viewer coverage is in
 `tests/integration/test_mangapark_viewer_browser.py`; Source/Catalog identity

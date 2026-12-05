@@ -1,7 +1,7 @@
 # マンガPark Free-only Site Adapter — Progress
 
 Initialized: 2026-12-05 JST  
-Status: **IN PROGRESS — Phase 05 URL Registration / GUI**
+Status: **IMPLEMENTED — Synthetic E2E PASS / Live capture NOT VERIFIED**
 
 Site key: `mangapark`  
 Implementation branch: `feat/mangapark-free`
@@ -24,8 +24,8 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 | 02 Discovery / Catalog | PASS | Unit / browser Integration 42件成功、スキップなし。独立Reviewer BLOCKING 0。実サイトの一覧照合済み |
 | 03 Viewer / Capture | PASS | Live Freeの先頭状態、対象61件成功。独立Reviewer BLOCKING 0。実サイト保存は NOT VERIFIED |
 | 04 Free-only Batch | PASS | 標準Batchのfixture検証・実サイトのCLI Discovery / Plan・独立Reviewer BLOCKING 0 |
-| 05 URL registration / GUI | IN PROGRESS | URL登録、preview/exclusion/save |
-| 06 E2E / review | NOT STARTED | 隔離E2E、独立audit、回帰、最終review |
+| 05 URL registration / GUI | PASS | URL登録・preview/exclusion/save、関連GUI、独立Reviewer BLOCKING 0 |
+| 06 E2E / review | PASS（合成・対象回帰） | 独立Testerの標準CLI E2E、GUI/登録の独立レビュー、対象回帰。実サイト保存は NOT VERIFIED |
 
 ## Baseline / handoff
 
@@ -90,3 +90,25 @@ Authority: [README.md](README.md), subordinate to AGENTS.md and repository desig
 - **Batch Plan PASS**: 同じ専用Catalogの `batch plan` はdirect 3件、quota実行候補0件、quota扱いで除外227件。既存Catalogの候補順で話IDは383638、383635、383632。実サイトではReaderへ入らず、Batch実行と保存は自作素材の検証に限定した。
 - **Batch fixture PASS**: 実装担当の選択実行はUnit 238件、Browser Integration 38件成功。Leadの別選択はCLI・Policy・runtime・URL resolver 454件、Batch/body Browser Integration 5件成功。いずれもスキップなし。標準実行で3ページのPNG、Manifest、ZIP、Catalog完了と再計画除外が整合し、Free失効、終端未確認、致命的403で誤完了・後続入場がないことを確認した。
 - **Independent review PASS**: Unit 22件、Batch/body Browser Integration 5件成功、スキップなし。対応resourceを提供しないPolicy、4 registry、期限判定、metadata優先順位、完全なZIP・Catalog更新、失敗時保持を検証した。対象Ruffと差分チェックも成功、BLOCKING 0。
+- Phase 04のレビュー済み差分を作業ブランチ上のコミット `4373da7` に保存した。
+
+## 独立TesterのCLI E2E
+
+- **Synthetic E2E PASS** (`4373da7`): networkを合成Playwright routeに限定し、標準CLI parserと `watch add` → Full Discovery → Batch Plan / Run → Incremental Discovery → 再計画を独立実行。専用Watchlist、Catalog、library、output、metricsは `output/mt06/` に隔離した。
+- Fullで3話をfree・quota・paidに分類。初回Planはfree 1件だけ。合成のFreeバッジを消すと同じCatalog候補をskipし、Reader未入場、Item pending、Artifactなし。復元後は同候補をdirectで完了。Incrementalで追加されたfree `31705:383004` だけが次回のdirect候補となり、完了済みの `31705:383001` は保持・除外された。
+- PNG全画素、3ファイルのManifest順とZIP順、ZIP CRC、Catalog ArtifactのSHA-256とサイズを照合。 `output/mt06/evidence.json`、`manifest.json`、CLIメトリクスが独立検証の証拠。権利resourceはnull、Readerに入ったのは合成無料話の成功実行1回。実サイトの保存は未実施。
+
+## Phase 05 のGUI・登録検証
+
+- 対応登録一覧にマンガParkを接続。作品URLの正規化、URLリストの同一作品重複、未対応URL、完全一覧Preview、取消時の無書き込み、除外付き保存、保存後のDiscovery / Planを合成Browser Integrationで検証した。
+- 対応resourceのないサイトを含む選択では、GUIのGrant-only操作・キュー投入を停止する。対応済みサイトの設定が一時的に欠落した場合も明示したresourceを保持し、別のresourceへの自動変更を行わない。通常のBatch / Discoveryは同じ選択で利用できる。
+- **影響範囲の回帰 PASS**: Batch / Catalog / Discovery / runtime Unit 390件、CLI / URL登録 / GUIのUnit 594件、GUI offscreen / Championcross browser Integration 86件、マンガParkのUnit / Browser Integration 82件。それぞれ失敗・スキップなし。各実行の選択範囲には一部重複がある。
+- **Independent review PASS**: GUI実行入力と登録Browser Integrationを独立実行し19件成功、スキップなし。一時的なresource欠落を挟んでも明示の設定を保持し、別resourceへのフォールバックやキュー投入がないことを確認。Phase 05のexact diffはBLOCKING 0。実装担当のGUI・登録選択実行も153件成功、スキップなし。
+- **Lint**: 変更ファイルのRuffと `git diff --check` は成功。 `ruff check src tests` の12件は着手前と同じ既存ファイルの診断。
+
+## 最終確認と未検証範囲
+
+- **独立Testerの最終GUI PASS**: offscreenでGUI実行入力全件とマンガPark登録・除外・保存ケースを再実行し、19件成功、失敗・スキップ0件。標準CLI E2Eと合わせてPhase 06の対象検証を完了した。
+- 対象回帰は共通CLI・登録・GUI実行制御・Catalog・Batchと、既存Championcrossの公開一覧／登録browser testを含む。最終ツリーのfull pytestは未実施。着手時に試した全体実行は長い一時パスでWinError 206が出たため中止し、短い専用パスで対象テストを再実行した。既存のResearch test群には変更がなく、マンガParkの実サイト調査は本記録の通常操作の観測とした。
+- 実サイトでは公開一覧3作品、セスタスの標準CLI Full / Incremental / Batch Plan、公開Free Viewerの通常ページ操作・終端観測、実装の先頭識別を確認した。日付なしの実row、ログイン差によるViewerの変種、実サイトの保存・Batch Runは **NOT VERIFIED**。
+- Webチケットの利用可能性はユーザー確認を保持する。今後の調査事項はresourceの種類、利用条件、回復、残量と消費確認、閲覧期限、アカウント差。今回の差分は分類とdirect実行のみ。

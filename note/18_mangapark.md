@@ -3,13 +3,14 @@
 ## Discovery
 
 `src/screenshot_crawler/site_adapters/mangapark/discovery.py` implements
-Phase 02 metadata Discovery and Phase 03 free-only Viewer capture for Manga
-Park. Discovery plugs into the existing `DiscoveryService`; it has no Catalog
-dependency and performs no direct Catalog writes. The Viewer opens only
-verified public Free chapters through a Work page and saves decoded displayed
-pixels. Phase 04 adds a direct-only Site Policy and connects the standard Batch
-pipeline. No phase uses tickets, coins, or paid/quota access. GUI wiring remains
-Phase 05.
+Phase 02 metadata Discovery; `adapter.py` implements Phase 03 free-only Viewer
+capture for Manga Park. Discovery plugs into the existing `DiscoveryService`;
+it has no Catalog dependency and performs no direct Catalog writes. The Viewer
+opens only verified public Free chapters through a Work page and saves decoded
+displayed pixels. Phase 04 adds a direct-only Site Policy and connects the
+standard Batch pipeline. Phase 05 uses the existing generic URL registration,
+Work editor, and GUI capability checks. No phase uses tickets, coins, or
+paid/quota access.
 
 Registration accepts only `https://manga-park.com/title/<positive-numeric-id>`
 with optional trailing slash and canonicalizes away the slash. A chapter URL
@@ -123,6 +124,38 @@ later candidates only when the same Source and pinned Viewer still prove a
 visible decoded body without an access gate; the failed chapter remains
 pending.
 
+## URL registration and GUI
+
+The existing registration resolver accepts only MangaPark Work URLs at
+`https://manga-park.com/title/<positive-numeric-id>`, optionally ending in a
+slash. It canonicalizes the slash alias. Chapter URLs alone and non-MangaPark
+hosts are blocked; registration requires a manually confirmed Work key, label,
+and Watchlist key. `registration/draft.PREVIEW_SITES` includes `mangapark`, so
+the existing Work editor can request a complete listing and save exclusions.
+Preview/cancel is read-only; confirmed registration writes the Watchlist only
+and leaves Catalog unchanged until Discovery.
+
+The shared GUI creates resource selectors only for selected sites with
+nonempty `grant_resources`. Grant-only is enabled only when every selected site
+advertises resources, and `_show_execution_preview` independently rejects
+unsupported or mixed selections before queue submission. MangaPark advertises
+no grant resources, so its Grant-only selector and action remain disabled;
+ordinary Batch and Discovery are unaffected. If a selected site's capability
+temporarily disappears, an explicit resource override is preserved and is
+restored as unsupported if it no longer matches the current resource list. No
+MangaPark-specific branch was added to the generic GUI.
+
+The offline registration Integration resolves a trailing-slash URL, rejects a
+chapter URL and foreign host, previews four synthetic rows, saves one excluded
+ID, runs Full Discovery for the remaining three rows, and confirms the standard
+Batch Plan selects only the remaining direct Free row. Preview cancellation
+and save preserve Catalog bytes; all files are isolated and fixture network
+requests are fulfilled locally or denied. Live GUI/registration was not run.
+The affected selection covering both GUI files, MangaPark browser Discovery,
+and registration Unit tests passed 153 cases with no skips (5 pytest-asyncio
+deprecation warnings); scoped Ruff passed. No full-suite run was needed for
+this GUI/registration-local phase.
+
 ## Verification and known limits
 
 The Lead's anonymous live checks on 2026-12-05 verified the layout on
@@ -145,7 +178,7 @@ Full Discovery found 230 rows and completed; Incremental observed 230 known
 rows and 0 new rows; Batch Plan selected 3 direct candidates and skipped 227
 quota candidates. No Reader was entered and no content was saved. Live Batch,
 ZIP, and archive behavior remain unverified because live capture authorization
-has not been established; GUI registration remains Phase 05.
+has not been established. Registration and GUI checks are synthetic only.
 
 Discovery tests are in `tests/unit/test_mangapark_discovery.py` and
 `tests/integration/test_mangapark_discovery_browser.py`. Viewer/Catalog

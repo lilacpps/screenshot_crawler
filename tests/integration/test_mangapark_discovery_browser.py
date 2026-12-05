@@ -5,12 +5,21 @@ import asyncio
 import pytest
 from playwright.async_api import Error as PlaywrightError
 
+from screenshot_crawler.batch.planner import BatchPlanner
 from screenshot_crawler.catalog import ArtifactInput, CatalogService, WorkInput
+from screenshot_crawler.cli import _batch_policy_registry, _discovery_registry
 from screenshot_crawler.discovery import DiscoveryAdapterRegistry
+from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError, DiscoveryService
+from screenshot_crawler.management.catalog_reader import CatalogInventoryReader
+from screenshot_crawler.registration.detail import accept_detail, detail_draft
+from screenshot_crawler.registration.draft import PREVIEW_SITES, BatchRegistrationDraft
+from screenshot_crawler.registration.resolver import UrlResolver
+from screenshot_crawler.registration.service import RegistrationService
 from screenshot_crawler.site_adapters.mangapark import MangaParkDiscoveryAdapter
 from screenshot_crawler.site_adapters.mangapark import discovery as mangapark_discovery
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistService, WatchlistTarget
+from screenshot_crawler.watchlist.work_edit import DraftBlock, validate_work_snapshot
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -618,3 +627,93 @@ async def test_oversized_dom_listing_is_rejected_before_row_serialization(
 
     with pytest.raises(DiscoveryIncompleteError, match="structure is incomplete"):
         await _records(browser_page)
+
+
+async def test_registration_preview_scope_save_discovery_and_plan_are_isolated(
+    browser_page, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(mangapark_discovery, "STABILITY_INTERVAL_MS", 0)
+    await _install_routes(browser_page, document=_document(row_count=4))
+    await _use_fixture_transport(monkeypatch)
+
+    catalog_path = tmp_path / "catalog.sqlite"
+    catalog = CatalogService(catalog_path)
+    catalog.initialize()
+    watchlist_path = tmp_path / "watchlist.yaml"
+    watchlist_path.write_text("targets: []\n", encoding="utf-8")
+    watchlist = WatchlistService(watchlist_path)
+    base, revision = watchlist.read_snapshot()
+    data = CatalogInventoryReader().read(catalog_path)
+    resolver = UrlResolver(_discovery_registry())
+
+    alias = f"{BASE}/title/{WORK_ID}/"
+    resolution = resolver.resolve(alias)
+    assert "mangapark" in PREVIEW_SITES
+    assert resolution.status == "converted"
+    assert resolution.discovery_url == f"{BASE}/title/{WORK_ID}"
+    assert resolver.resolve(f"{BASE}/chapter/383001").status == "blocked"
+    assert resolver.resolve("https://example.invalid/title/31705").status == "blocked"
+
+    batch = BatchRegistrationDraft(base, revision, resolver, catalog_snapshot=data)
+    row_id = batch.add_resolution(1, alias, resolution)
+    batch.name_work(row_id, "mangapark-custom")
+    batch.edit_candidate(
+        row_id,
+        label="Synthetic Manga Park Work",
+        key="mangapark-registration",
+    )
+    batch.confirm(row_id)
+    target, = batch.targets_for(row_id)
+
+    listing = await ListingPreviewService(_discovery_registry()).preview_complete_listing(
+        browser_page, target
+    )
+    assert listing.ready and len(listing.rows) == 4
+    request, work_draft = detail_draft(batch, row_id)
+    work_draft.set_listing(listing)
+    ids_by_position = {row.site_position: row.external_id for row in listing.rows}
+    excluded = ids_by_position[2]
+    work_draft.apply_blocks(
+        [
+            DraftBlock(target.key, None, ids_by_position[1]),
+            DraftBlock(target.key, ids_by_position[3], None),
+        ]
+    )
+    work_preview = validate_work_snapshot(work_draft, data, revision)
+    accept_detail(batch, request, work_preview, {target.key})
+    scoped_target, = batch.works[row_id].detail.members
+    assert scoped_target.work_key == "mangapark-custom"
+    assert scoped_target.url == f"{BASE}/title/{WORK_ID}"
+    assert scoped_target.discovery_scope is not None
+    assert scoped_target.discovery_scope.excluded_external_ids == (excluded,)
+
+    registration = RegistrationService(watchlist_path, catalog_path)
+    before_watchlist = watchlist_path.read_bytes()
+    before_catalog = catalog_path.read_bytes()
+    cancelled_preview = registration.preview(batch, data=data)
+    assert cancelled_preview.targets == (scoped_target,)
+    assert watchlist_path.read_bytes() == before_watchlist
+    assert catalog_path.read_bytes() == before_catalog
+    # Discarding a preview has no persistence side effect; a second preview is
+    # the explicit proposal passed to the atomic save operation.
+    save_preview = registration.preview(batch, data=data)
+    saved = registration.save(batch, save_preview)
+    assert saved.verified
+    registered_target, = watchlist.list_targets()
+    assert registered_target == scoped_target
+    assert catalog_path.read_bytes() == before_catalog
+
+    discovery = DiscoveryService(catalog, _discovery_registry(), watchlist=watchlist)
+    result = await discovery.discover(browser_page, registered_target, "full")
+    assert result.complete is True and result.observed_count == 3
+    assert catalog.find_source("mangapark", excluded) is None
+    plan = BatchPlanner(
+        catalog,
+        _batch_policy_registry(),
+        watchlist=watchlist,
+        library_dir=tmp_path / "Books",
+    ).plan(site="mangapark", selected_keys=(registered_target.key,))
+    assert [candidate.external_id for candidate in plan.candidates] == [
+        f"{WORK_ID}:383001"
+    ]
+    assert all(candidate.discovery_key == registered_target.key for candidate in plan.candidates)

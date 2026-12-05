@@ -1439,7 +1439,14 @@ supported by every selected site). Expand `サイト別` for per-site overrides;
 changes/reloads and remain active when collapsed; the toggle shows their count.
 If a reload no longer supports a chosen value, it remains visible as unsupported
 and blocks Grant-only when used, with no automatic fallback. The resolved exact
-per-site mapping is serialized and fingerprinted as before. These controls do not
+per-site mapping is serialized and fingerprinted as before. A site resource
+selector is shown only when its current `grant_resources` list is nonempty.
+Grant-only is enabled only when every selected site advertises at least one
+nonempty grant resource, and request preview repeats that capability check
+before queue submission. Missing/empty capability blocks Grant-only without
+changing the selection; an explicit per-site override survives a temporary
+capability gap and is restored as unsupported if the available list changes.
+These controls do not
 affect Discover or normal Batch. `最大件数/サイト` applies the full requested
 limit independently to every selected site (0 means unlimited); normal Batch
 counts crawl slots and Grant-only counts attempts within that site's CLI flow.
@@ -1466,6 +1473,11 @@ CLI work-deletion backup failure under a long temporary output path; the final
 browser-backed site Integration, Research and Live were not run: the change is
 limited to GUI controls and per-site worker argument transport, with no Runner,
 Site Policy, Adapter/DOM or Catalog schema changes. No live tickets were used.
+The 2026-12-06 GUI capability guard validation additionally passed 153
+affected GUI, registration, and MangaPark browser/Unit cases with no skips;
+scoped Ruff passed. It covers disabling Grant-only for missing/empty capability,
+independent preview rejection, preservation of explicit site overrides across a
+temporary capability gap, and unchanged ordinary Batch/Discovery submission.
 
 The fixed header and Jobs history use `安全停止` for the active job. The GUI calls
 `JobController.request_stop()` and the worker checks the job-specific

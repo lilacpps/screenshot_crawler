@@ -58,6 +58,22 @@ def test_normal_actions_queue_without_preview_or_confirmation(
     tmp_path, qt_app, monkeypatch, action
 ):
     window = _window(tmp_path, qt_app)
+    if action == "grant_only":
+        original = window.model.snapshot
+        assert original is not None
+        WatchlistService(original.watchlist_path).add(
+            key="piccoma-example",
+            work_key="piccoma-example",
+            site="piccoma",
+            url="https://piccoma.com/web/product/23222/episodes",
+            label="Piccoma example",
+        )
+        window.set_snapshot(InventoryService().load(
+            original.catalog_path,
+            original.watchlist_path,
+            runtime_path=window.runtime_path,
+        ))
+        window.model.set_checked_keys({"piccoma-example"})
     captured = []
     monkeypatch.setattr(window, "_start_execution", captured.append)
     monkeypatch.setattr(
@@ -77,9 +93,10 @@ def test_normal_actions_queue_without_preview_or_confirmation(
     assert len(captured) == 1
     request = captured[0]
     assert request.action == action
-    assert request.fingerprint_kind == "inputs-v1"
-    assert request.plan_fingerprint.startswith("inputs-v1:")
-    assert request.sites == ("magapoke", "mangaone")
+    expected_kind = "inputs-v2" if action == "grant_only" else "inputs-v1"
+    assert request.fingerprint_kind == expected_kind
+    assert request.plan_fingerprint.startswith(f"{expected_kind}:")
+    assert request.sites == (("piccoma",) if action == "grant_only" else ("magapoke", "mangaone"))
     window.close()
 
 
@@ -285,7 +302,18 @@ def test_common_grant_resource_inherits_with_site_overrides_and_rejects_unsuppor
     )
     assert captured[-1].allow_quota_access is True
 
-    # Reload must preserve removed overrides as unsupported, even while collapsed.
+    # A temporary capability gap must not erase the explicit site override.
+    resources = dict(snapshot.resources)
+    resources["magapoke"] = replace(resources["magapoke"], grant_resources=())
+    window.set_snapshot(replace(snapshot, resources=resources))
+    assert "magapoke" not in window._site_grant_resource_combos
+    resources["magapoke"] = replace(
+        resources["magapoke"], grant_resources=("premium_ticket", "work_ticket")
+    )
+    window.set_snapshot(replace(snapshot, resources=resources))
+    assert window._site_grant_resource_combos["magapoke"].currentData() == "premium_ticket"
+
+    # A changed capability restores the prior value as unsupported until chosen.
     resources = dict(snapshot.resources)
     resources["magapoke"] = replace(resources["magapoke"], grant_resources=("work_ticket",))
     window.set_snapshot(replace(snapshot, resources=resources))
@@ -315,6 +343,58 @@ def test_common_grant_resource_inherits_with_site_overrides_and_rejects_unsuppor
     assert captured[-1].action == "batch"
     assert captured[-1].resources_by_site == ()
     assert captured[-1].limit == 3
+    window.close()
+
+
+def test_grant_only_requires_every_selected_site_to_advertise_resources(
+    tmp_path, qt_app, monkeypatch
+):
+    window = _window(tmp_path, qt_app)
+    original = window.model.snapshot
+    assert original is not None
+    watchlist = WatchlistService(original.watchlist_path)
+    watchlist.add(
+        key="mangapark-example",
+        work_key="mangapark-custom-work",
+        site="mangapark",
+        url="https://manga-park.com/title/31705",
+        label="Synthetic Manga Park Work",
+    )
+    snapshot = InventoryService().load(
+        original.catalog_path,
+        original.watchlist_path,
+        runtime_path=window.runtime_path,
+    )
+    overview = snapshot.resources.get("mangapark")
+    assert overview is None or not overview.grant_resources
+    window.set_snapshot(snapshot)
+    captured = []
+    monkeypatch.setattr(window, "_start_execution", captured.append)
+
+    window.model.set_checked_keys({"mangapark-example"})
+    assert not window.grant_only_button.isEnabled()
+    assert not window.grant_resource_combo.isEnabled()
+    assert not window.site_resource_toggle.isEnabled()
+    assert "mangapark" not in window._site_grant_resource_combos
+    window._show_execution_preview("grant_only")
+    assert captured == []
+    assert "not supported" in window.error_label.text()
+
+    # Resource capability only gates Grant-only; ordinary actions stay available.
+    window._show_execution_preview("batch")
+    window._show_execution_preview("discover")
+    assert [request.action for request in captured] == ["batch", "discover"]
+    assert all(request.sites == ("mangapark",) for request in captured)
+
+    # A mixed selection is blocked even if the other site supports grant resources.
+    window.model.set_checked_keys({"mangapark-example", "sample-0001"})
+    assert not window.grant_only_button.isEnabled()
+    assert not window.grant_resource_combo.isEnabled()
+    window._show_execution_preview("grant_only")
+    assert [request.action for request in captured] == ["batch", "discover"]
+    window._show_execution_preview("batch")
+    assert captured[-1].action == "batch"
+    assert captured[-1].sites == ("magapoke", "mangapark")
     window.close()
 
 
