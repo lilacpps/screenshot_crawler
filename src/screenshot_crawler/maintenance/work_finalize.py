@@ -10,11 +10,11 @@ from zipfile import BadZipFile, ZipFile
 
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.catalog.job_lock import CatalogJobLock
-from screenshot_crawler.maintenance.recrawl import PREFERRED_ONLY, scan_catalog
+from screenshot_crawler.maintenance.recrawl import scan_catalog
 from screenshot_crawler.maintenance.recrawl_apply import (
     RecrawlPaths,
-    can_accept,
     decisions,
+    quality_approved,
     recrawl_history,
 )
 from screenshot_crawler.maintenance.volume_builder.export import (
@@ -251,8 +251,7 @@ def preview_finalization(
                     result = quality.get(row.source.id)
                     decision = reviewed.get(row.item.id)
                     if (
-                        result is None or not can_accept(result) or result.artifact != row.artifact
-                        or decision == "hold" or (result.classification is not PREFERRED_ONLY and decision != "accept")
+                        result is None or result.artifact != row.artifact or not quality_approved(result, decision)
                     ):
                         blockers.append(f"Source {row.source.id} の現在のZIPに品質判断が必要です")
                     else:

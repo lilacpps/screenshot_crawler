@@ -53,6 +53,7 @@ from screenshot_crawler.maintenance.recrawl_apply import (
     decisions,
     preview_archive_adoption,
     preview_recrawl,
+    quality_approved,
     recover_recrawl,
     recovery_needed,
     recrawl_history,
@@ -104,6 +105,8 @@ from screenshot_crawler.maintenance.work_finalize import (
     recover_finalization,
 )
 from screenshot_crawler.watchlist.service import WatchlistService
+
+_NON_PREFERRED = "non_preferred"
 
 
 class _Signals(QObject):
@@ -343,8 +346,12 @@ class WorkFinalizationDialog(QDialog):
         self.quality_filter.addItem("すべて")
         for classification in ArchiveClassification:
             self.quality_filter.addItem(classification.value, classification)
+            if classification is ArchiveClassification.PREFERRED_ONLY:
+                self.quality_filter.addItem("PREFERRED_ONLY 以外", _NON_PREFERRED)
         self.quality_filter.currentIndexChanged.connect(self._render_quality)
         options.addWidget(self.quality_filter)
+        self.quality_counts = QLabel()
+        options.addWidget(self.quality_counts)
         options.addStretch()
         self.quality_table = QTableWidget(0, 7)
         self.quality_table.setHorizontalHeaderLabels(
@@ -612,6 +619,7 @@ class WorkFinalizationDialog(QDialog):
         self.quality_report = None
         self.quality_rows = ()
         self.quality_table.setRowCount(0)
+        self.quality_counts.clear()
         self.quality_summary.clear()
         check = self._cancellable_check()
 
@@ -648,11 +656,22 @@ class WorkFinalizationDialog(QDialog):
     def _render_quality(self):
         if self.quality_report is None:
             return
-        classification = self.quality_filter.currentData()
-        rows = self.quality_rows = tuple(
-            row for row in self.quality_report.results
-            if classification is None or row.classification == classification
+        results = self.quality_report.results
+        preferred = self.quality_report.counts()[ArchiveClassification.PREFERRED_ONLY]
+        needs_review = sum(
+            not quality_approved(row, self.quality_decisions.get(row.item.id)) for row in results
         )
+        self.quality_counts.setText(
+            f"PREFERRED_ONLY {preferred}件 ／ それ以外 {len(results) - preferred}件 ／ 要確認 {needs_review}件"
+        )
+        classification = self.quality_filter.currentData()
+        if classification == _NON_PREFERRED:
+            rows = tuple(row for row in results if row.classification is not ArchiveClassification.PREFERRED_ONLY)
+        elif classification is not None:
+            rows = tuple(row for row in results if row.classification == classification)
+        else:
+            rows = results
+        self.quality_rows = rows
         self.quality_table.setRowCount(len(rows))
         for index, row in enumerate(rows):
             source = row.source
@@ -792,6 +811,7 @@ class WorkFinalizationDialog(QDialog):
         self.quality_report = None
         self.quality_rows = ()
         self.quality_table.setRowCount(0)
+        self.quality_counts.clear()
         self._invalidate_after_recrawl()
         self.recrawl_needs_recovery = recovery_needed(self.recrawl_paths, self.work_key)
         self.quality_summary.setPlainText("\n".join(result.details))

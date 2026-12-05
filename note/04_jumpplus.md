@@ -1,3 +1,21 @@
+## ZIP品質確認
+
+終了処理GUIと `scripts/prepare_recrawl.py --site jumpplus` の共通品質検査では、
+全ページがJPEG（.jpg / .jpeg）のZIPを `PREFERRED_ONLY` とする。PNGは取得時の
+既知の代替形式として `FALLBACK_INCLUDED` の対象となり、先頭・末尾の例外は設けない。
+成功Runのページ数、ZIP構造・CRC、Catalogとのサイズ・SHA-256照合も行う。
+形式判定は人工ZIPと手元の既存ZIPの読み取りで確認した。
+
+とんかつＤＪアゲ太郎は取得済み122件のうち、76件が `PREFERRED_ONLY`。
+取得順1〜46はサイズとSHA-256の差で `AMBIGUOUS_ARTIFACT` となるが、採用プレビュー上の形式は
+46件とも `FALLBACK_INCLUDED`（JPEGとPNGの混在またはPNGのみ）。
+46件の取得日は2026-09-25、現物ZIPの更新時刻は2026-09-27 07:19〜07:20 JST。
+2026-10-02のCatalogバックアップに残る当時のZIP名を使い、現物の各ページに旧親フォルダ名を
+付けて当時のストリーミング書き込みでメモリ上に再構築すると、全46件で記録サイズと旧SHA-256が完全一致した。
+同じ46件を `scripts/flatten_zip_archives.py` の処理で再び直下化すると、現物のSHA-256にも完全一致した。
+当時のpackagingは画像だけをZIPに入れていた（`eeeed8c` の直前）。ZIP直下化ツールは
+`7962e0d` で追加されている。対象作品へのコマンド実行ログは確認できていない。
+
 ## Forward-click timeout recovery (2026-11-23)
 
 Jump+ now waits up to 3000 ms for the existing page-forward control to become

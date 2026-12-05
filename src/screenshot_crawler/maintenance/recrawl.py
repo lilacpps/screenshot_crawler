@@ -97,6 +97,10 @@ SITE_ARCHIVE_POLICIES: dict[str, ArchivePolicy] = {
         preferred_extensions=frozenset({".jpg", ".jpeg"}),
         fallback_extensions=frozenset({".png"}),
     ),
+    "jumpplus": ArchivePolicy(
+        preferred_extensions=frozenset({".jpg", ".jpeg"}),
+        fallback_extensions=frozenset({".png"}),
+    ),
     "ebookjapan": ArchivePolicy(
         # A PNG at any position, including the cover or ending, needs recrawl.
         preferred_extensions=frozenset({".webp"}),

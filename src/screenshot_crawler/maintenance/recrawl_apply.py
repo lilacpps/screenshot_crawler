@@ -19,6 +19,7 @@ from screenshot_crawler.maintenance.recrawl import (
     BROKEN,
     CATALOG_FINGERPRINT_MISMATCH,
     MISSING,
+    PREFERRED_ONLY,
     ApplyReport,
     PrepareRecrawlError,
     ScanReport,
@@ -142,6 +143,12 @@ def can_accept(row: ScanResult) -> bool:
     return (
         row.classification not in {AMBIGUOUS_ARTIFACT, BROKEN, MISSING}
         and row.sha256 is not None and row.inspection is not None and row.inspection.page_count > 0
+    )
+
+
+def quality_approved(row: ScanResult, decision: str | None) -> bool:
+    return can_accept(row) and (
+        decision == "accept" or (row.classification is PREFERRED_ONLY and decision is None)
     )
 
 

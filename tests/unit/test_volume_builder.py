@@ -841,7 +841,7 @@ def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
 
     app = QApplication.instance() or QApplication([])
     catalog, watchlist, root, work, _, add = library
-    first, _, first_path = add(1)
+    first, _, first_path = add(1, members=(("page-0001.webp", b"preferred page"),))
     second, _, second_path = add(2)
     dialog = WorkFinalizationDialog(
         work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
@@ -859,10 +859,21 @@ def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
     dialog._scan_quality()
     wait()
     assert dialog.quality_table.rowCount() == 2
+    assert dialog.quality_counts.text() == "PREFERRED_ONLY 1件 ／ それ以外 1件 ／ 要確認 1件"
+    for option, expected in (("PREFERRED_ONLY", first), ("PREFERRED_ONLY 以外", second),
+                             ("FALLBACK_INCLUDED", second)):
+        dialog.quality_filter.setCurrentText(option)
+        assert [row.item.id for row in dialog.quality_rows] == [expected.id]
+        assert dialog.quality_table.rowCount() == 1
+    dialog.quality_filter.setCurrentText("すべて")
     dialog.quality_table.selectRow(0)
     dialog.accept_quality_button.click()
     wait()
     assert dialog.quality_decisions == {first.id: "accept"}
+    dialog.quality_table.selectRow(1)
+    dialog.accept_quality_button.click()
+    wait()
+    assert dialog.quality_counts.text() == "PREFERRED_ONLY 1件 ／ それ以外 1件 ／ 要確認 0件"
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
     dialog.quality_table.selectRow(1)
     dialog.prepare_recrawl_button.click()
@@ -870,6 +881,9 @@ def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
     assert first_path.exists() and catalog.get_item(first.id).status == "completed"
     assert not second_path.exists() and catalog.get_item(second.id).status == "pending"
     assert "再取得準備 1" in dialog.status.text()
+    dialog._scan_quality()
+    wait()
+    assert dialog.quality_counts.text() == "PREFERRED_ONLY 1件 ／ それ以外 0件 ／ 要確認 0件"
     dialog.reject()
 
 
@@ -921,6 +935,7 @@ def test_offscreen_adopts_mismatched_zip_and_finishes_work(library, monkeypatch)
     dialog.tabs.setCurrentWidget(dialog.quality_page)
     dialog._scan_quality()
     wait()
+    dialog.quality_filter.setCurrentText("PREFERRED_ONLY 以外")
     dialog.quality_table.selectRow(0)
     assert dialog.adopt_zip_button.isEnabled()
     assert not dialog.accept_quality_button.isEnabled()
@@ -942,6 +957,8 @@ def test_offscreen_adopts_mismatched_zip_and_finishes_work(library, monkeypatch)
     assert catalog.get_item(item.id) == item and catalog.get_crawl_run(run.id) == run
     assert path.read_bytes() == approved
     assert dialog.quality_decisions == {item.id: "accept"}
+    assert dialog.quality_table.rowCount() == 0
+    assert dialog.quality_counts.text() == "PREFERRED_ONLY 1件 ／ それ以外 0件 ／ 要確認 0件"
     assert "1 件を採用" in dialog.status.text()
 
     dialog.tabs.setCurrentWidget(dialog.volume_page)
