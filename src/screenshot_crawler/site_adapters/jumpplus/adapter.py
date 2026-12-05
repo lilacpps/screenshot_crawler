@@ -440,11 +440,36 @@ class JumpPlusAdapter(SiteAdapter):
                         const container = viewer?.querySelector('.image-container.js-viewer-content');
                         const areas = container ? [...container.querySelectorAll('.page-area.js-page-area')] : [];
                         const visibleIndex = areas.findIndex(visible);
-                        const frontLinkVisible = areas.some(area => {
+                        const anchoredFrontLink = areas.some(area => {
                             if (!visible(area)) return false;
                             const link = area.querySelector('a[class*="gtm-front-page"]');
                             return link ? visible(link) : false;
                         });
+                        const fullyVisible = element => {
+                            if (!visible(element)) return false;
+                            for (let node = element; node; node = node.parentElement) {
+                                const style = getComputedStyle(node);
+                                if (node.hidden || style.visibility !== 'visible' || Number(style.opacity) === 0)
+                                    return false;
+                            }
+                            const r = element.getBoundingClientRect();
+                            return r.left >= -1 && r.top >= -1 &&
+                                r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+                        };
+                        // The native opening spread can display an image-only front card
+                        // beside a dummy page, with no gtm-front-page anchor.
+                        const [dummyArea, frontArea, firstBodyArea] = areas;
+                        const dummy = dummyArea?.firstElementChild;
+                        const front = frontArea?.firstElementChild;
+                        const frontImage = front?.querySelector(':scope > .link-page-content > .link-slot > img');
+                        const imageFrontSpread = container?.classList.contains('is-spread') &&
+                            dummyArea?.matches('div.align-left') && frontArea?.matches('div.align-right') &&
+                            dummyArea.children.length === 1 && frontArea.children.length === 1 &&
+                            dummy?.matches('div.page-dummy.js-page') && dummy.children.length === 0 &&
+                            front?.matches('div.front-link-page.js-front-link-page.link-page-full') &&
+                            !front.querySelector('a,button,input,[role="button"],[onclick],canvas') &&
+                            fullyVisible(dummy) && fullyVisible(frontImage) &&
+                            firstBodyArea?.matches('p.page-area.js-page-area');
                         const visibleContentCanvas = [...(container?.querySelectorAll(
                             'canvas.page-image.js-page-image'
                         ) || [])].some(visible);
@@ -463,7 +488,7 @@ class JumpPlusAdapter(SiteAdapter):
                         return {
                             viewerVisible: visible(viewer),
                             visibleIndex,
-                            frontLinkVisible,
+                            frontLinkVisible: anchoredFrontLink || imageFrontSpread === true,
                             visibleContentCanvas,
                             forwardCount: forward.length,
                             backwardCount: backward.length,

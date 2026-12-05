@@ -1,5 +1,11 @@
 # Shonen Jump+ adapter
 
+Horizontal reader startup recognizes the confirmed image-only front spread
+with a dummy on the left and a noninteractive native front card on the right.
+With no visible body canvas, the same-episode opening controls can advance once
+and the adapter verifies the first body spread before capture. Episode
+`13932016480028731386` was live-verified through END with a 22-page ZIP.
+
 The Discovery adapter enumerates the series episode list across the observed
 range controls and bounded "more" expansion. The canonical order is
 newest-first; complete listings carry contiguous site positions independent of

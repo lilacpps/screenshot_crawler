@@ -622,7 +622,27 @@ areas remain offscreen; live verification saved 22 pages and reached `END`.
 The normal long representative `13932016480029111789` likewise saved 65 pages
 and reached `END`. These were manual shared-CDP checks, not CI dependencies.
 
-Discovery, Site Policy, and Batch remain out of scope.
+### Image-only opening spread (2026-12-05)
+
+Episode `13932016480028731386` (家庭教師ヒットマンREBORN! 第110話, item
+61360, source 61667) timed out at initialization on both Batch attempts. It
+showed a dummy page and a native `.js-front-link-page.link-page-full` image
+card in the first two spread areas, both viewer navigation controls enabled,
+and the first body canvas offscreen. The card has no `gtm-front-page` anchor.
+
+The adapter recognizes this `front_link_start` variant only with the ordered
+left dummy/right image-card structure, a following body area, a fully visible
+dummy and card image, no interactive card descendants and no visible body
+canvas. The existing same-URL and control checks, mounted body-area wait, one
+startup forward and rewind verification still apply. The offscreen body
+canvas's wider container may extend into the viewport gutter.
+
+An isolated shared-CDP direct run advanced from the opening card to the first
+body spread and reached END with 22 JPEG pages, all decodable and matching
+the ZIP entries by SHA-256. The report and ZIP are under
+`.tmp/batch-three-20261205/`. Local Chromium coverage exercises the marker,
+an ordinary card, an interactive card and a visible body canvas. Existing
+CLI, resource policy and output naming apply.
 
 ## Discovery J0 observation (2026-09-24)
 
