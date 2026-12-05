@@ -108,6 +108,24 @@ from screenshot_crawler.watchlist.service import WatchlistService
 
 _NON_PREFERRED = "non_preferred"
 
+_RENUMBER_STATES = {
+    "RENAME": "改名予定",
+    "UNCHANGED": "変更なし",
+    "EXCLUDED": "取得担当外",
+    "NO_ARTIFACT": "現役ZIPなし",
+    "NO_POSITION": "通し順未確定",
+    "MISSING": "ZIP欠損",
+    "AMBIGUOUS": "ZIPを特定できない",
+    "UNSUPPORTED": "ローカルZIPなし",
+    "COLLISION": "名前の衝突",
+    "ERROR": "要確認",
+}
+_RENUMBER_STATUS_WARNINGS = {
+    "STATUS_MISSING": "取得記録JSONがありません",
+    "STATUS_MISMATCH": "取得記録JSONとZIPの参照が一致しません",
+    "STATUS_AMBIGUOUS": "取得記録JSONが複数あります",
+}
+
 
 class _Signals(QObject):
     succeeded = Signal(object)
@@ -326,14 +344,45 @@ class WorkFinalizationDialog(QDialog):
         self.renumber_page = QWidget()
         tabs.addTab(self.renumber_page, "採番整理")
         body = QVBoxLayout(self.renumber_page)
-        self.renumber_summary = QPlainTextEdit()
-        self.renumber_summary.setReadOnly(True)
-        body.addWidget(self.renumber_summary)
         buttons = QHBoxLayout()
         body.addLayout(buttons)
         self._button(buttons, "採番プレビュー", self._preview_renumber)
-        self.apply_renumber_button = self._button(buttons, "採番を適用…", self._apply_renumber)
+        self.renumber_filter = QComboBox()
+        for label, value in (("すべて", None), ("改名予定", "RENAME"), ("要確認", "review")):
+            self.renumber_filter.addItem(label, value)
+        self.renumber_filter.currentIndexChanged.connect(self._render_renumber_table)
+        buttons.addWidget(self.renumber_filter)
         buttons.addStretch()
+        self.apply_renumber_button = self._button(buttons, "採番を適用…", self._apply_renumber)
+
+        self.renumber_overview = QLabel("「採番プレビュー」で話・巻ごとのZIP名を確認できます。")
+        self.renumber_overview.setWordWrap(True)
+        self.renumber_overview.setTextFormat(Qt.TextFormat.PlainText)
+        self.renumber_overview.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.renumber_overview.setMinimumHeight(self.renumber_overview.fontMetrics().lineSpacing() * 2)
+        body.addWidget(self.renumber_overview)
+        self.renumber_table = QTableWidget(0, 6)
+        self.renumber_table.setHorizontalHeaderLabels(
+            ["通し順", "話・巻", "現在のZIP名", "予定のZIP名", "判定", "理由"],
+        )
+        self.renumber_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.renumber_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.renumber_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.renumber_table.setWordWrap(False)
+        self.renumber_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.renumber_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.renumber_table.horizontalHeader().setStretchLastSection(True)
+        for column, width in enumerate((65, 175, 225, 225, 110)):
+            self.renumber_table.setColumnWidth(column, width)
+        self.renumber_table.verticalHeader().hide()
+        self.renumber_table.currentCellChanged.connect(self._show_renumber_row)
+        body.addWidget(self.renumber_table, 3)
+
+        self.renumber_summary = QPlainTextEdit()
+        self.renumber_summary.setReadOnly(True)
+        self.renumber_summary.setPlaceholderText("行を選択すると、ZIPのフルパスと判定理由を確認できます。")
+        self.renumber_summary.setMaximumHeight(142)
+        body.addWidget(self.renumber_summary, 1)
 
     def _quality_tab(self, tabs):
         self.quality_page = QWidget()
@@ -846,7 +895,7 @@ class WorkFinalizationDialog(QDialog):
         self.requires_reload = True
         self.acquisition_inventory = None
         self.acquisition_table.setRowCount(0)
-        self.renumber_plan = None
+        self._clear_renumber_preview()
 
     def _recrawl_recovered(self, _result):
         self._invalidate_after_recrawl()
@@ -939,8 +988,7 @@ class WorkFinalizationDialog(QDialog):
     def _preview_renumber(self):
         if self.busy:
             return
-        self.renumber_plan = None
-        self.renumber_summary.clear()
+        self._clear_renumber_preview()
         check = self._cancellable_check()
         self._start(
             lambda _progress: self.completion.renumber_preview(check=check),
@@ -949,25 +997,116 @@ class WorkFinalizationDialog(QDialog):
 
     def _render_renumber(self, plan):
         self.renumber_plan = plan
-        self.renumber_summary.setPlainText("\n".join([
-            *plan.strict_blockers,
-            *(f"{row.status}  {row.old_path or '—'} → {row.new_path or '—'}"
-              f"  {row.detail or row.status_warning or ''}" for row in plan.entries),
+        self._render_renumber_table()
+        self.status.setText("採番プレビューが完了しました。")
+
+    def _clear_renumber_preview(self):
+        self.renumber_plan = None
+        self.renumber_table.setRowCount(0)
+        self.renumber_summary.clear()
+        self.renumber_overview.setText("「採番プレビュー」で話・巻ごとのZIP名を確認できます。")
+
+    def _render_renumber_table(self):
+        plan = self.renumber_plan
+        if plan is None:
+            return
+        source_ids = {f"Source {row.source.id}": row.source.id for row in plan.entries}
+        blockers_by_source = {}
+        work_blockers = []
+        for blocker in plan.strict_blockers:
+            source, _, reason = blocker.partition(": ")
+            if source in source_ids:
+                blockers_by_source.setdefault(source_ids[source], []).append(reason)
+            else:
+                work_blockers.append(blocker)
+
+        table = self.renumber_table
+        table.setRowCount(0)
+        selection = self.renumber_filter.currentData()
+        counts = plan.summary()
+        needs_review = 0
+        unresolved = bool(work_blockers)
+        entries = sorted(plan.entries, key=lambda row: (
+            row.archive_position is None, row.archive_position or 0, row.source.id,
+        ))
+        for row in entries:
+            row_blockers = blockers_by_source.get(row.source.id, [])
+            state = _RENUMBER_STATES.get(row.status, row.status)
+            no_rename = row.status in {"UNCHANGED", "EXCLUDED"} or (
+                row.status == "NO_ARTIFACT" and row.item.status != "completed"
+            )
+            review = bool(
+                (row.status != "RENAME" and not no_rename)
+                or ((row.status != "UNCHANGED" or counts["rename"]) and (row_blockers or row.status_warning))
+            )
+            needs_review += review
+            unresolved |= review and not no_rename
+            if (selection == "RENAME" and row.status != "RENAME") or (selection == "review" and not review):
+                continue
+            label = row.item.order_label or row.item.item_title or f"Item {row.item.id}"
+            warning = _RENUMBER_STATUS_WARNINGS.get(row.status_warning, row.status_warning)
+            if row.detail and row.detail.startswith("Catalog Artifact SHA-256/byte_size"):
+                reason = "ZIPがCatalogと不一致。「品質確認・再取得準備」で確認してください。"
+            else:
+                reason = row.detail or warning or (row_blockers[0] if row_blockers else "")
+            values = (
+                f"{row.archive_position:03d}" if row.archive_position is not None else "—",
+                label,
+                row.old_path.name if row.old_path else "—",
+                row.new_path.name if row.new_path else "—",
+                state,
+                "" if row.status == "UNCHANGED" and not counts["rename"] else reason,
+            )
+            index = table.rowCount()
+            table.insertRow(index)
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setToolTip(value)
+                table.setItem(index, column, cell)
+            details = [
+                f"{label} · {row.source.site} / Source {row.source.id}",
+                f"現在のZIP  {row.old_path or '—'}",
+                f"予定のZIP  {row.new_path or '—'}",
+                *dict.fromkeys(value for value in (reason, row.detail, warning, *row_blockers) if value),
+            ]
+            table.item(index, 0).setData(Qt.ItemDataRole.UserRole, "\n".join(details))
+
+        if counts["rename"]:
+            guidance = (
+                "適用する前に要確認の行と作品全体の理由を確認してください。"
+                if plan.strict_blockers else "予定名を確認して「採番を適用…」を押してください。"
+            )
+        elif unresolved:
+            guidance = "適用できる改名はありません。要確認の行の理由を確認してください。"
+        else:
+            guidance = "改名対象はありません。採番の適用は不要です。"
+        self.renumber_overview.setText("\n".join([
+            guidance,
+            f"改名予定 {counts['rename']}件 ／ 変更なし {counts['unchanged']}件 ／ 要確認 {needs_review}件",
+            *work_blockers,
         ]))
-        self.status.setText(f"採番対象 {len(plan.executable_entries)} 件")
+        if table.rowCount():
+            table.setCurrentCell(0, 0)
+        else:
+            self.renumber_summary.setPlainText("現在の絞り込みに該当する行はありません。")
+
+    def _show_renumber_row(self, row):
+        cell = self.renumber_table.item(row, 0) if row >= 0 else None
+        detail = cell.data(Qt.ItemDataRole.UserRole) if cell is not None else None
+        self.renumber_summary.setPlainText(detail or "")
 
     def _apply_renumber(self):
         plan = self.renumber_plan
         if self.busy or plan is None or not plan.executable_entries or plan.strict_blockers:
             return
         confirmed = QMessageBox.question(
-            self, "採番整理", f"表示した {len(plan.executable_entries)} 件の名前を変更しますか？",
+            self, "採番整理", f"この作品の改名予定 {len(plan.executable_entries)} 件を適用しますか？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if confirmed != QMessageBox.StandardButton.Yes:
             return
-        self.renumber_plan = None
+        self._clear_renumber_preview()
         self._start(
             lambda _progress: self.completion.renumber(plan),
             self._renumber_finished, "採番を適用中…",
@@ -982,8 +1121,12 @@ class WorkFinalizationDialog(QDialog):
             *result.recovery_details,
         ]))
         if result.error:
+            self.renumber_overview.setText("採番を適用できませんでした。詳細を確認してください。")
             self.status.setText(result.error)
             return
+        self.renumber_overview.setText(
+            f"ZIP {result.renamed} 件の採番を適用しました。再確認するには「採番プレビュー」を押してください。"
+        )
 
         def reloaded(value):
             previous = self.inventory

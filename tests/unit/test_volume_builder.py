@@ -802,6 +802,10 @@ def test_offscreen_manual_plan_workflow(library, monkeypatch):
     wait(dialog)
     assert dialog.renumber_plan.work_key == work.work_key
     assert not dialog.apply_renumber_button.isEnabled()
+    assert dialog.renumber_table.rowCount() == 2
+    assert dialog.renumber_table.item(0, 0).text() == "001"
+    assert dialog.renumber_table.item(0, 4).text() == "変更なし"
+    assert "採番の適用は不要" in dialog.renumber_overview.text()
     dialog.table.selectRow(0)
     dialog.number.setValue(3)
     dialog.start_button.click()
@@ -828,6 +832,81 @@ def test_offscreen_manual_plan_workflow(library, monkeypatch):
     wait(reopened)
     assert (out / "漫画" / "Same Title" / "Same Title-第03巻-Writer.zip").is_file()
     reopened.reject()
+
+
+def test_offscreen_renumber_shows_work_order_and_blocking_reasons(library, monkeypatch):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    catalog, watchlist, root, work, configure, add = library
+    configure(("volumes", "bookwalker", 1), ("chapters", "mangaone", 2))
+    _, _, changed = add(2, ordinal=3)
+    _, _, book = add(1, key="volumes", site="bookwalker", kind="book", label="第1巻", ordinal=1)
+    chapter, _, planned = add(1, ordinal=2)
+    original = planned.rename(planned.with_name("older-name.zip"))
+    artifact = next(artifact for _, artifact in catalog.read_work_archive_artifacts(work.work_key)
+                    if artifact.item_id == chapter.id)
+    catalog.update_artifact_locators({artifact.id: (artifact.locator, original.as_posix())})
+    original_pages = changed.read_bytes()
+    with ZipFile(changed, "w") as zipped:
+        zipped.writestr("page-0001.png", b"different page")
+    observed = [original, book, changed, catalog.path, watchlist]
+    before = [path.read_bytes() for path in observed]
+
+    dialog = WorkFinalizationDialog(
+        work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
+        library_root=root, management_root=root.parent / "management",
+    )
+
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    wait()
+    dialog.tabs.setCurrentWidget(dialog.renumber_page)
+    dialog._preview_renumber()
+    wait()
+    table = dialog.renumber_table
+
+    def rows(column):
+        return [table.item(index, column).text() for index in range(table.rowCount())]
+
+    assert rows(0) == ["001", "002", "003"]
+    assert rows(1) == ["第1巻", "第1話", "第2話"]
+    assert rows(2) == [book.name, original.name, changed.name]
+    assert rows(3) == [book.name, planned.name, changed.name]
+    assert rows(4) == ["変更なし", "改名予定", "要確認"]
+    assert "取得記録JSON" in table.item(0, 5).text()
+    assert "品質確認・再取得準備" in table.item(2, 5).text()
+    assert not dialog.apply_renumber_button.isEnabled()
+    assert "改名予定 1件" in dialog.renumber_overview.text()
+    dialog.renumber_filter.setCurrentText("改名予定")
+    assert rows(1) == ["第1話"]
+    assert str(original) in dialog.renumber_summary.toPlainText()
+    assert str(planned) in dialog.renumber_summary.toPlainText()
+    dialog.renumber_filter.setCurrentText("要確認")
+    assert rows(1) == ["第1巻", "第1話", "第2話"]
+    assert [path.read_bytes() for path in observed] == before
+    assert not planned.exists()
+
+    original.rename(planned)
+    catalog.update_artifact_locators({artifact.id: (original.as_posix(), planned.as_posix())})
+    changed.write_bytes(original_pages)
+    dialog._preview_renumber()
+    wait()
+    assert table.rowCount() == 0
+    assert "変更なし 3件 ／ 要確認 0件" in dialog.renumber_overview.text()
+    assert "採番の適用は不要" in dialog.renumber_overview.text()
+    dialog.reject()
 
 
 def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):

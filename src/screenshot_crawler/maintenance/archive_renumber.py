@@ -72,6 +72,7 @@ class RenumberEntry:
     zip_final_attempted: bool = False
     status_stage1_attempted: bool = False
     status_final_attempted: bool = False
+    archive_position: int | None = None
 
 
 @dataclass(slots=True)
@@ -385,6 +386,7 @@ def build_archive_renumber_plan(
                 )
             )
             continue
+        archive_position = strict_positions_by_source.get(source.id, source.display_position)
         entry = _preflight_source(
             catalog,
             work=work,
@@ -392,9 +394,7 @@ def build_archive_renumber_plan(
             source=source,
             status_dir=status_root,
             collision_source_ids_for_site=collision_ids_by_site.get(source.site, set()),
-            archive_position=strict_positions_by_source.get(
-                source.id, source.display_position
-            ),
+            archive_position=archive_position,
             strict=work.work_key in strict_work_keys,
         )
         if work.work_key in strict_work_keys and not source.acquisition_enabled:
@@ -408,6 +408,8 @@ def build_archive_renumber_plan(
                 old_path=entry.old_path,
                 detail="Source is outside acquisition scope; existing ZIP is preserved",
             )
+        else:
+            entry.archive_position = archive_position
         entries.append(entry)
 
     all_archive_references = catalog.read_all_archive_references() if strict_work_keys else ()
@@ -549,6 +551,7 @@ def _archive_renumber_plan_revision(plan: ArchiveRenumberPlan) -> str:
                 entry.source.external_id,
                 entry.source.acquisition_enabled,
                 entry.source.display_position,
+                entry.archive_position,
                 entry.status,
                 entry.status_warning,
                 entry.artifact.id if entry.artifact else None,
@@ -810,6 +813,20 @@ def _preflight_source(
             detail="Artifact.locator is not a file",
         )
 
+    disambiguator = (
+        f"{source.site}-{source.external_id}"
+        if source.id in collision_source_ids_for_site
+        else None
+    )
+    stem = catalog_archive_stem(
+        work,
+        item,
+        source,
+        artifact_disambiguator=disambiguator,
+        archive_position=archive_position,
+    )
+    new_path = old_path.parent / f"{stem}.zip"
+
     if strict:
         actual_sha256, actual_byte_size = _hash_file(old_path)
         if (
@@ -826,6 +843,7 @@ def _preflight_source(
                 run=run,
                 artifact=artifact,
                 old_path=old_path,
+                new_path=new_path,
                 detail=(
                     "Catalog Artifact SHA-256/byte_size does not match the current ZIP; "
                     "repair the source data before renumbering"
@@ -834,19 +852,6 @@ def _preflight_source(
                 expected_byte_size=artifact.byte_size,
             )
 
-    disambiguator = (
-        f"{source.site}-{source.external_id}"
-        if source.id in collision_source_ids_for_site
-        else None
-    )
-    stem = catalog_archive_stem(
-        work,
-        item,
-        source,
-        artifact_disambiguator=disambiguator,
-        archive_position=archive_position,
-    )
-    new_path = old_path.parent / f"{stem}.zip"
     entry = RenumberEntry(
         work=work,
         item=item,
