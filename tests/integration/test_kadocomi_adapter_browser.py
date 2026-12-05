@@ -58,6 +58,8 @@ DECEMBER_SHORT_AND_PR_LAYOUTS = {
     "paired_short_with_recommendation": (2, 1, ()),
     "paired_short_double_end": (2, 1, ()),
     "direct_first_single_page_double_end": (1, 1, ()),
+    "beginning_end_pr_pair_end_bridge": (14, 10, (8, 9)),
+    "content_first_final_pr_pair_double_end": (2, 3, (1, 2)),
 }
 
 
@@ -145,7 +147,7 @@ def _reader_html(
     if bridge_recommendation or reader_layout == "direct_first_pr_end_single_page":
         reader_layout = "direct_first_pr_end"
     beginning_secondary_end = reader_layout in {
-        "beginning_end_final_pr_bridge", "beginning_end_pr_pair_bridge",
+        "beginning_end_final_pr_bridge", "beginning_end_pr_pair_bridge", "beginning_end_pr_pair_end_bridge",
     }
     single_pr_pair_bridge = reader_layout in {
         "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
@@ -154,7 +156,23 @@ def _reader_html(
         "direct_first_two_pr_pairs", "direct_first_final_pr_two_bridges",
         "paired_first_final_pr_two_bridges", "paired_first_final_pr_two_bridges_with_recommendation",
     }
-    if two_pr_bridges:
+    if reader_layout == "content_first_final_pr_pair_double_end":
+        pages = [
+            {"images": [0], "end_numbers": ["1"]},
+            {"images": [1], "pr_numbers": ["2"]},
+            {"images": [], "pr_numbers": ["1", "2"]},
+            {"images": [], "end_numbers": ["1", "2"]},
+            {"images": [], "end_numbers": ["1", "2"]},
+        ]
+        if final_pr_fault == "first_end_missing":
+            pages[0]["end_numbers"] = []
+        elif final_pr_fault == "wrong_number":
+            pages[2]["pr_numbers"] = ["2", "1"]
+        elif final_pr_fault == "content_at_bridge":
+            pages[2]["images"] = [0]
+        elif final_pr_fault == "wrong_end":
+            pages[-1]["end_numbers"] = ["1"]
+    elif two_pr_bridges:
         direct = reader_layout.startswith("direct_first_")
         final_pr = reader_layout != "direct_first_two_pr_pairs"
         pages = [{"images": [0]}] if direct else []
@@ -239,7 +257,7 @@ def _reader_html(
         "direct_first_final_pr_bridge_secondary_end", "content_first_final_pr_bridge",
         "content_first_final_pr_bridge_no_recommendation", "beginning_end_final_pr_bridge",
         "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
-        "content_first_pr_pair_end_bridge",
+        "content_first_pr_pair_end_bridge", "beginning_end_pr_pair_end_bridge",
         "direct_first_pr_pair_bridge", "direct_first_pr_pair_bridge_single",
         "direct_first_pr_pair_bridge_with_recommendation", "paired_first_pr_pair_bridge",
     }:
@@ -1233,6 +1251,17 @@ async def test_kadocomi_native_capture_requires_source_mapping_and_stable_full_f
         }"""
     )
     assert draw_reference == {"sourceIsImage": True, "hasImageReference": False}
+    if fault is None:
+        await browser_page.evaluate("""() => {
+          const getContext = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = function(...args) {
+            const context = Reflect.apply(getContext, this, args);
+            if (!this.isConnected && args[0] === '2d') {
+              window.__scratchContextAttributes = context.getContextAttributes();
+            }
+            return context;
+          };
+        }""")
     raw = await browser_page.evaluate(
         NATIVE_CAPTURE_SCRIPT,
         {
@@ -1247,6 +1276,10 @@ async def test_kadocomi_native_capture_requires_source_mapping_and_stable_full_f
         assert raw["ok"] is True
         assert base64.b64decode(raw["captures"][0]["data"]) == original
         assert raw["captures"][0]["mimeType"] == "image/webp"
+        if fault is None:
+            assert await browser_page.evaluate("window.__scratchContextAttributes") == await browser_page.evaluate(
+                "window.__testContext.getContextAttributes()"
+            )
     else:
         assert raw["ok"] is False
         assert raw["reason"] in {
@@ -1468,6 +1501,12 @@ async def test_kadocomi_runner_captures_right_to_left_spread_and_requires_explic
         assert key_indexes == () or await browser_page.evaluate("window.__sequenceKeyCounts") == {
             str(index): 1 for index in key_indexes
         }
+        if reader_layout == "beginning_end_pr_pair_end_bridge":
+            assert await browser_page.evaluate("window.__beginningKeyCount") == 1
+            assert final_snapshot["secondaryEndMarkerSlideIndexes"] == [0]
+            assert final_snapshot["markerSlideIndexes"] == [9, 10, 10]
+        elif reader_layout == "content_first_final_pr_pair_double_end":
+            assert final_snapshot["markerSlideIndexes"] == [0, 3, 3, 4, 4]
         if reader_layout == "direct_first_single_page_double_end":
             assert adapter._reader_layout == "direct_first_double_end"
             assert final_snapshot["markerSlideIndexes"] == [1, 1, 2, 2]
@@ -2556,6 +2595,14 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
             "content_at_bridge", "wrong_end", "secondary_extra", "extra_slide",
             "first_none", "first_skip", "second_none", "second_skip",
         )],
+        *[f"sequence_beginning_end_pr_pair_end_bridge_{fault}" for fault in (
+            "entry_missing_marker", "entry_outside_root", "entry_skip", "wrong_owner",
+            "content_at_bridge", "first_skip", "second_none",
+        )],
+        *[f"sequence_content_first_final_pr_pair_double_end_{fault}" for fault in (
+            "first_end_missing", "wrong_number", "content_at_bridge", "wrong_end",
+            "first_skip", "second_skip",
+        )],
         *[f"direct_mixed_{fault}" for fault in (
             "missing_root", "duplicate_root", "entry_none", "entry_skip", "missing_marker",
             "wrong_number", "content_at_end", "extra_after_end", "none", "skip", "unexpected_pr", "async_pr",
@@ -2915,10 +2962,12 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
         "sequence_direct_first_final_pr_bridge_secondary_end_", "sequence_content_first_final_pr_bridge_",
         "sequence_beginning_end_final_pr_bridge_", "sequence_content_first_pr_pair_bridge_",
         "sequence_beginning_end_pr_pair_bridge_", "sequence_content_first_pr_pair_end_bridge_",
+        "sequence_beginning_end_pr_pair_end_bridge_", "sequence_content_first_final_pr_pair_double_end_",
     )) and suffix in {"first_skip", "second_skip"}:
         assert set((await browser_page.evaluate("window.__sequenceKeyCounts")).values()) == {1}
     if failure.startswith((
         "sequence_beginning_end_final_pr_bridge_entry_", "sequence_beginning_end_pr_pair_bridge_entry_",
+        "sequence_beginning_end_pr_pair_end_bridge_entry_",
     )):
         keys = await browser_page.evaluate("window.__beginningKeyCount || 0")
         assert keys == int(suffix in {"entry_none", "entry_skip"})

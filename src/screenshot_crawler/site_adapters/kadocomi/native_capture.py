@@ -414,7 +414,7 @@ NATIVE_CAPTURE_SCRIPT = r"""async args => {
   });
   for (const [index, canvas] of canvases.entries()) {
     const slot = currentSlots[index];
-    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    const ctx = canvas.getContext('2d');
     const record = state.draws.get(canvas);
     const draw = record && record.last;
     if (!ctx || !draw || draw.sourceTag !== 'IMG' || !draw.sourceIsImage || !draw.complete)
@@ -446,7 +446,8 @@ NATIVE_CAPTURE_SCRIPT = r"""async args => {
       if (bitmap.width !== width || bitmap.height !== height) return fail('decoded_dimensions_mismatch');
       const scratch = document.createElement('canvas');
       scratch.width = width; scratch.height = height;
-      const scratchContext = scratch.getContext('2d', {willReadFrequently: true});
+      // A different raster path can round lossy WebP colors differently.
+      const scratchContext = scratch.getContext('2d', ctx.getContextAttributes());
       if (!scratchContext) return fail('scratch_context_missing');
       scratchContext.drawImage(bitmap, 0, 0);
       sourcePixels = scratchContext.getImageData(0, 0, width, height).data;

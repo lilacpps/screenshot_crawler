@@ -655,6 +655,20 @@ After `UnknownPageStateError`, normal Batch can verify the exact episode URL,
 visible body canvas, and absence of dialogs through a read-only check. It closes
 the Page, records the failed Item, and advances to the next candidate.
 
+## 第59話（後編）と2ページ告知の終了判定（2026-12-06）
+
+第59話（後編）は、空の開始スライド内に番号なしの secondary END があり、
+本文の見開きに続いて、空の PR n=1/n=2、空の PR n=1・main END n=2、
+main END n=1/n=2 の順に並ぶ。開始から最初の見開きへ1回進み、
+全本文を保存してから2枚のPRスライドを順番に通過する。
+
+2ページの告知は、main END n=1 と同居する冒頭の本文1ページ、
+PR n=2 と同居する末尾の本文1ページ、空の PR n=1/n=2、
+連続する2枚の main END n=1/n=2 で構成される。本文2ページを保存し、
+最初の空の main END ペアで完了する。両構成でマーカーの位置と所有関係、
+スライド上の本文数、ページ送り先を検証する。WebPの全RGBA画素の照合には表示canvasと同じ
+2Dコンテキスト属性を使う。対象と検証結果は `note/12_kadocomi.md` に記録する。
+
 ## Operational validation
 
 Use only a dedicated Watchlist and Catalog beneath ignored `work/kadocomi/`; never point at the normal user Catalog/output. Real-site browser access uses the existing shared Crawler Chrome through CDP and Playwright. The adapter does not launch Chrome or select a profile. Do not log in, buy, consume tickets/coins/points, access rental/purchased content, or bypass gates.

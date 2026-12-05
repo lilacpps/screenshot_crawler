@@ -80,13 +80,18 @@ _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT = "direct_first_two_pr_pairs"
 _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "direct_first_final_pr_two_bridges"
 _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "paired_first_final_pr_two_bridges"
 _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT = "content_first_pr_pair_end_bridge"
+_BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT = "beginning_end_pr_pair_end_bridge"
+_CONTENT_FIRST_FINAL_PR_PAIR_DOUBLE_END_LAYOUT = "content_first_final_pr_pair_double_end"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT = "direct_first_final_pr_bridge_secondary_end"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "direct_first_final_pr_bridge"
 _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "content_first_final_pr_bridge"
 _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT = "beginning_end_final_pr_bridge"
 _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT = "content_first_pr_pair_bridge"
 _BEGINNING_END_PR_PAIR_BRIDGE_LAYOUT = "beginning_end_pr_pair_bridge"
-_BEGINNING_END_LAYOUTS = {_BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_BRIDGE_LAYOUT}
+_BEGINNING_END_LAYOUTS = {
+    _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_BRIDGE_LAYOUT,
+    _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT,
+}
 _EMPTY_BEGINNING_LAYOUTS = {
     _BEGINNING_PR_PAIRED_LAYOUT, _BEGINNING_PR_MIXED_FINAL_LAYOUT, _BEGINNING_PR_FINAL_PR_LAYOUT,
     *_BEGINNING_END_LAYOUTS,
@@ -98,7 +103,7 @@ _SINGLE_BRIDGE_FINAL_PR_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
     _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
-    _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT,
+    _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT, _CONTENT_FIRST_FINAL_PR_PAIR_DOUBLE_END_LAYOUT,
 }
 _PR_SEQUENCE_FINAL_LAYOUTS = {*_SINGLE_BRIDGE_FINAL_PR_LAYOUTS, *_TWO_BRIDGE_FINAL_PR_LAYOUTS}
 _SINGLE_PR_BRIDGE_LAYOUTS = {
@@ -106,7 +111,8 @@ _SINGLE_PR_BRIDGE_LAYOUTS = {
 }
 _TWO_PR_BRIDGE_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT,
-    _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT, _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
+    _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
     *_TWO_BRIDGE_FINAL_PR_LAYOUTS,
 }
 _PR_SEQUENCE_LAYOUTS = {*_SINGLE_PR_BRIDGE_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS}
@@ -1375,6 +1381,30 @@ class KadocomiAdapter(SiteAdapter):
             expected_prs = [("1", end_index - 1), ("2", end_index - 1)]
         elif (
             len(pr_markers) == 3 and snapshot.get("directFirstContent") is False
+            and marker_count == 5 and marker_numbers == ["1", "1", "2", "1", "2"]
+            and marker_indexes == [0, 3, 3, 4, 4] and len(rows) == 5
+        ):
+            # Two wrapped body singletons, an empty PR pair, and two paired ENDs.
+            layout = _CONTENT_FIRST_FINAL_PR_PAIR_DOUBLE_END_LAYOUT
+            end_index = 3
+            expected_main_markers = [("1", 0), ("1", 3), ("2", 3), ("1", 4), ("2", 4)]
+            expected_secondary_indexes = []
+            expected_prs = [("2", 1), ("1", 2), ("2", 2)]
+        elif (
+            len(pr_markers) == 3 and snapshot.get("directFirstContent") is False
+            and marker_count == 3 and marker_numbers == ["2", "1", "2"]
+            and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2]
+            and marker_indexes[1] >= 4 and len(rows) == marker_indexes[1] + 1
+            and snapshot.get("secondaryEndMarkerSlideIndexes") == [0]
+        ):
+            # An empty beginning precedes paired content and both empty PR slides.
+            layout = _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT
+            end_index = marker_indexes[1]
+            expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = [0]
+            expected_prs = [("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1)]
+        elif (
+            len(pr_markers) == 3 and snapshot.get("directFirstContent") is False
             and marker_count == 4 and marker_numbers == ["1", "2", "1", "2"]
             and marker_indexes[0] == 0
             and marker_indexes[1] + 1 == marker_indexes[2] == marker_indexes[3]
@@ -2113,12 +2143,19 @@ class KadocomiAdapter(SiteAdapter):
                 )
                 and (not has_recommendation or not slide_slots[end_index + 1])
             )
-        if self._reader_layout == _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT:
+        if self._reader_layout in {_BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT}:
             return (
                 indexes == [end_index - 1, end_index, end_index]
                 and numbers == ["2", "1", "2"]
                 and snapshot.get("secondaryEndMarkerSlideIndexes") == [0]
                 and len(slide_slots) == end_index + 1
+            )
+        if self._reader_layout == _CONTENT_FIRST_FINAL_PR_PAIR_DOUBLE_END_LAYOUT:
+            return (
+                indexes == [0, end_index, end_index, end_index + 1, end_index + 1]
+                and numbers == ["1", "1", "2", "1", "2"]
+                and len(slide_slots) == end_index + 2
+                and not slide_slots[end_index + 1]
             )
         if self._reader_layout == _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT:
             return (

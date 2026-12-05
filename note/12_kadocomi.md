@@ -1,3 +1,30 @@
+## 第59話（後編）とコミックス告知の終了判定（2026-12-06）
+
+通常Batchの診断 `36253`（Item 62199 / Source 62506）と `36251`
+（Item 62197 / Source 62504）は、本文保存前に `UnknownPageStateError` で停止した。
+
+- `KC_0027790007400021_E` は、空の開始スライド内の番号なし secondary END、
+  本文7見開き、空の PR n=1/n=2、空の PR n=1・main END n=2、
+  空の main END n=1/n=2 の順。開始マーカーを検証して最初の見開きへ進み、
+  本文14ページを保存後、安定した2枚の空のPRスライドを1回ずつ進む。
+- `KC_0027790007700011_E` は、main END n=1 を伴う本文1ページ、
+  PR n=2 を伴う本文1ページ、空の PR n=1/n=2、空の main END ペア2枚の順。
+  冒頭の main END と末尾のPRを含めて検証し、本文2ページを保存した後、
+  最初の空の main END ペアで完了する。
+
+比較用canvasは表示中のcanvasと同じ2Dコンテキスト属性で作る。告知の
+2ページ目では `willReadFrequently: true` を強制した比較で一部RGB値に1段階の差があり、
+表示canvasと同じ属性での比較では全RGBA画素が一致した。元のWebPバイト列を保存する条件は、
+紐付け・全画素の完全一致・比較前後の安定性。マーカーやページ送り先が不正な場合は停止する。
+
+既存の `crawl --site kadocomi --access-strategy direct` で検証できる。
+共有Crawler ChromeのCDPに接続し、検証用の匿名コンテキストと隔離出力先で
+対象の2話をdirect crawlした。両方が `end` で完了し、本文WebPのページ数（14・2）、
+ZIP CRC、全画像のデコード、完了ステータスを確認した。通常BatchのCatalog更新は
+ローカルChromiumの合成fixtureで確認した。初回検証で進んだ告知の読書位置は、
+通常のビューアー操作で先頭へ戻し、再度開いて先頭から始まることを確認した。
+関連Unit 8件とChromium Integration 109件が成功し、skipは0件。
+
 ## Common Batch retry boundary (2026-11-22)
 
 Normal CLI/GUI Batch can retry an eligible acquisition timeout once on a fresh
@@ -176,6 +203,12 @@ Use the same isolated Catalog, Watchlist and library paths under COPY_ROOT:
 The scope-sync apply example can also follow a successful opt-in native-history
 Full Discovery for scoped or archive-ordered Kadocomi work. Batch plan remains
 read-only; use the same copy paths for any separately authorized execution.
+
+The existing Work `sukima` had 55 completed ZIPs and no saved display positions.
+Native-history Full Discovery with `archive_order: 1` on an isolated copy supplied
+positions 1–55 for all 55 existing Sources. Renumber updated the copied ZIP names
+and Catalog locators with all status JSON files absent. All 55 inputs became ready
+for volume compilation. The operational Catalog, Watchlist and ZIPs were read only.
 
 ## Status (2026-10-22)
 
