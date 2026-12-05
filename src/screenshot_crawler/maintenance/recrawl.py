@@ -25,7 +25,7 @@ from screenshot_crawler.maintenance.volume_builder.inventory import (
     file_state,
     path_key,
 )
-from screenshot_crawler.maintenance.volume_builder.packaging import archive_hash
+from screenshot_crawler.maintenance.volume_builder.packaging import archive_hash, page_members
 from screenshot_crawler.watchlist.fingerprints import (
     target_scope_fingerprint,
     work_definition_fingerprint,
@@ -54,6 +54,7 @@ UNEXPECTED_FORMAT = ArchiveClassification.UNEXPECTED_FORMAT
 BROKEN = ArchiveClassification.BROKEN
 MISSING = ArchiveClassification.MISSING
 AMBIGUOUS_ARTIFACT = ArchiveClassification.AMBIGUOUS_ARTIFACT
+CATALOG_FINGERPRINT_MISMATCH = "archive size or SHA-256 conflicts with Catalog"
 
 
 def _normalize_extension(value: str) -> str:
@@ -177,6 +178,7 @@ class ScanResult:
     sha256: str | None = None
     scope_revision: str = ""
     policy_revision: str = ""
+    mismatched_file_state: tuple[int, int, int] | None = None
 
     @property
     def archive_locator(self) -> str | None:
@@ -434,7 +436,7 @@ def _policy_revision(policy: ArchivePolicy | None) -> str:
 
 def _inspect_candidate(
     result: ScanResult, aliases: dict[str, list[int]], library: Path | None,
-    *, check: Callable[[], None] | None,
+    *, check: Callable[[], None] | None, inspect_mismatches: bool,
 ) -> ScanResult:
     artifact, run, source = result.artifact, result.run, result.source
     assert artifact is not None and run is not None and source is not None
@@ -458,13 +460,20 @@ def _inspect_candidate(
         if artifact.state != "present":
             raise ValueError("a missing Artifact unexpectedly has a file")
         sha = archive_hash(archive, check or (lambda: None))
-        if fact[0] != artifact.byte_size or sha != artifact.sha256.lower():
-            return replace(result, sha256=sha, reason="archive size or SHA-256 conflicts with Catalog")
+        mismatch = fact[0] != artifact.byte_size or sha != artifact.sha256.lower()
+        if mismatch and not inspect_mismatches:
+            return replace(result, sha256=sha, reason=CATALOG_FINGERPRINT_MISMATCH)
         policy = SITE_ARCHIVE_POLICIES.get(source.site)
         inspection = (
             inspect_archive(archive, policy) if check is None
             else inspect_archive(archive, policy, check=check)
         )
+        if mismatch and inspection.classification not in {BROKEN, MISSING}:
+            try:
+                with zipfile.ZipFile(archive) as zipped:
+                    page_members(zipped, archive, inspection.page_count)
+            except (zipfile.BadZipFile, OSError, ValueError) as exc:
+                inspection = replace(inspection, classification=BROKEN, reason=str(exc))
         if file_state(archive) != fact:
             raise ValueError("archive changed during inspection")
     except FileNotFoundError:
@@ -477,6 +486,11 @@ def _inspect_candidate(
         not inspection.page_count or run.page_count != inspection.page_count
     ):
         inspection = replace(inspection, classification=BROKEN, reason="ZIP page count conflicts with run")
+    if mismatch:
+        return replace(
+            result, sha256=sha, reason=CATALOG_FINGERPRINT_MISMATCH,
+            inspection=inspection, mismatched_file_state=fact,
+        )
     return replace(
         result, classification=inspection.classification, reason=inspection.reason,
         sha256=sha, inspection=inspection,
@@ -494,6 +508,7 @@ def scan_catalog(
     watchlist: WatchlistService | None = None,
     library_dir: str | Path | None = None,
     check: Callable[[], None] | None = None,
+    inspect_mismatches: bool = False,
 ) -> ScanReport:
     """Inspect current acquisition ZIPs using read-only Catalog snapshots."""
     for label, selector in (("site", site), ("work", work), ("work-key", work_key)):
@@ -552,10 +567,11 @@ def scan_catalog(
 
     aliases: dict[str, list[int]] = {}
     external_items: set[int] = set()
-    for artifact in catalog.read_all_archive_references() if selected else ():
+    references = catalog.read_all_archive_references(include_other_formats=inspect_mismatches) if selected else ()
+    for artifact in references:
         if artifact.storage_backend == "filesystem" and artifact.locator:
             aliases.setdefault(path_key(Path(artifact.locator)), []).append(artifact.id)
-        if artifact.state == "present" and (
+        if artifact.kind == "archive" and artifact.format == "zip" and artifact.state == "present" and (
             artifact.crawl_run_id is None or artifact.storage_backend != "filesystem"
         ):
             external_items.add(artifact.item_id)
@@ -638,7 +654,10 @@ def scan_catalog(
                                    reason="multiple current archive artifacts"))
             continue
         run, artifact = latest_rows[0]
-        results.append(_inspect_candidate(replace(base, run=run, artifact=artifact), aliases, library, check=check))
+        results.append(_inspect_candidate(
+            replace(base, run=run, artifact=artifact), aliases, library,
+            check=check, inspect_mismatches=inspect_mismatches,
+        ))
 
     return ScanReport(
         results=tuple(results),

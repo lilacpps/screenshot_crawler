@@ -7,7 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -40,14 +41,17 @@ from screenshot_crawler.maintenance.finalization_cleanup import (
 )
 from screenshot_crawler.maintenance.recrawl import (
     AMBIGUOUS_ARTIFACT,
+    CATALOG_FINGERPRINT_MISMATCH,
     ArchiveClassification,
     scan_catalog,
 )
 from screenshot_crawler.maintenance.recrawl_apply import (
     RecrawlPaths,
+    apply_archive_adoption,
     apply_selected,
     can_accept,
     decisions,
+    preview_archive_adoption,
     preview_recrawl,
     recover_recrawl,
     recovery_needed,
@@ -65,7 +69,6 @@ from screenshot_crawler.maintenance.volume_builder.inventory import (
     FinalizationCancelled,
     FinalizationError,
     FinalizationStale,
-    read_inventory,
 )
 from screenshot_crawler.maintenance.volume_builder.matching import (
     clear_automatic,
@@ -176,6 +179,9 @@ class WorkFinalizationDialog(QDialog):
 
         tabs = self.tabs = QTabWidget()
         layout.addWidget(tabs, 1)
+        self._acquisition_tab(tabs)
+        self._quality_tab(tabs)
+        self._renumber_tab(tabs)
         page = self.volume_page = QWidget()
         tabs.addTab(page, "巻統合・完成品生成")
         body = QVBoxLayout(page)
@@ -213,14 +219,11 @@ class WorkFinalizationDialog(QDialog):
         self.episode_button = self._button(edits, "話ZIPとして確定", lambda: self._edit("episode"))
         self.volume_button = self._button(edits, "既存巻として確定", lambda: self._edit("volume"))
         edits.addStretch()
-        self._acquisition_tab(tabs)
-        self._renumber_tab(tabs)
-        self._quality_tab(tabs)
         self._end_tab(tabs)
         self._cleanup_tab(tabs)
 
         destination = QHBoxLayout()
-        layout.addLayout(destination)
+        body.addLayout(destination)
         destination.addWidget(QLabel("完成品の出力ルート"))
         self.output_root = QLineEdit(str(output_root.absolute()))
         destination.addWidget(self.output_root, 1)
@@ -249,14 +252,17 @@ class WorkFinalizationDialog(QDialog):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
         controls = QHBoxLayout()
-        layout.addLayout(controls)
+        body.addLayout(controls)
         self.reload_button = self._button(controls, "入力を再読込", self._reload)
         self.save_button = self._button(controls, "巻設定を保存", self._save)
         controls.addStretch()
         self.generate_button = self._button(controls, "完成品を生成", self._generate)
         self.recover_button = self._button(controls, "公開を復旧", self._recover)
-        self.cancel_button = self._button(controls, "処理を取り消す", self._cancel)
-        self._button(controls, "閉じる", self.reject)
+        footer = QHBoxLayout()
+        layout.addLayout(footer)
+        footer.addStretch()
+        self.cancel_button = self._button(footer, "処理を取り消す", self._cancel)
+        self._button(footer, "閉じる", self.reject)
         self._reload()
 
     @property
@@ -353,6 +359,7 @@ class WorkFinalizationDialog(QDialog):
         choices = QHBoxLayout()
         body.addLayout(choices)
         self.accept_quality_button = self._button(choices, "選択を現状採用", lambda: self._save_quality("accept"))
+        self.adopt_zip_button = self._button(choices, "不一致のZIPを確認して採用…", self._preview_adoption)
         self.hold_quality_button = self._button(choices, "選択を保留", lambda: self._save_quality("hold"))
         self.prepare_recrawl_button = self._button(choices, "選択を再取得準備…", self._preview_recrawl)
         choices.addStretch()
@@ -599,7 +606,7 @@ class WorkFinalizationDialog(QDialog):
             recovered, "中断した終了確定を復旧中…",
         )
 
-    def _scan_quality(self):
+    def _scan_quality(self, *, adopted_count=0):
         if self.busy:
             return
         self.quality_report = None
@@ -618,7 +625,12 @@ class WorkFinalizationDialog(QDialog):
             )
             return report, decisions(self.recrawl_paths, self.work_key, report), history, pending
 
-        self._start(scan, self._quality_scanned, "ZIPの形式、CRC、保存状態を検査中…")
+        def scanned(value):
+            self._quality_scanned(value)
+            if adopted_count:
+                self.status.setText(f"{adopted_count} 件を採用しました。巻統合の前に入力を再読込してください。")
+
+        self._start(scan, scanned, "ZIPの形式、CRC、保存状態を検査中…")
 
     def _quality_scanned(self, value):
         self.quality_report, self.quality_decisions, history, self.recrawl_needs_recovery = value
@@ -652,11 +664,15 @@ class WorkFinalizationDialog(QDialog):
             formats = ", ".join(
                 f"{extension} {count}" for extension, count in row.inspection.extension_counts
             ) if row.inspection else ""
+            reason = (
+                "ZIPのサイズまたはSHA-256がCatalogと不一致"
+                if row.reason == CATALOG_FINGERPRINT_MISMATCH else row.reason or ""
+            )
             values = (
                 f"{row.item.id} / {source.id if source else '—'}",
                 row.item.item_title or row.item.order_label or "",
                 f"{row.site} / {access}", row.classification.value, formats,
-                row.reason or "", judgement or "未判断",
+                reason, judgement or "未判断",
             )
             for column, value in enumerate(values):
                 self.quality_table.setItem(index, column, QTableWidgetItem(str(value)))
@@ -689,6 +705,72 @@ class WorkFinalizationDialog(QDialog):
             lambda _progress: preview_recrawl(self.recrawl_paths, rows),
             self._confirm_recrawl, "選択したZIPの退避先を確認中…",
         )
+
+    def _preview_adoption(self):
+        rows = self._selected_quality()
+        if self.busy or not rows:
+            return
+        check = self._cancellable_check()
+        self._start(
+            lambda _progress: preview_archive_adoption(self.recrawl_paths, self.work_key, rows, check=check),
+            self._confirm_adoption, "選択したZIPのCRCとページ数を確認中…",
+        )
+
+    def _confirm_adoption(self, preview):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Catalogと不一致のZIPを採用")
+        dialog.resize(760, 380)
+        body = QVBoxLayout(dialog)
+        instructions = QLabel(
+            f"選択した {len(preview.entries)} 件を採用します。各ZIPの中身が表示された話・巻と"
+            "一致することを確認してください。承認するとCatalogのSHA-256とサイズを更新します。"
+        )
+        instructions.setWordWrap(True)
+        body.addWidget(instructions)
+        files = QComboBox()
+        body.addWidget(files)
+        for row in preview.entries:
+            files.addItem(row.item.item_title or row.item.order_label or f"Item {row.item.id}")
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        body.addWidget(details, 1)
+
+        def show_file(index):
+            row = preview.entries[index]
+            archive, inspection = row.artifact, row.inspection
+            formats = ", ".join(f"{ext} {count}枚" for ext, count in inspection.extension_counts)
+            details.setPlainText(
+                f"{archive.locator}\n\n"
+                f"Item {row.item.id} / Source {row.source.id} / Run {row.run.id}\n"
+                f"CRC確認済み・取得記録と一致する {inspection.page_count} ページ（{formats}）\n\n"
+                f"Catalog   {archive.byte_size:,} bytes\n{archive.sha256}\n\n"
+                f"現物       {row.mismatched_file_state[0]:,} bytes\n{row.sha256}"
+            )
+
+        files.currentIndexChanged.connect(show_file)
+        show_file(0)
+        choices = QHBoxLayout()
+        body.addLayout(choices)
+        self._button(choices, "ZIPのフォルダを開く", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(Path(preview.entries[files.currentIndex()].artifact.locator).absolute().parent)),
+        ))
+        choices.addStretch()
+        label = "このZIPを使う" if len(preview.entries) == 1 else "選択したZIPをすべて使う"
+        self._button(choices, label, dialog.accept).setAutoDefault(False)
+        self._button(choices, "キャンセル", dialog.reject).setDefault(True)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            self.status.setText("ZIPの採用をキャンセルしました。")
+            return
+        self._start(
+            lambda _progress: apply_archive_adoption(self.recrawl_paths, preview),
+            self._adoption_applied, "承認したZIPを再検証してCatalogを更新中…",
+        )
+
+    def _adoption_applied(self, count):
+        self._invalidate_after_recrawl()
+        self.finalization_plan = None
+        self.end_summary.clear()
+        self._scan_quality(adopted_count=count)
 
     def _confirm_recrawl(self, preview):
         details = "\n".join(
@@ -923,11 +1005,10 @@ class WorkFinalizationDialog(QDialog):
         def read(_progress):
             if WatchlistService(self.watchlist_path).read_document(require_file=True).is_archived(self.work_key):
                 return None
-            inventory = read_inventory(
-                self.catalog_path, self.watchlist_path, self.library_root, self.work_key, check=check,
-            )
+            acquisition = self._read_acquisition(check)
+            inventory = acquisition[0]
             return (
-                inventory, load_draft(self.management_root, inventory),
+                acquisition, load_draft(self.management_root, inventory),
                 load_reference(self.management_root, inventory),
             )
 
@@ -940,12 +1021,14 @@ class WorkFinalizationDialog(QDialog):
             self._preview_end()
             return
         self.archived_work = False
-        self.inventory, (self.draft, warning, self.token), reference = value
+        acquisition, (self.draft, warning, self.token), reference = value
+        self.inventory = acquisition[0]
         self.requires_review = bool(warning)
         self.requires_reload = False
         self.saved_draft = self.draft
         self._update_reference(reference)
         self.title.setText(f"{self.inventory.work.title}  ({self.work_key})")
+        self._render_acquisition(acquisition)
         self._render_plan()
         self._render_reference()
         self.status.setText(warning or "開始話と最終収録話を選択できます。")
@@ -978,6 +1061,9 @@ class WorkFinalizationDialog(QDialog):
         quality_rows = self._selected_quality()
         can_review = bool(quality_rows and not self.recrawl_needs_recovery)
         self.accept_quality_button.setEnabled(can_review and all(can_accept(row) for row in quality_rows))
+        self.adopt_zip_button.setEnabled(can_review and all(
+            row.reason == CATALOG_FINGERPRINT_MISMATCH for row in quality_rows
+        ))
         self.hold_quality_button.setEnabled(can_review)
         self.prepare_recrawl_button.setEnabled(can_review and all(
             row.classification is not AMBIGUOUS_ARTIFACT and row.artifact and row.run

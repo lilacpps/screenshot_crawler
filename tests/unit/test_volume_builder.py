@@ -11,6 +11,7 @@ from screenshot_crawler.batch.naming import catalog_archive_stem
 from screenshot_crawler.catalog import (
     ArtifactInput,
     CatalogService,
+    CatalogValidationError,
     ItemInput,
     SourceInput,
     SourceTargetInput,
@@ -23,7 +24,13 @@ from screenshot_crawler.maintenance.finalization_cleanup import (
     preview_cleanup,
     recover_cleanup,
 )
-from screenshot_crawler.maintenance.recrawl_apply import RecrawlPaths
+from screenshot_crawler.maintenance.recrawl import PrepareRecrawlError, scan_catalog
+from screenshot_crawler.maintenance.recrawl_apply import (
+    RecrawlPaths,
+    apply_archive_adoption,
+    decisions,
+    preview_archive_adoption,
+)
 from screenshot_crawler.maintenance.volume_builder import export
 from screenshot_crawler.maintenance.volume_builder.inventory import (
     FinalizationStale,
@@ -864,6 +871,180 @@ def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
     assert not second_path.exists() and catalog.get_item(second.id).status == "pending"
     assert "再取得準備 1" in dialog.status.text()
     dialog.reject()
+
+
+def test_offscreen_adopts_mismatched_zip_and_finishes_work(library, monkeypatch):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPlainTextEdit, QPushButton
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    catalog, watchlist, root, work, configure, add = library
+    configure(("chapters", "jumpplus", None))
+    item, source, path = add(1, site="jumpplus")
+    run, old_artifact = catalog.read_work_archive_artifacts(work.work_key)[0]
+    with ZipFile(path, "w") as zipped:
+        zipped.writestr("page-0001.jpg", b"synthetic replacement image")
+    approved = path.read_bytes()
+    output = root.parent / "Books-finalized"
+    dialog = WorkFinalizationDialog(
+        work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
+        library_root=root, management_root=root.parent / "management", output_root=output,
+    )
+
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    def preview_result(preview, *, confirm):
+        detail = preview.findChild(QPlainTextEdit).toPlainText()
+        assert old_artifact.sha256 in detail
+        assert hashlib.sha256(approved).hexdigest() in detail
+        assert "CRC確認済み" in detail and ".jpg 1枚" in detail
+        label = "このZIPを使う" if confirm else "キャンセル"
+        next(button for button in preview.findChildren(QPushButton) if button.text() == label).click()
+        return preview.result()
+
+    wait()
+    assert [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())] == [
+        "取得状況", "品質確認・再取得準備", "採番整理", "巻統合・完成品生成", "終了確定", "元ZIP整理",
+    ]
+    assert dialog.tabs.currentWidget() is dialog.acquisition_page
+    assert dialog.acquisition_table.rowCount() == 1
+    dialog.tabs.setCurrentWidget(dialog.quality_page)
+    dialog._scan_quality()
+    wait()
+    dialog.quality_table.selectRow(0)
+    assert dialog.adopt_zip_button.isEnabled()
+    assert not dialog.accept_quality_button.isEnabled()
+    assert not dialog.prepare_recrawl_button.isEnabled()
+    dialog.hold_quality_button.click()
+    wait()
+    assert dialog.quality_decisions == {item.id: "hold"}
+    dialog.quality_table.selectRow(0)
+    monkeypatch.setattr(QDialog, "exec", lambda preview: preview_result(preview, confirm=False))
+    dialog.adopt_zip_button.click()
+    wait()
+    assert catalog.get_artifact(old_artifact.id) == old_artifact
+
+    monkeypatch.setattr(QDialog, "exec", lambda preview: preview_result(preview, confirm=True))
+    dialog.adopt_zip_button.click()
+    wait()
+    current = catalog.get_artifact(old_artifact.id)
+    assert (current.sha256, current.byte_size) == (hashlib.sha256(approved).hexdigest(), len(approved))
+    assert catalog.get_item(item.id) == item and catalog.get_crawl_run(run.id) == run
+    assert path.read_bytes() == approved
+    assert dialog.quality_decisions == {item.id: "accept"}
+    assert "1 件を採用" in dialog.status.text()
+
+    dialog.tabs.setCurrentWidget(dialog.volume_page)
+    dialog.reload_button.click()
+    wait()
+    dialog.table.selectRow(0)
+    dialog.start_button.click()
+    dialog.end_button.click()
+    assert dialog.plan.ready and dialog.plan.volumes[0].rows[0].source.id == source.id
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    dialog.generate_button.click()
+    wait()
+    dialog._preview_end()
+    wait()
+    assert dialog.finalization_plan.ready, dialog.end_summary.toPlainText()
+    dialog.apply_end_button.click()
+    wait()
+    assert active_receipt(dialog.completion)
+    assert preview_cleanup(dialog.completion).records
+    dialog.reject()
+
+
+@pytest.mark.parametrize("change", ["crc", "page_count", "page_order", "shared_path", "after_preview"])
+def test_adoption_rejects_unverified_or_changed_zip(library, change):
+    catalog, watchlist, root, work, _, add = library
+    item, _, path = add(1)
+    second, _, second_path = add(2)
+    first_artifact, second_artifact = catalog.read_work_archive_references(work.work_key)
+    paths = RecrawlPaths(
+        catalog.path, watchlist, root, root.parent / "backup", root.parent / "crawl-status",
+        root.parent / "management",
+    )
+    watched = WatchlistService(watchlist)
+
+    def scan():
+        return scan_catalog(catalog, work_key=work.work_key, watchlist=watched, library_dir=root)
+
+    for target in (path, second_path):
+        with ZipFile(target, "w") as zipped:
+            zipped.writestr("page-0003.png" if change == "page_order" else "page-0001.png", b"new content")
+            if change == "page_count":
+                zipped.writestr("page-0002.png", b"extra content")
+    if change == "crc":
+        path.write_bytes(path.read_bytes().replace(b"new content", b"bad content"))
+    if change == "shared_path":
+        catalog.create_artifact(
+            ArtifactInput("diagnostic", "txt", "0" * 64, 1, "filesystem", str(path), "unknown"),
+            item_id=second.id,
+        )
+    selected = scan().results
+    if change == "after_preview":
+        plan = preview_archive_adoption(paths, work.work_key, selected)
+        with ZipFile(second_path, "w") as zipped:
+            zipped.writestr("page-0001.png", b"changed after approval")
+        with pytest.raises(PrepareRecrawlError, match="変わりました"):
+            apply_archive_adoption(paths, plan)
+    else:
+        with pytest.raises(PrepareRecrawlError, match="採用できません|変わりました"):
+            preview_archive_adoption(paths, work.work_key, selected)
+    assert catalog.read_work_archive_references(work.work_key) == (first_artifact, second_artifact)
+    assert catalog.get_item(item.id).status == catalog.get_item(second.id).status == "completed"
+    assert decisions(paths, work.work_key, scan()) == {}
+
+
+def test_adoption_can_retry_after_catalog_transaction_rolls_back(library, monkeypatch):
+    catalog, watchlist, root, work, _, add = library
+    _, _, one = add(1)
+    _, _, two = add(2)
+    before = catalog.read_work_archive_references(work.work_key)
+    for path in (one, two):
+        with ZipFile(path, "w") as zipped:
+            zipped.writestr("page-0001.webp", b"new synthetic content")
+    paths = RecrawlPaths(
+        catalog.path, watchlist, root, root.parent / "backup", root.parent / "crawl-status",
+        root.parent / "management",
+    )
+    watched = WatchlistService(watchlist)
+
+    def scan():
+        return scan_catalog(catalog, work_key=work.work_key, watchlist=watched, library_dir=root)
+
+    initial = scan()
+    plan = preview_archive_adoption(paths, work.work_key, initial.results)
+    write = CatalogService.adopt_archive_fingerprints
+
+    def stale_last_artifact(service, replacements, *, verified_at):
+        first, last = replacements
+        write(service, {
+            first: replacements[first],
+            replace(last, updated_at="stale"): replacements[last],
+        }, verified_at=verified_at)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(CatalogService, "adopt_archive_fingerprints", stale_last_artifact)
+        with pytest.raises(CatalogValidationError, match="changed since review"):
+            apply_archive_adoption(paths, plan)
+    assert catalog.read_work_archive_references(work.work_key) == before
+    assert decisions(paths, work.work_key, scan()) == {}
+
+    assert apply_archive_adoption(paths, plan) == 2
+    assert decisions(paths, work.work_key, scan()) == {row.item.id: "accept" for row in initial.results}
+    with pytest.raises(PrepareRecrawlError, match="変わりました"):
+        apply_archive_adoption(paths, plan)
 
 
 def _export_fixture(library):

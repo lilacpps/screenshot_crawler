@@ -813,15 +813,13 @@ class CatalogService:
             ).fetchall()
         return tuple(self._artifact_from_row(row) for row in rows)
 
-    def read_all_archive_references(self) -> tuple[Artifact, ...]:
-        """Read every ZIP Artifact reference across Works for locator-alias checks."""
+    def read_all_archive_references(self, *, include_other_formats: bool = False) -> tuple[Artifact, ...]:
+        """Read Artifact references across Works for locator-alias checks."""
 
         with self._read_only_connection() as connection:
             connection.execute("BEGIN")
-            rows = connection.execute(
-                "SELECT a.* FROM artifacts a WHERE a.kind = 'archive' "
-                "AND a.format = 'zip' ORDER BY a.id"
-            ).fetchall()
+            where = " WHERE kind = 'archive' AND format = 'zip'" if not include_other_formats else ""
+            rows = connection.execute("SELECT * FROM artifacts" + where + " ORDER BY id").fetchall()
         return tuple(self._artifact_from_row(row) for row in rows)
 
     def read_artifact_locators(self, artifact_ids: Collection[int]) -> dict[int, str | None]:
@@ -2154,6 +2152,38 @@ class CatalogService:
                 connection.execute(
                     "UPDATE items SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?",
                     (next_item.status, next_item.completed_at, next_item.updated_at, item.id),
+                )
+
+    def adopt_archive_fingerprints(
+        self, replacements: Mapping[Artifact, tuple[str, int]], *, verified_at: datetime,
+    ) -> None:
+        """Record explicitly approved bytes for current ZIPs in one transaction."""
+        timestamp = format_timestamp(verified_at)
+        with self._connection(initialize_schema=False) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for archive, (sha256, size) in replacements.items():
+                if (
+                    (archive.kind, archive.format, archive.storage_backend, archive.state)
+                    != ("archive", "zip", "filesystem", "present")
+                    or not archive.locator or not _SHA256.fullmatch(sha256) or size <= 0
+                ):
+                    raise CatalogValidationError("Invalid archive adoption")
+                row = connection.execute(
+                    "SELECT a.* FROM artifacts a JOIN items i ON i.id = a.item_id "
+                    "JOIN crawl_runs r ON r.id = a.crawl_run_id AND r.item_id = i.id "
+                    "JOIN sources s ON s.id = r.source_id AND s.item_id = i.id "
+                    "WHERE a.id = ? AND i.status = 'completed' AND s.acquisition_enabled = 1 "
+                    "AND r.id = (SELECT max(id) FROM crawl_runs WHERE item_id = i.id AND status = 'succeeded') "
+                    "AND (SELECT count(*) FROM artifacts WHERE crawl_run_id = r.id "
+                    "AND kind = 'archive' AND format = 'zip') = 1",
+                    (archive.id,),
+                ).fetchone()
+                if row is None or self._artifact_from_row(row) != archive:
+                    raise CatalogValidationError(f"Archive {archive.id} changed since review")
+                connection.execute(
+                    "UPDATE artifacts SET sha256 = ?, byte_size = ?, last_verified_at = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    (sha256.lower(), size, timestamp, timestamp, archive.id),
                 )
 
     def latest_successful_run_id(self, item_id: int) -> int | None:

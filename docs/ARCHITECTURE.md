@@ -969,6 +969,12 @@ and execution controls retain their existing order and meaning.
 `gui/work_finalization.py` がWork行から起動し、`maintenance/volume_builder/`
 の読み取り専用入力一覧、境界プラン、ZIP検証と公開をWorkerで呼ぶ。
 入力一覧は既存Catalog snapshot APIとarchive order plannerを使用する。
+不一致ZIPの明示採用は `maintenance/recrawl_apply.py` が品質検査を再利用して
+プレビューと再検証を行う。Catalog job lockとWatchlist edit lockの下で
+`recrawl_review/` に承認と旧Artifactを保存し、選択したArtifactの指紋を
+最新成功Run・旧ArtifactとのCASで一つのSQLiteトランザクションとして更新する。
+採用判断は通常のZIP検査に合格し、Catalogの検証日時とWork/範囲・入力・
+ポリシーが承認記録に一致したときに有効になる。
 公開話・巻一覧と作品名検索の読み取りは `site_adapters/` に置く。
 `maintenance/volume_builder/reference_service.py` は取得元と検索の優先順位を
 管理し、接続と専用Pageには既存のBrowserSession、AccessGuard、サイト設定を使う。

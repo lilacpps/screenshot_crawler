@@ -17,6 +17,7 @@ from screenshot_crawler.catalog.service import now_jst
 from screenshot_crawler.maintenance.recrawl import (
     AMBIGUOUS_ARTIFACT,
     BROKEN,
+    CATALOG_FINGERPRINT_MISMATCH,
     MISSING,
     ApplyReport,
     PrepareRecrawlError,
@@ -67,6 +68,13 @@ class RecrawlPreview:
     timestamp: str
 
 
+@dataclass(frozen=True, slots=True)
+class ArchiveAdoptionPreview:
+    work_key: str
+    paths: dict[str, str]
+    entries: tuple[ScanResult, ...]
+
+
 def _work_binding(row: ScanResult) -> dict:
     return {"work_key": row.work.work_key, "work_id": row.work.id, "created_at": row.work.created_at}
 
@@ -92,20 +100,41 @@ def _archive_binding(row: ScanResult) -> dict:
     }
 
 
-def decisions(paths: RecrawlPaths, work_key: str, report: ScanReport) -> dict[int, str]:
+def _review_record(paths: RecrawlPaths, work_key: str) -> dict:
+    catalog = str(paths.catalog.resolve())
     stored = read_json(work_file(paths.management, "recrawl_review", work_key))
     if stored is None:
-        return {}
-    entries = stored.get("entries")
-    if stored.get("catalog") != str(paths.catalog.resolve()) or not isinstance(entries, dict):
+        return {"schema_version": 1, "catalog": catalog, "entries": {}, "adoptions": []}
+    if (
+        stored.get("catalog") != catalog or not isinstance(stored.get("entries"), dict)
+        or not isinstance(stored.setdefault("adoptions", []), list)
+    ):
         raise PrepareRecrawlError("品質判断の保存先が現在のCatalogに対応していません")
+    return stored
+
+
+def decisions(paths: RecrawlPaths, work_key: str, report: ScanReport) -> dict[int, str]:
+    stored = _review_record(paths, work_key)
+    adoptions = {
+        (entry["input"]["artifact_id"], entry["verified_at"]): entry
+        for entry in stored["adoptions"]
+    }
     result = {}
     for row in report.results:
-        saved = entries.get(str(row.item.id))
+        verified_at = row.artifact.last_verified_at if row.artifact else None
+        adopted = adoptions.get((row.artifact.id, verified_at)) if row.artifact else None
+        saved = stored["entries"].get(str(row.item.id))
         if (isinstance(saved, dict) and saved.get("work") == _work_binding(row)
                 and saved.get("input") == _archive_binding(row)
+                and (not adopted or saved.get("archive_verified_at") == verified_at)
                 and saved.get("decision") in {"accept", "hold"}):
             result[row.item.id] = saved["decision"]
+        elif (
+            adopted and row.artifact is not None and can_accept(row)
+            and adopted["work"] == _work_binding(row) and adopted["input"] == _archive_binding(row)
+            and adopted["byte_size"] == row.artifact.byte_size
+        ):
+            result[row.item.id] = "accept"
     return result
 
 
@@ -148,16 +177,81 @@ def save_decisions(
         _guard_work(paths, work_key)
         _require_fresh(paths, entries)
         record = work_file(paths.management, "recrawl_review", work_key)
-        stored = read_json(record) or {
-            "schema_version": 1, "catalog": str(paths.catalog.resolve()), "entries": {},
-        }
-        if stored.get("catalog") != str(paths.catalog.resolve()) or not isinstance(stored.get("entries"), dict):
-            raise PrepareRecrawlError("品質判断の保存先が現在のCatalogに対応していません")
+        stored = _review_record(paths, work_key)
         for row in entries:
             stored["entries"][str(row.item.id)] = {
                 "work": _work_binding(row), "input": _archive_binding(row), "decision": decision,
+                "archive_verified_at": row.artifact.last_verified_at if row.artifact else None,
             }
         write_json(record, stored)
+
+
+def preview_archive_adoption(
+    paths: RecrawlPaths, work_key: str, selected: tuple[ScanResult, ...], *, check=None,
+) -> ArchiveAdoptionPreview:
+    if (
+        not selected or len({row.item.id for row in selected}) != len(selected)
+        or any(row.work.work_key != work_key or row.reason != CATALOG_FINGERPRINT_MISMATCH
+               for row in selected)
+    ):
+        raise PrepareRecrawlError("Catalogと一致しない現役ZIPを選択してください")
+    _guard_work(paths, work_key)
+    catalog = CatalogService(paths.catalog)
+    entries = scan_catalog(
+        catalog, work_key=work_key, item_ids=[row.item.id for row in selected],
+        watchlist=WatchlistService(paths.watchlist), library_dir=paths.library,
+        check=check, inspect_mismatches=True,
+    ).results
+    previous = {row.item.id: row for row in selected}
+    for row in entries:
+        expected = previous[row.item.id]
+        if replace(row, inspection=None, mismatched_file_state=None) != replace(
+            expected, inspection=None, mismatched_file_state=None,
+        ):
+            raise PrepareRecrawlError("選択したZIPまたはCatalog記録が変わりました。再検査してください")
+        if (
+            row.artifact is None or row.run is None or row.sha256 is None
+            or row.mismatched_file_state is None or row.inspection is None
+            or row.inspection.classification in {BROKEN, MISSING}
+            or not row.inspection.page_count or row.run.page_count != row.inspection.page_count
+            or catalog.latest_successful_run_id(row.item.id) != row.run.id
+        ):
+            label = row.item.item_title or row.item.order_label or f"Item {row.item.id}"
+            reason = row.inspection.reason if row.inspection else None
+            raise PrepareRecrawlError(f"{label}: ZIPを採用できません。{reason or '取得記録と照合できません'}")
+    return ArchiveAdoptionPreview(work_key, paths.identity(), entries)
+
+
+def apply_archive_adoption(paths: RecrawlPaths, preview: ArchiveAdoptionPreview) -> int:
+    watchlist = WatchlistService(paths.watchlist)
+    with catalog_work_lock(paths.catalog), watchlist.edit_lock():
+        if paths.identity() != preview.paths or preview_archive_adoption(
+            paths, preview.work_key, preview.entries,
+        ) != preview:
+            raise PrepareRecrawlError("確認したZIPまたは取得範囲が変わりました。再検査してください")
+        catalog = CatalogService(paths.catalog)
+        stamp = now_jst()
+        stored = _review_record(paths, preview.work_key)
+        replacements = {}
+        for row in preview.entries:
+            archive = row.artifact
+            assert archive and row.sha256 and row.mismatched_file_state
+            size = row.mismatched_file_state[0]
+            stored["adoptions"].append({
+                "work": _work_binding(row), "input": _archive_binding(row),
+                "byte_size": size, "verified_at": stamp.isoformat(),
+                "previous_artifact": asdict(archive),
+            })
+            replacements[archive] = (row.sha256, size)
+        # This approval can only be used once the Catalog has the same verification
+        # timestamp and the normal scan has proved that the new fingerprint matches.
+        write_json(work_file(paths.management, "recrawl_review", preview.work_key), stored)
+        for row in preview.entries:
+            assert row.artifact and row.artifact.locator
+            if file_state(checked_path(Path(row.artifact.locator))) != row.mismatched_file_state:
+                raise PrepareRecrawlError("確認したZIPが変わりました。再検査してください")
+        catalog.adopt_archive_fingerprints(replacements, verified_at=stamp)
+        return len(replacements)
 
 
 def _fact(path: Path) -> tuple[int, str]:
