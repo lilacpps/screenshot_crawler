@@ -92,13 +92,16 @@ two-image DOM order must be right-to-left. A centered odd last image and a
 single-body-page chapter are supported. The adapter checks stable counters,
 constant totals, image identity, and exact contiguous slot transitions.
 
-Capture draws each already displayed and decoded image into a bounded canvas
-and saves its pixels as PNG. It does not request or read source URL/blob
-bytes. Ephemeral hashes of `currentSrc` reject duplicate images across
-previously captured slots; the raw image URL is not returned as provenance.
+Capture copies each displayed, decoded image at its natural dimensions into a
+bounded canvas. It saves lossless WebP (VP8L) when every panel decodes back to
+the same dimensions and RGBA pixels. If the WebP encoder cannot verify the
+whole spread, the same pixels are retained as PNG for that spread. The browser
+uses PNG to transfer pixels to the bounded encoder. The adapter has no proven
+publisher-original byte source and does not read source/blob bytes. Ephemeral
+hashes of `currentSrc` reject reuse across previously captured slots.
 Generic screenshot fallback is disabled. Unknown markup, partial spreads,
-stale/reused images, page skips, navigation drift, or failed encoding stop
-the run.
+stale/reused images, page skips, navigation drift, or failed pixel readback
+stop the run.
 
 After all body images are saved, the adapter presses `ArrowLeft` once and
 requires the observed end marker while the Viewer and Work URL remain pinned.
@@ -183,7 +186,7 @@ has not been established.
 Synthetic Viewer coverage is in
 `tests/integration/test_mangapark_viewer_browser.py`; Source/Catalog identity
 checks are in `tests/unit/test_mangapark_adapter.py`. Fixtures deny unmatched
-network requests and compare every saved PNG pixel with generated synthetic
-images. Site Policy and registry tests are in
+network requests and compare every output WebP and fallback PNG pixel with
+generated synthetic images. Site Policy and registry tests are in
 `tests/unit/test_mangapark_policy.py`; the same browser file contains the
 standard Batch pipeline coverage.

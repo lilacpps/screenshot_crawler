@@ -81,12 +81,17 @@ centered odd last image and a single-body-page chapter. Counters and totals
 must remain stable, and every page transition must advance by exactly the
 number of active logical slots.
 
-Capture draws only the already displayed decoded image element into a bounded
-canvas and stores PNG pixels. It does not request or read source/blob bytes.
-Ephemeral hashes of `currentSrc` reject reuse across captured slots; raw
-image URLs are not returned as provenance. Generic screenshot fallback is
-disabled. Unknown markup, partial spreads, reused images, skips, navigation
-drift, and encoding failures stop the run.
+Capture draws the displayed, decoded image element at `naturalWidth` and
+`naturalHeight` into a bounded canvas. PNG transfers those pixels from the
+browser. The adapter encodes lossless VP8L WebP outside the browser and accepts
+it only after exact decoded RGBA and dimension checks for every panel. If
+that check or the bounded encoder fails, the whole spread keeps its PNG
+pixels. After an encode timeout the run continues with PNG to avoid
+overlapping encoder work. The Viewer exposes blob-backed images and the
+publisher-original bytes remain unverified. Raw source/blob bytes are never
+requested. Ephemeral `currentSrc` hashes reject reuse across captured slots.
+Generic screenshot fallback is disabled. Unproven viewer state or pixel
+readback stops the run.
 
 After all body images are saved, one `ArrowLeft` must show the observed end
 marker with the Viewer and Work URL pinned. No next-chapter control is
@@ -185,7 +190,7 @@ Discovery tests are in `tests/unit/test_mangapark_discovery.py` and
 identity tests are in `tests/unit/test_mangapark_adapter.py`; synthetic
 browser capture and transition tests are in
 `tests/integration/test_mangapark_viewer_browser.py`. The browser fixtures
-deny unmatched network requests and verify every output PNG pixel against
-generated synthetic source pixels. Site Policy/registry tests are in
+deny unmatched network requests and verify every output WebP and fallback PNG
+pixel against generated synthetic source pixels. Site Policy/registry tests are in
 `tests/unit/test_mangapark_policy.py`, and the browser module includes the
 standard Batch pipeline cases.

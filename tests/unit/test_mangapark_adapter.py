@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-import pytest
+from io import BytesIO
 
+import pytest
+from PIL import Image
+
+from screenshot_crawler.core.capture import capture_png_bytes
 from screenshot_crawler.core.errors import UnknownPageStateError
 from screenshot_crawler.site_adapters.mangapark import MangaParkAdapter
+from screenshot_crawler.site_adapters.mangapark.adapter import _prefer_lossless_webp
 
 pytestmark = pytest.mark.asyncio
 
@@ -70,3 +75,19 @@ async def test_output_metadata_uses_observed_work_chapter_order_and_genre() -> N
         "order": "7",
         "genre": "漫画",
     }
+
+
+async def test_lossless_webp_preserves_all_rgba_channels() -> None:
+    expected = bytes((237, 19, 128, 0, 37, 219, 142, 127, 9, 120, 250, 255))
+    png = BytesIO()
+    with Image.frombytes("RGBA", (3, 1), expected) as source:
+        source.save(png, format="PNG")
+
+    (result,) = _prefer_lossless_webp((capture_png_bytes(png.getvalue()),))
+
+    assert result.mime_type == "image/webp"
+    assert result.file_extension == ".webp"
+    assert (result.width, result.height) == (3, 1)
+    assert result.data[8:16] == b"WEBPVP8L"
+    with Image.open(BytesIO(result.data)) as decoded:
+        assert decoded.convert("RGBA").tobytes() == expected

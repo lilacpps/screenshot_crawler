@@ -9,7 +9,9 @@ import math
 import re
 import time
 from dataclasses import dataclass
+from io import BytesIO
 
+from PIL import Image
 from playwright.async_api import ElementHandle, Page
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -50,6 +52,7 @@ MAX_REWIND_MILLISECONDS = 30_000
 MAX_CAPTURE_PIXELS = 24_000_000
 MAX_CAPTURE_BYTES = 32 * 1024 * 1024
 MAX_CAPTURE_DATA_URL_CHARS = 4 * ((MAX_CAPTURE_BYTES + 2) // 3) + 64
+WEBP_ENCODE_TIMEOUT_SECONDS = 5
 EXTERNAL_ID_PATTERN = re.compile(r"^(?P<work>[1-9][0-9]{0,15}):(?P<episode>[1-9][0-9]{0,15})$")
 
 _VIEWER_SNAPSHOT_SCRIPT = r"""async (root, options) => {
@@ -401,6 +404,7 @@ class MangaParkAdapter(SiteAdapter):
         self._captured_body_slots: list[int] = []
         self._previous_image_tokens: frozenset[str] = frozenset()
         self._captured_image_tokens: set[str] = set()
+        self._webp_encode_timed_out = False
         self._last_snapshot: _ViewerSnapshot | None = None
         self._last_state: PageState | None = None
         self._pending_advance: tuple[int, int, int, bool] | None = None
@@ -422,6 +426,9 @@ class MangaParkAdapter(SiteAdapter):
         return max(default_ms, 85_000)
 
     def get_page_change_timeout_ms(self, default_ms: int) -> int:
+        return max(default_ms, VIEWER_TIMEOUT_MS)
+
+    def get_capture_timeout_ms(self, default_ms: int) -> int:
         return max(default_ms, VIEWER_TIMEOUT_MS)
 
     def resolve_initial_navigation_url(self, source_url: str) -> str:
@@ -977,6 +984,17 @@ class MangaParkAdapter(SiteAdapter):
                 raise UnknownPageStateError("Manga Park spread capture exceeds the byte limit")
             results.append(result)
 
+        captures = tuple(results)
+        if not self._webp_encode_timed_out:
+            try:
+                captures = await asyncio.wait_for(
+                    asyncio.to_thread(_prefer_lossless_webp, captures),
+                    timeout=WEBP_ENCODE_TIMEOUT_SECONDS,
+                )
+            except TimeoutError:
+                # A running encoder thread cannot be cancelled. Do not start another.
+                self._webp_encode_timed_out = True
+
         after = await self._read_snapshot(page)
         if self._snapshot_key(after) != self._snapshot_key(snapshot):
             raise UnknownPageStateError("Manga Park Viewer changed while pixels were captured")
@@ -989,7 +1007,7 @@ class MangaParkAdapter(SiteAdapter):
         self._previous_image_tokens = frozenset(image.source_token for image in snapshot.images)
         self._captured_image_tokens.update(current_tokens)
         self._last_snapshot = snapshot
-        return tuple(results)
+        return captures
 
     async def go_next(self, page: Page) -> None:
         self._require_source()
@@ -1366,6 +1384,42 @@ class MangaParkAdapter(SiteAdapter):
             snapshot.viewport_width,
             snapshot.viewer_width,
         )
+
+
+def _prefer_lossless_webp(pngs: tuple[CaptureResult, ...]) -> tuple[CaptureResult, ...]:
+    """Encode the displayed image's natural-size pixels without changing any RGBA sample."""
+    webps = []
+    total_bytes = 0
+    for page in pngs:
+        try:
+            with Image.open(BytesIO(page.data)) as source:
+                if source.format != "PNG" or source.size != (page.width, page.height):
+                    raise ValueError("Unexpected capture format or dimensions")
+                pixels = source.convert("RGBA")
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise UnknownPageStateError("Manga Park capture did not contain valid PNG pixels") from exc
+
+        with pixels:
+            try:
+                encoded = BytesIO()
+                pixels.save(encoded, format="WEBP", lossless=True, method=4, exact=True)
+                data = encoded.getvalue()
+                total_bytes += len(data)
+                if total_bytes > MAX_CAPTURE_BYTES or (
+                    data[:4] != b"RIFF" or data[8:16] != b"WEBPVP8L"
+                ):
+                    return pngs
+                with Image.open(BytesIO(data)) as decoded:
+                    if (
+                        decoded.format != "WEBP"
+                        or decoded.size != pixels.size
+                        or decoded.convert("RGBA").tobytes() != pixels.tobytes()
+                    ):
+                        return pngs
+            except (OSError, ValueError, KeyError):
+                return pngs
+        webps.append(CaptureResult(data, page.width, page.height, "image/webp", ".webp"))
+    return tuple(webps)
 
 
 def _listing_selector() -> str:

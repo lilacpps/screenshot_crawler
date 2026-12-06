@@ -213,9 +213,25 @@ async def _run(tmp_path, page, monkeypatch, document: str, *, max_pages: int = 1
     return result
 
 
-async def test_reader_capture_saves_rendered_pixels_and_verifies_terminal_end(
-    browser_page, tmp_path, monkeypatch
+@pytest.mark.parametrize("corrupt_webp", [False, True])
+async def test_reader_capture_saves_natural_size_pixels_and_verifies_terminal_end(
+    browser_page, tmp_path, monkeypatch, corrupt_webp
 ) -> None:
+    if corrupt_webp:
+        save = Image.Image.save
+        encoded_count = 0
+
+        def save_with_one_corrupt_panel(image, fp, format=None, **params):
+            nonlocal encoded_count
+            if format == "WEBP":
+                encoded_count += 1
+                if encoded_count == 2:
+                    with image.copy() as changed:
+                        changed.putpixel((0, 0), (0, 0, 0, 255))
+                        return save(changed, fp, format, **params)
+            return save(image, fp, format, **params)
+
+        monkeypatch.setattr(Image.Image, "save", save_with_one_corrupt_panel)
     document = _work_document(
         page_sets=[["#e11c23", "#2563eb"], ["#16a34a"]],
         total_slots=3,
@@ -229,10 +245,14 @@ async def test_reader_capture_saves_rendered_pixels_and_verifies_terminal_end(
     assert len(result.pages) == 3
     manifest = json.loads((tmp_path / "output" / "manifest.json").read_text(encoding="utf-8"))
     expected = ["#e11c23", "#2563eb", "#16a34a"]
-    for page_record, color in zip(manifest["pages"], expected, strict=True):
-        assert page_record["mime_type"] == "image/png"
+    formats = ["png", "png", "webp"] if corrupt_webp else ["webp"] * 3
+    for page_record, color, format in zip(manifest["pages"], expected, formats, strict=True):
+        assert page_record["mime_type"] == f"image/{format}"
+        assert page_record["file_extension"] == f".{format}"
+        assert page_record["file"].endswith(f".{format}")
         assert (page_record["width"], page_record["height"]) == (4, 3)
         with Image.open(tmp_path / "output" / page_record["file"]) as image:
+            assert image.format == format.upper()
             assert image.size == (4, 3)
             assert image.convert("RGB").tobytes() == _expected_pixels(color)
 
@@ -344,7 +364,7 @@ async def test_nonconsecutive_reused_rendered_image_fails_before_saving_it(
     with pytest.raises(UnknownPageStateError, match="stale displayed image"):
         await _run(tmp_path, browser_page, monkeypatch, document, max_pages=5)
 
-    assert len(list((tmp_path / "output").glob("page-*.png"))) == 4
+    assert len(list((tmp_path / "output").glob("page-*.webp"))) == 4
 
 
 async def test_permanently_stale_spread_fails_after_bounded_wait(
@@ -361,7 +381,7 @@ async def test_permanently_stale_spread_fails_after_bounded_wait(
     with pytest.raises(UnknownPageStateError, match="did not settle after ArrowLeft"):
         await _run(tmp_path, browser_page, monkeypatch, document, max_pages=3)
 
-    assert len(list((tmp_path / "output").glob("page-*.png"))) == 2
+    assert len(list((tmp_path / "output").glob("page-*.webp"))) == 2
 
 
 @pytest.mark.parametrize("badge_race", ["remove", "hide", "compete", "opacity"])
@@ -560,7 +580,11 @@ async def test_standard_batch_packages_manifest_and_catalog_then_excludes_comple
         expected = ["#e11c23", "#2563eb", "#16a34a"]
         assert set(archive.namelist()) == {record["file"] for record in manifests[0]["pages"]}
         for record, color in zip(manifests[0]["pages"], expected, strict=True):
+            assert record["mime_type"] == "image/webp"
+            assert record["file_extension"] == ".webp"
+            assert record["file"].endswith(".webp")
             with Image.open(io.BytesIO(archive.read(record["file"]))) as image:
+                assert image.format == "WEBP"
                 assert image.size == (4, 3)
                 assert image.convert("RGB").tobytes() == _expected_pixels(color)
 
