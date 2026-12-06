@@ -114,3 +114,6 @@ This avoids noisy rename diffs and broken instructions during an in-progress inv
 - [Work終了処理 — 品質確認・再取得準備・終了確定](work-finalization-completion/README.md) —
   archiveの通常管理除外、独立GUI機能、prepare_recrawl相当の退避/pending変更（取得は通常Batch）、
   既存巻コンパイルとの終了確定・任意元ZIP整理（planned）。
+
+- [Work終了処理 — 巻頭ページ補完](work-finalization-frontmatter/README.md) —
+  BOOK☆WALKER巻紐付け、許諾済み巻頭素材管理、本編画像照合、全巻プレビュー、既存巻ZIP生成・終了確定との統合（planned）。
