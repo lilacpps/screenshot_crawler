@@ -5,9 +5,10 @@ Status: **ADOPTED SPECIFICATION / CORE IMPLEMENTED; SITE COVERAGE VARIES**
 Current implementation note: bounded Discovery and complete-listing inventory
 hooks are implemented for BookWalker, Jump+, Magapoke, MANGA ONE, Piccoma,
 Zeblack, Hanayume, Younganimal, ComicFUZ, Kadocomi, and Comic DAYS. The
-Kadocomi inventory path is opt-in for `discovery_scope` or `archive_order` and
-uses the site's validated native work listing; its legacy unordered path stays
-public-list-only and does not infer positions. Comic DAYS boundary validation
+Kadocomi Full Discovery saves positions from the validated native work listing
+by default, and scoped or archive-ordered runs require that listing. A verified
+expandable public list without native data can still refresh an unconfigured
+target without inferring positions. Comic DAYS boundary validation
 uses its validated series listing and canonical episode IDs. Each bounded
 Adapter validates boundaries with its own stable listing identity; unsupported
 scoped synchronization fails closed. `discovery_scope` is the acquisition-scope
@@ -200,13 +201,12 @@ bounded fullでmissing-source reconciliationを行わないのは意図的な安
 ### Work-key acquisition proof
 
 Successful Full runs on BookWalker, MANGA ONE, Magapoke, Jump+, Zeblack,
-Piccoma, Comic DAYS, Hanayume, Younganimal, ComicFUZ, and opt-in Kadocomi
+Piccoma, Comic DAYS, Hanayume, Younganimal, ComicFUZ, and native Kadocomi
 provide a target-bound complete listing identity/position inventory. Comic
 DAYS validates its full Atom/readable-product listing before applying its
-inclusive site-native `discovery_scope` slice. Kadocomi opts into its native
-history path only when a target has `discovery_scope` or `archive_order`; the
-unconfigured legacy path remains current-public-only with no inferred
-positions.
+inclusive site-native `discovery_scope` slice. Kadocomi Full uses native
+history by default and publishes proof when that listing is validated. Its
+public expansion path without native data emits no position hints or proof.
 The proof is committed only after the iterator exhausts normally and Catalog
 finalization succeeds. The inventory position refresh applies to known Sources
 in that listing, including known rows outside the selected slice. The

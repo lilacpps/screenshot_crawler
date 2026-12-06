@@ -3019,9 +3019,13 @@ currently implemented for BookWalker, Jump+, Magapoke, MANGA ONE, Piccoma,
 Zeblack, Hanayume, Younganimal, ComicFUZ, Kadocomi, Comic DAYS and ebookjapan.
 ebookjapan checks scope against the authenticated full list and synchronizes
 only purchased books within the selected scope, with their full-list positions.
-Kadocomi's native-history path is opt-in for scoped or archive-ordered targets;
-its legacy unordered path remains public-list-only and does not infer positions. The
-Kadocomi inventory represents the site-provided list observed for the work,
+Kadocomi Full Discovery validates and saves native positions by default, including
+for a target without `discovery_scope` or `archive_order`. Without native work
+data, an unconfigured target can still use the verified expandable public list
+without changing positions or publishing a complete-listing proof. Invalid
+native data or an unverified public list makes Full incomplete. Scoped or
+archive-ordered targets still require native evidence. The Kadocomi inventory
+represents the site-provided list observed for the work,
 not a guarantee that every episode ever published is present. Missing native
 episode numbers have no identity and are never synthesized. Existing Catalog
 Sources absent from a complete proof retain their prior positions but block

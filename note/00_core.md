@@ -1648,9 +1648,10 @@ Current complete-listing inventory hooks and site-native bounded Discovery
 are available for Zeblack, BookWalker, Magapoke, Jump+, Manga ONE, Piccoma,
 Comic DAYS, Hanayume, Younganimal, Kadocomi, and ComicFUZ.
 Comic DAYS binds its validated Atom/readable-product series inventory as
-`comicdays-series:<id>`. Kadocomi opts into its native work-history inventory
-only for `discovery_scope` or `archive_order`; its unconfigured legacy path
-remains current-public-only and does not infer positions. Kadocomi's observed
+`comicdays-series:<id>`. Kadocomi Full Discovery saves validated native
+positions by default. Scoped and archive-ordered runs require native evidence.
+An unconfigured expandable list without native data can refresh public rows
+and leaves positions unchanged. Kadocomi's observed
 native list is not a claim that every episode ever published is represented;
 gapped episode numbers do not identify missing Sources and are never
 fabricated. An existing Source missing from a complete proof blocks sync.
@@ -3844,7 +3845,7 @@ and per-artifact capture fingerprint.
 - Piccoma bounded Discovery: **IMPLEMENTED**. Strictly parses canonical viewer URL product/episode identity, buffers and validates the complete product listing, then selects an inclusive latest-first range. Assigns whole-work `display_position` from oldest-first native DOM index + 1 before slicing. Free classification requires exactly the `PCM-epList_status_free` marker set across wrapper and descendants plus exact `¥0`. Fresh viewer preflight, normal three-kind ticket entry, grant-only `work_ticket` (waitfree/¥0+) and `binge_ticket` entry, and horizontal viewer/capture are implemented. Historical Phase 06-D code review and independent live Tester passed with BLOCKING 0: the standard two-product Batch-to-ZIP route produced 24 and 15 validated lossless WebP pages, explicit END, and completed Catalog artifacts. WebP requires exact JPEG-to-canvas provenance, verified white compositing, VP8L validation, and an exact RGB round-trip; encoding/provenance fallbacks remain PNG. Other layouts/resources and unobserved draw/backdrop variants remain unsupported.
 - Hanayume / Younganimal / ComicFUZ bounded Discovery and listing proof: **IMPLEMENTED**。各Adapterは検証済みfull listingと既存global positionを使い、slice前にinventoryを保持する。Younganimalのaccount-only rowsはpublic inventoryやpositionに追加しない。Fullの正常exhaustion後のみ証拠を公開し、access semanticsを変えない
 - Comic DAYS bounded Discovery and listing proof: **IMPLEMENTED**。検証済みAtom/readable-product series listingからnative series identityとlatest-first positionsを確定し、canonical episode boundaryを同一listing内で検証してからinclusive sliceを返す。Full proofは正常exhaustion後のみ公開する
-- Kadocomi opt-in bounded Discovery and listing proof: **IMPLEMENTED**。`discovery_scope`または`archive_order`指定時のみ、work-bound native arrays、explicit `episodeNo`、UUID/type/active data、exact reverse orderをstrictに検証する。legacy unconfigured pathはpublic rowsのみでposition inferenceを行わない。番号gapはSourcesとして捏造せず、existing Catalog Source absent from proofは過去positionを保持したまま`missing_listing`としてscope syncをblockする
+- Kadocomi native Full Discovery and bounded listing proof: **IMPLEMENTED**。通常のFullでもwork-bound native arrays、explicit `episodeNo`、UUID/type/active data、exact reverse orderを検証して掲載順を保存する。範囲・作品順を設定したkeyではnative証拠が必須。nativeデータのない無設定keyの展開可能な公開一覧ではpositionを推測しない。既存Sourceがproofに含まれない場合は従来位置を保持し、scope syncでは`missing_listing`とする。
 - Listing inventory evidence is committed only after successful Full exhaustion and Catalog finalization. Incremental, failed, partial, or early-closed runs cannot publish proof. Position writes affect observed inventory identities only; absent Catalog Sources retain historical positions, but those are not current-listing evidence and do not unblock reconciliation.
 - 未対応Adapterでは `supports_bounded_discovery=False` を維持する。scope付きtargetはunbounded fallbackせずWork / Item / Source同期前にfail closed
 

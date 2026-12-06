@@ -825,23 +825,11 @@ class KadocomiDiscoveryAdapter(DiscoveryAdapter):
         if work is None:
             raise DiscoveryIncompleteError("Kadocomi Watchlist target is not a supported work URL")
 
-        native_opt_in = target.discovery_scope is not None or target.archive_order is not None
-        if native_opt_in:
-            all_records, records, listing_identity = await self._discover_native_listing(
-                page,
-                target,
-                work.work_id,
-            )
-        else:
-            if target.discovery_scope is not None:
-                raise DiscoveryIncompleteError("Kadocomi bounded from/through Discovery is unsupported")
-            records = await self._discover_legacy_public_listing(page, target, work.work_id)
-            all_records = records
-            listing_identity = None
+        all_records, records, listing_identity = await self._discover_listing(page, target, work.work_id, mode=mode)
 
         for record in records:
             yield record
-        if native_opt_in and mode == "full":
+        if listing_identity is not None and mode == "full":
             self.capture_complete_listing_inventory(
                 target=target,
                 all_records=all_records,
@@ -849,13 +837,14 @@ class KadocomiDiscoveryAdapter(DiscoveryAdapter):
                 listing_identity=listing_identity,
             )
 
-    async def _discover_legacy_public_listing(
+    async def _discover_listing(
         self,
         page: Page,
         target: WatchlistTarget,
         work_id: str,
-    ) -> list[DiscoveredRecord]:
-        """Keep the established unordered, current-public-only contract unchanged."""
+        *,
+        mode: DiscoveryMode,
+    ) -> tuple[list[DiscoveredRecord], list[DiscoveredRecord], str | None]:
 
         guard = AccessGuard.from_profile(
             site="kadocomi",
@@ -884,16 +873,6 @@ class KadocomiDiscoveryAdapter(DiscoveryAdapter):
             if actual_work is None or actual_work.work_id != work_id:
                 raise DiscoveryIncompleteError("Kadocomi navigation changed the exact work identity")
 
-            title_values = await asyncio.wait_for(
-                page.locator('meta[property="og:title"]').evaluate_all(
-                    "nodes => nodes.map(node => node.content || '')"
-                ),
-                timeout=5,
-            )
-            if not isinstance(title_values, list) or len(title_values) != 1:
-                raise DiscoveryIncompleteError("Kadocomi og:title is missing or ambiguous")
-            work_title = _canonical_work_title(title_values[0])
-
             button_labels = await asyncio.wait_for(
                 page.locator("button").evaluate_all(
                     "nodes => nodes.filter(node => node.getClientRects().length > 0 && "
@@ -903,6 +882,20 @@ class KadocomiDiscoveryAdapter(DiscoveryAdapter):
                 timeout=5,
             )
             expand = _read_optional_expand_button(button_labels)
+            if target.discovery_scope is not None or target.archive_order is not None or (
+                mode == "full" and (expand is None or await page.locator("#__NEXT_DATA__").count() > 0)
+            ):
+                return await self._discover_native_listing(page, target, work_id, guard=guard, expand=expand)
+
+            title_values = await asyncio.wait_for(
+                page.locator('meta[property="og:title"]').evaluate_all(
+                    "nodes => nodes.map(node => node.content || '')"
+                ),
+                timeout=5,
+            )
+            if not isinstance(title_values, list) or len(title_values) != 1:
+                raise DiscoveryIncompleteError("Kadocomi og:title is missing or ambiguous")
+            work_title = _canonical_work_title(title_values[0])
             native_listing = None
             settled_snapshot = None
             if expand is None:
@@ -985,7 +978,7 @@ class KadocomiDiscoveryAdapter(DiscoveryAdapter):
         finally:
             await guard.close()
 
-        return records
+        return records, records, None
 
     async def _read_native_listing(
         self,
@@ -1155,131 +1148,88 @@ class KadocomiDiscoveryAdapter(DiscoveryAdapter):
         page: Page,
         target: WatchlistTarget,
         work_id: str,
+        *,
+        guard: AccessGuard,
+        expand: tuple[str, int] | None,
     ) -> tuple[list[DiscoveredRecord], list[DiscoveredRecord], str]:
-        guard = AccessGuard.from_profile(
-            site="kadocomi",
-            profile=kadocomi_access_profile(),
-            stop_on_http_403=True,
-            stop_on_http_429=True,
-            stop_on_challenge=True,
-            stop_on_captcha=True,
+        listing = await self._read_native_listing(page, work_id=work_id)
+        active_count = sum(episode.is_active for episode in listing.episodes)
+        if expand is not None:
+            button_label, declared_count = expand
+            if declared_count != active_count:
+                raise DiscoveryIncompleteError(
+                    "Kadocomi expansion count does not match native public rows"
+                )
+            await guard.check_page(page)
+            button = page.get_by_role("button", name=button_label, exact=True)
+            if await button.count() != 1 or not await button.is_visible():
+                raise DiscoveryIncompleteError("Kadocomi expansion control changed or is ambiguous")
+            if _normalize_text(await button.inner_text()) != button_label:
+                raise DiscoveryIncompleteError("Kadocomi expansion control changed")
+            await button.click(timeout=DOM_TIMEOUT_MS)
+
+        settled_snapshot = await self._wait_for_native_settled_snapshot(
+            page,
+            guard=guard,
+            listing=listing,
         )
-        guard.start(page)
-        try:
-            try:
-                response = await page.goto(
-                    target.url,
-                    wait_until="domcontentloaded",
-                    timeout=NAVIGATION_TIMEOUT_MS,
-                )
-            except (PlaywrightError, PlaywrightTimeoutError) as exc:
-                await guard.check_page(page)
-                raise DiscoveryIncompleteError("Kadocomi work page navigation did not complete") from exc
-            await guard.check_page(page)
-            if response is None or response.status != 200:
-                raise DiscoveryIncompleteError("Kadocomi work page did not return HTTP 200")
-            actual_work = parse_kadocomi_work_url(page.url)
-            if actual_work is None or actual_work.work_id != work_id:
-                raise DiscoveryIncompleteError("Kadocomi navigation changed the exact work identity")
-            listing = await self._read_native_listing(page, work_id=work_id)
+        raw_rows = settled_snapshot.get("rows")
+        rows = _parse_listing_rows(
+            raw_rows if isinstance(raw_rows, list) else [],
+            work_id=work_id,
+            base_url=page.url,
+            observed_at=now_jst(),
+        )
+        active_native = [episode for episode in listing.episodes if episode.is_active]
+        if len(rows) != len(active_native) or any(
+            row.external_id != episode.external_id or row.label != episode.title
+            for row, episode in zip(rows, active_native, strict=True)
+        ):
+            raise DiscoveryIncompleteError("Kadocomi public rows disagree with native history")
+        await guard.check_page(page)
+        final_listing = await self._read_native_listing(page, work_id=work_id)
+        final_snapshot = await _evaluate_snapshot(page)
+        if final_listing != listing or final_snapshot != settled_snapshot:
+            raise DiscoveryIncompleteError("Kadocomi native history changed before emission")
+        await guard.check_page(page)
+        final_work = parse_kadocomi_work_url(page.url)
+        if final_work is None or final_work.work_id != work_id:
+            raise DiscoveryIncompleteError("Kadocomi page identity changed before emission")
 
-            button_labels = await asyncio.wait_for(
-                page.locator("button").evaluate_all(
-                    "nodes => nodes.filter(node => node.getClientRects().length > 0 && "
-                    "getComputedStyle(node).visibility !== 'hidden').map(node => "
-                    "(node.innerText || '').replace(/\\s+/g, ' ').trim())"
-                ),
-                timeout=5,
-            )
-            expand = _read_optional_expand_button(button_labels)
-            active_count = sum(episode.is_active for episode in listing.episodes)
-            if expand is not None:
-                button_label, declared_count = expand
-                if declared_count != active_count:
-                    raise DiscoveryIncompleteError(
-                        "Kadocomi expansion count does not match native public rows"
-                    )
-                await guard.check_page(page)
-                button = page.get_by_role("button", name=button_label, exact=True)
-                if await button.count() != 1 or not await button.is_visible():
-                    raise DiscoveryIncompleteError("Kadocomi expansion control changed or is ambiguous")
-                if _normalize_text(await button.inner_text()) != button_label:
-                    raise DiscoveryIncompleteError("Kadocomi expansion control changed")
-                await button.click(timeout=DOM_TIMEOUT_MS)
-
-            settled_snapshot = await self._wait_for_native_settled_snapshot(
-                page,
-                guard=guard,
-                listing=listing,
-            )
-            raw_rows = settled_snapshot.get("rows")
-            rows = _parse_listing_rows(
-                raw_rows if isinstance(raw_rows, list) else [],
-                work_id=work_id,
-                base_url=page.url,
-                observed_at=now_jst(),
-            )
-            active_native = [episode for episode in listing.episodes if episode.is_active]
-            if len(rows) != len(active_native) or any(
-                row.external_id != episode.external_id or row.label != episode.title
-                for row, episode in zip(rows, active_native, strict=True)
-            ):
-                raise DiscoveryIncompleteError("Kadocomi public rows disagree with native history")
-            await guard.check_page(page)
-            final_listing = await self._read_native_listing(page, work_id=work_id)
-            final_snapshot = await _evaluate_snapshot(page)
-            if final_listing != listing or final_snapshot != settled_snapshot:
-                raise DiscoveryIncompleteError("Kadocomi native history changed before emission")
-            await guard.check_page(page)
-            final_work = parse_kadocomi_work_url(page.url)
-            if final_work is None or final_work.work_id != work_id:
-                raise DiscoveryIncompleteError("Kadocomi page identity changed before emission")
-
-            active_rows = {
-                row.external_id: row
-                for row in rows
-            }
-            observed_at = now_jst()
-            all_records: list[DiscoveredRecord] = []
-            for episode in reversed(listing.episodes):
-                row = active_rows.get(episode.external_id)
-                if episode.is_active and row is None:
-                    raise DiscoveryIncompleteError("Kadocomi active native episode has no public row")
-                all_records.append(
-                    DiscoveredRecord(
-                        item=DiscoveredItem(
-                            canonical_title=listing.work_title,
-                            kind="episode",
-                            order_label=episode.title,
+        active_rows = {
+            row.external_id: row
+            for row in rows
+        }
+        observed_at = now_jst()
+        all_records: list[DiscoveredRecord] = []
+        for episode in reversed(listing.episodes):
+            row = active_rows.get(episode.external_id)
+            if episode.is_active and row is None:
+                raise DiscoveryIncompleteError("Kadocomi active native episode has no public row")
+            all_records.append(
+                DiscoveredRecord(
+                    item=DiscoveredItem(
+                        canonical_title=listing.work_title,
+                        kind="episode",
+                        order_label=episode.title,
+                    ),
+                    source=DiscoveredSource(
+                        external_id=episode.external_id,
+                        url=canonical_kadocomi_episode_url(
+                            f"https://{SITE_HOST}/detail/{work_id}/episodes/{episode.episode_id}"
                         ),
-                        source=DiscoveredSource(
-                            external_id=episode.external_id,
-                            url=canonical_kadocomi_episode_url(
-                                f"https://{SITE_HOST}/detail/{work_id}/episodes/{episode.episode_id}"
-                            ),
-                            access_mode=row.access_mode if row is not None else "unknown",
-                            free_until=row.deadline if row is not None else None,
-                            available=row is not None,
-                            access_granted_until_observed=False,
-                            access_checked_at=observed_at,
-                            last_seen_at=observed_at,
-                            global_display_position=episode.episode_no,
-                        ),
-                    )
+                        access_mode=row.access_mode if row is not None else "unknown",
+                        free_until=row.deadline if row is not None else None,
+                        available=row is not None,
+                        access_granted_until_observed=False,
+                        access_checked_at=observed_at,
+                        last_seen_at=observed_at,
+                        global_display_position=episode.episode_no,
+                    ),
                 )
-            selected = self._select_native_scope(all_records, target, work_id)
-            return all_records, selected, f"kadocomi-native-work:{work_id}"
-        except DiscoveryIncompleteError:
-            raise
-        except AccessStopError as exc:
-            raise DiscoveryIncompleteError(
-                f"Kadocomi Discovery stopped by the access guard: {exc.reason}"
-            ) from exc
-        except (TimeoutError, PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError) as exc:
-            await guard.check_page(page)
-            raise DiscoveryIncompleteError("Kadocomi native episode listing did not complete") from exc
-        finally:
-            await guard.close()
+            )
+        selected = self._select_native_scope(all_records, target, work_id)
+        return all_records, selected, f"kadocomi-native-work:{work_id}"
 
     @staticmethod
     def _select_native_scope(

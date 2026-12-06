@@ -23,16 +23,18 @@ P1 Discovery, native P2 capture, P3 direct-only Batch, and P4 Tester/live-eviden
 
 ## Discovery scope and archive order (2026-10-22)
 
-For a Watchlist target with `discovery_scope` or `archive_order`, Discovery uses
-the exact work-bound native `firstEpisodes` and `latestEpisodes` lists. It
+Full Discovery uses the exact work-bound native `firstEpisodes` and
+`latestEpisodes` lists by default. Targets with `discovery_scope` or
+`archive_order` also require those lists in Incremental mode. Discovery
 requires matching declared counts and unique work-bound IDs/UUIDs, matching
 episode types, explicit positive `episodeNo` values, activity flags and exact
 reverse order before emitting records. Bounded ranges are selected from those
 validated identities and retain whole-list positions. Only normal Full
-exhaustion publishes proof; operators then review and apply
-`watch scope-sync` separately before Batch. Incremental, partial, failed, or
-early-closed runs do not refresh the proof. The unconfigured legacy path
-remains public-list-only and does not infer positions.
+exhaustion publishes proof for optional `watch scope-sync` maintenance.
+Incremental, partial, failed, or early-closed runs do not refresh the proof.
+An unconfigured target can
+refresh public Sources through a verified expandable list when the page has
+no native data. That route leaves positions unchanged and publishes no proof.
 
 The evidence is limited to two observed native response shapes (123 and 33
 rows); this is not a claim that every episode ever published is present. Native
@@ -434,7 +436,7 @@ the deliberately excluded Items in the dedicated Catalog; they are not test skip
 
 ## Legacy public-list Discovery contract (unconfigured target)
 
-For a target with neither `discovery_scope` nor `archive_order`, the adapter accepts HTTPS work-detail routes on `comic-walker.com` matching the strict `KC_<six digits>_S` work-ID shape and observed query forms. Live Discovery was verified for `KC_004915_S` and `KC_011605_S`. No-deadline free classification is work-independent for validated public rows without access gates. This legacy public-list path is unbounded and does not infer global positions. Scoped or archive-ordered targets use the separate strict native-history path described above; its bounded boundaries are validated against the complete native identity/order inventory.
+The adapter accepts HTTPS work-detail routes on `comic-walker.com` matching the strict `KC_<six digits>_S` work-ID shape and observed query forms. No-deadline free classification is work-independent for validated public rows without access gates. Default Full Discovery and scoped or archive-ordered runs use the native-history validation described above. Unconfigured Incremental and the default Full fallback for an expandable page without native data use the public-list path.
 
 When a visible expansion button matching `\u5168{N}\u8a71\u3092\u8868\u793a` is present, the legacy path requires exactly one such control and validates the expanded row count against its declared total. When absent, it requires the strict complete native first/latest inventory and matches every active native ID, label and order to the public DOM. It uses the native marker validator, including proven trailing inactive runs. Two identical scoped snapshots 500 ms apart must settle within 12 seconds; native data and DOM are rechecked before emission. Missing native evidence, incomplete/mismatched public rows, ambiguous controls, changed identity and access-guard stops remain incomplete. Neither the current DOM count nor button absence alone proves exhaustion. Both forms buffer all rows and emit only currently public Sources newest-first, without native positions or inactive Sources.
 
@@ -454,7 +456,7 @@ The row deadline is read only from the observed `\u914d\u4fe1\u671f\u9650\uff1aY
 
 The 2026-10-13 live full Discovery for `KC_011605_S` observed all 33 rows. In an isolated Catalog copy, Items/Sources 26230–26232 (第2話-2, 第2話-1, 第1話) changed from unknown to free with NULL expiry and became direct Batch candidates. All identities, display positions, 30 completed statuses, CrawlRuns and Artifacts were preserved. The normal Catalog was not changed. Refresh existing old rows with `discover --key midori-no-uta-shuushuu-gunfuu --mode full --catalog catalog.sqlite`; incremental mode can stop before reaching them. This verified listing classification and planning, not a new reader capture.
 
-On this legacy path the adapter sets `allow_inferred_display_positions=False` and emits no global position hints. Existing positions stay unchanged and new positions remain NULL. A complete full Discovery can mark absent Sources unavailable; an incomplete full run cannot reconcile missing Sources. Incremental Discovery leaves unseen Sources unchanged. Reusing an external ID preserves Source, Item, Completed, CrawlRun, and Artifact history through disappearance and republication. Scoped or archive-ordered opt-in behavior is described in the separate section above.
+On the public-list path the adapter sets `allow_inferred_display_positions=False` and emits no global position hints. Existing positions stay unchanged and new positions remain NULL. A complete full Discovery can mark absent Sources unavailable; an incomplete full run cannot reconcile missing Sources. Incremental Discovery leaves unseen Sources unchanged. Reusing an external ID preserves Source, Item, Completed, CrawlRun, and Artifact history through disappearance and republication.
 
 The shared Discovery service initializes `Work.title` from the dedicated Watchlist label and does not apply the adapter's `canonical_title`. Set that label to the actual work title.
 

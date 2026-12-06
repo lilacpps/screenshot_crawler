@@ -172,24 +172,25 @@ Reviewer BLOCKING=0。未検証・サイト依存・失敗した原画像候補�
 
 `KadocomiDiscoveryAdapter` is registered in the Discovery CLI registry.
 `KadocomiAdapter` is separately registered for manual Crawl and Batch, with
-`KadocomiSitePolicy` in the Batch policy registry. For a target with neither
-`discovery_scope` nor `archive_order`, the legacy Discovery path accepts the
+`KadocomiSitePolicy` in the Batch policy registry. Full Discovery saves
+validated native positions by default. Scoped and archive-ordered runs require
+native evidence. The public-only path accepts the
 verified work detail URL on `https://comic-walker.com`, reads the unique
 `DIV.EpisodesTabContents_root__* > UL.EpisodesTabContents_episodeList__*`
-container, and requires exactly one visible `全{N}話を表示` control. It
+container, and verifies the declared count when a visible `全{N}話を表示` control is present. It
 requires two identical scoped snapshots 500 ms apart, at the declared row
 count, within a 12-second bound before yielding any record. Page-wide
 recommendations are outside scope. Rows are buffered and validated before
-newest-first emission. This unconfigured path is unbounded and does not infer
-global positions. Targets with scope/order use the separate strict
-native-history path documented in `note/12_kadocomi.md` and
+newest-first emission. The public-only path does not infer positions. It
+supports default Full when the expandable listing has no native data, and
+unconfigured Incremental. See `note/12_kadocomi.md` and
 `site_adapters/kadocomi/README.md`.
 
 Episode source identity is `work_id:episode_id`; persisted reader targets are
 canonical query-free episode URLs. The order label comes from the observed
 `EpisodeThumbnail_title__` descendant, not publication or deadline dates. On
 the legacy unconfigured path no numeric display position is inferred: old
-positions stay unchanged and new positions stay NULL. The opt-in native path
+positions stay unchanged and new positions stay NULL. The native path
 uses explicit `episodeNo` positions for observed rows; it does not infer missing
 IDs from numeric gaps.
 

@@ -7,7 +7,13 @@ from uuid import UUID
 
 import pytest
 
-from screenshot_crawler.catalog import ArtifactInput, CatalogService
+from screenshot_crawler.catalog import (
+    ArtifactInput,
+    CatalogService,
+    ItemInput,
+    SourceInput,
+    WorkInput,
+)
 from screenshot_crawler.catalog.service import now_jst
 from screenshot_crawler.core.errors import AccessStopError
 from screenshot_crawler.discovery import DiscoveryAdapterRegistry
@@ -514,36 +520,54 @@ async def _route_native_listing(page, html: str) -> None:
 @pytest.mark.parametrize(
     ("episode_type", "active_numbers"), [("normal", (1, 2, 5)), ("pr", (1, 2, 3, 4, 5))]
 )
-async def test_kadocomi_legacy_without_expand_requires_complete_native_public_rows(
-    browser_page, tmp_path, monkeypatch, episode_type, active_numbers
+@pytest.mark.parametrize("expand", [False, True], ids=["without-expand", "with-expand"])
+async def test_kadocomi_default_full_saves_native_positions_and_history(
+    browser_page, tmp_path, monkeypatch, episode_type, active_numbers, expand,
 ) -> None:
     catalog, service = _services(tmp_path)
+    target = _target()
+    work = catalog.create_work(WorkInput(target.work_key, "Fixture Work"))
+    item = catalog.create_item(ItemInput(kind="episode", order_label="Episode 1", status="completed"), work_id=work.id)
+    existing = catalog.create_source(
+        SourceInput(target.site, f"{WORK_ID}:{_episode_id(1)}", discovery_key=target.key), item_id=item.id,
+    )
+    assert existing.display_position is None
     episodes = _native_episodes()
     episodes[4]["type"] = episode_type
     episodes[4]["internal"]["episodetype"] = episode_type
     for number in active_numbers:
         episodes[number - 1]["isActive"] = True
-    await _route_native_listing(browser_page, _native_page_html(episodes=episodes))
+    await _route_native_listing(browser_page, _native_page_html(
+        episodes=episodes, expand=expand, expand_count=len(active_numbers),
+    ))
 
-    result = await service.discover(browser_page, _target(), "full")
+    result = await service.discover(browser_page, target, "full")
 
     assert result.complete is True
-    assert (result.observed_count, result.new_count) == (len(active_numbers), len(active_numbers))
+    assert (result.observed_count, result.new_count, result.known_count) == (len(episodes), len(episodes) - 1, 1)
     sources = catalog.list_sources(site="kadocomi")
-    assert {s.external_id for s in sources} == {
+    assert catalog.get_source(existing.id).display_position == 1
+    assert catalog.get_item(item.id).status == "completed"
+    assert {s.external_id: s.display_position for s in sources} == {
+        f"{WORK_ID}:{episode['code']}": episode["internal"]["episodeNo"] for episode in episodes
+    }
+    assert {s.external_id for s in sources if s.available and s.access_mode == "free"} == {
         f"{WORK_ID}:{_episode_id(number)}" for number in active_numbers
     }
-    assert all(s.available and s.access_mode == "free" for s in sources)
-    assert all(s.display_position is None for s in sources)
-    assert catalog.get_discovery_inventory_evidence("kadocomi-test") is None
+    assert all(s.access_mode == "unknown" for s in sources if not s.available)
+    evidence = catalog.get_discovery_inventory_evidence("kadocomi-test")
+    assert evidence is not None
+    assert {p.display_position for p in evidence.positions if p.in_scope} == {
+        source.display_position for source in sources
+    }
     repeated = await service.discover(browser_page, _target(), "full")
     assert (repeated.complete, repeated.new_count, repeated.known_count) == (
-        True, 0, len(active_numbers)
+        True, 0, len(episodes)
     )
     sources = catalog.list_sources(site="kadocomi")
     monkeypatch.setattr(kadocomi_discovery, "SETTLEMENT_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(kadocomi_discovery, "SETTLEMENT_INTERVAL_MS", 1)
-    html = _native_page_html(episodes=episodes).replace(
+    html = _native_page_html(episodes=episodes, expand=expand, expand_count=len(active_numbers)).replace(
         f'/episodes/{_episode_id(5)}', f'/episodes/{_episode_id(6)}'
     )
     await _route_native_listing(browser_page, html)
@@ -554,7 +578,7 @@ async def test_kadocomi_legacy_without_expand_requires_complete_native_public_ro
 
 
 @pytest.mark.parametrize("mutation", ["missing-row", "missing-native", "wrong-native-work"])
-async def test_kadocomi_legacy_without_expand_rejects_unproven_completeness(
+async def test_kadocomi_default_without_expand_rejects_unproven_completeness(
     browser_page, tmp_path, monkeypatch, mutation
 ) -> None:
     monkeypatch.setattr(kadocomi_discovery, "SETTLEMENT_TIMEOUT_SECONDS", 0.05)
@@ -795,7 +819,7 @@ async def test_kadocomi_opt_in_scope_errors_publish_no_sources_or_proof(
 
 
 @pytest.mark.parametrize("mutation", ["native-title", "foreign-route"])
-@pytest.mark.parametrize("archive_order", [1, None], ids=["native", "legacy-no-expand"])
+@pytest.mark.parametrize("archive_order", [1, None], ids=["ordered", "default"])
 async def test_kadocomi_native_pre_emission_drift_yields_nothing(
     browser_page,
     tmp_path,
@@ -838,7 +862,7 @@ async def test_kadocomi_native_pre_emission_drift_yields_nothing(
     assert catalog.get_discovery_inventory_evidence("kadocomi-test") is None
 
 
-@pytest.mark.parametrize("archive_order", [1, None], ids=["native", "legacy-no-expand"])
+@pytest.mark.parametrize("archive_order", [1, None], ids=["ordered", "default"])
 async def test_kadocomi_final_access_guard_stop_yields_nothing(
     browser_page,
     tmp_path,
