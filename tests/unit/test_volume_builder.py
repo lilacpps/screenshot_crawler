@@ -1176,6 +1176,286 @@ def _export_fixture(library):
     return plan, args, (catalog.path, watchlist, one, two, sidecar, book)
 
 
+def test_frontmatter_cli_prepares_a_mapped_volume_without_an_episode_zip(library, capsys):
+    from PIL import Image
+
+    from screenshot_crawler.cli import _parser, _run_work
+    from screenshot_crawler.maintenance.volume_builder.storage import save_draft
+
+    catalog, watchlist, root, work, _, add = library
+    _, missing, _ = add(1, status="pending")
+    management = root.parent / "management"
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    save_draft(management, inventory, MappingDraft((Boundary(missing.id, 5),)), None)
+    initial = catalog.path.read_bytes(), watchlist.read_bytes()
+    directory = root.parent / "authorized"
+    directory.mkdir()
+    Image.new("RGB", (32, 48), "blue").save(directory / "page.png")
+    manifest = root.parent / "prepare.json"
+    manifest.write_text(json.dumps([{
+        "work_key": work.work_key, "volume": 5, "authorization": "permission record",
+        "directory": directory.name, "files": ["page.png"],
+    }]), encoding="utf-8")
+    prefix = ["work", "frontmatter", "--catalog", str(catalog.path), "--watchlist", str(watchlist),
+              "--library-root", str(root)]
+
+    def run(*options):
+        _run_work(_parser().parse_args([*prefix, *options]))
+        return json.loads(capsys.readouterr().out)
+
+    run("map", work.work_key, "5", "--local-source", "authorized", "--confirm", "edition and volume verified")
+    prepared, = run("prepare", "--manifest", str(manifest))
+    assert prepared["available_count"] == 1
+    assert prepared["volume_start_source_id"] == missing.id
+    status, = run("status", work.work_key)
+    assert status["generation"] == prepared["generation"] and status["status"] == "source_exhausted"
+    assert (catalog.path.read_bytes(), watchlist.read_bytes()) == initial
+
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_review import read_reviews
+
+    draft, _, _ = load_draft(management, inventory)
+    review, = read_reviews(management, build_plan(inventory, draft), evaluate=True)
+    assert review.confirmed is None and review.suggestion is None
+    assert "話ZIP" in review.issue
+
+
+def _frontmatter_fixture(library):
+    import io
+
+    from PIL import Image
+
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+        confirm_local_mapping,
+        prepare_volume,
+        update_mapping,
+    )
+    from tests.unit.test_frontmatter_matching import synthetic_page
+
+    catalog, watchlist, root, work, _, add = library
+    assets = root.parent / "authorized"
+    assets.mkdir(parents=True)
+    files = []
+    for number in range(7):
+        image = synthetic_page(500 + number)
+        path = assets / f"page-{number + 1:04d}.png"
+        image.save(path)
+        files.append(path)
+    body = []
+    for index, path in enumerate(files[4:], 1):
+        stream = io.BytesIO()
+        with Image.open(path) as image:
+            image.save(stream, "WEBP", lossless=True)
+        body.append((f"page-{index:04d}.webp", stream.getvalue()))
+    _, first, source = add(1, members=body)
+    _, _, book = add(2, kind="book", label="第4巻", members=(("page-0001.webp", b"fixture"),))
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    mapping = MappingDraft((Boundary(first.id, 3),), last_episode=first.id)
+    plan = build_plan(inventory, mapping)
+    management = root.parent / "management"
+    save_draft(management, inventory, mapping, None)
+    update_mapping(management, plan, 3, confirm_local_mapping(
+        volume=3, source_label="Synthetic volume", confirmation_note="manually verified",
+    ), None)
+    prepare_volume(management, plan, 3, assets, authorization="synthetic owned images", files=files,
+                   count=10, replace=False)
+    args = {"catalog": catalog.path, "watchlist": watchlist, "library": root,
+            "management": management, "root": root.parent / "final"}
+    return plan, args, (source, book), files
+
+
+def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale(library, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from time import monotonic, sleep
+
+    from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton
+
+    from screenshot_crawler.gui.frontmatter import FrontmatterDialog
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import prepare_volume
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_review import read_reviews
+
+    plan, args, _, files = _frontmatter_fixture(library)
+    app = QApplication.instance() or QApplication([])
+    owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args["catalog"],
+                                   watchlist_path=args["watchlist"], library_root=args["library"],
+                                   management_root=args["management"], output_root=args["root"])
+    owner.show()
+
+    def wait(dialog):
+        deadline = monotonic() + 20
+        while (dialog.worker is not None or getattr(dialog, "thumbnail_worker", None)) and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        app.processEvents()
+        assert dialog.worker is None, dialog.status.text()
+
+    wait(owner)
+    assert owner.frontmatter_button.isEnabled()
+    dialog = FrontmatterDialog(owner, _Worker)
+    dialog.show()
+    wait(dialog)
+    assert dialog.table.rowCount() == 2
+    assert [row.confirmed for row in dialog.rows] == [None, None]
+    dialog.reload(evaluate=True)
+    wait(dialog)
+    assert dialog.rows[0].suggestion.status == "high"
+    assert dialog.rows[0].suggestion.count == 4 and dialog.rows[0].confirmed is None
+    assert dialog.table.cellWidget(0, 2).findChildren(QToolButton)[3].icon().isNull() is False
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    dialog._confirm_high()
+    wait(dialog)
+    assert read_reviews(args["management"], plan)[0].confirmed == 4
+    owner.use_frontmatter.setChecked(True)
+    owner.generate_button.click()
+    wait(owner)
+    final, = args["root"].glob("*/*/*03*.zip")
+    with ZipFile(final) as archive:
+        assert archive.read("page-0001.png") == files[0].read_bytes()
+        assert archive.namelist()[-1] == "page-0007.webp"
+    dialog.table.selectRow(0)
+    dialog._zero()
+    dialog._confirm_selected()
+    wait(dialog)
+    dialog.reload(evaluate=True)
+    wait(dialog)
+    assert dialog.rows[0].confirmed == 0 and dialog.rows[0].suggestion.count == 4
+    from screenshot_crawler.maintenance.volume_builder.inventory import FinalizationCancelled
+
+    def cancel():
+        raise FinalizationCancelled("test cancellation")
+
+    with pytest.raises(FinalizationCancelled):
+        read_reviews(args["management"], plan, evaluate=True, check=cancel)
+    assert read_reviews(args["management"], plan)[0].confirmed == 0
+    dialog.reject()
+    reopened = FrontmatterDialog(owner, _Worker)
+    wait(reopened)
+    assert reopened.rows[0].confirmed == 0
+    prepare_volume(args["management"], plan, 3, files[0].parent, authorization="synthetic owned images",
+                   files=files, count=15, replace=False)
+    reopened.reload()
+    wait(reopened)
+    assert reopened.rows[0].stale and reopened.rows[0].confirmed is None
+    reopened.reject()
+    owner.reject()
+
+
+def test_frontmatter_export_staging_receipt_and_cleanup_without_material(library, monkeypatch):
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+        cleanup_material,
+        load_frontmatter_state,
+    )
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (
+        confirm_reviews,
+        plan_frontmatter,
+        read_reviews,
+    )
+    from screenshot_crawler.maintenance.work_finalize import (
+        generation_manifest,
+        verify_generated_output,
+    )
+
+    plan, args, originals, files = _frontmatter_fixture(library)
+    catalog, watchlist, source, copy = args["catalog"], args["watchlist"], *originals
+    before = {path: path.read_bytes() for path in (catalog, watchlist, source, copy)}
+    checked = read_reviews(args["management"], plan, evaluate=True)
+    assert checked[0].suggestion.count == 4 and checked[0].confirmed is None
+    with pytest.raises(ValueError, match="未確定"):
+        plan_frontmatter(args["management"], plan)
+    original = export.apply_export(plan, **args)
+    original_manifest = original.manifest.read_bytes()
+    original_output = {path.name: path.read_bytes() for path in original.directory.iterdir()}
+    assert "frontmatter" not in json.loads(original_manifest)
+    confirm_reviews(args["management"], plan, checked, {3: 4})
+    approved = plan_frontmatter(args["management"], plan)
+    with pytest.raises(ValueError, match="再生成を承認"):
+        export.apply_export(approved, **args)
+
+    writer = export.write_json
+
+    def prevent_manifest(path, record):
+        if path == original.manifest and record.get("frontmatter"):
+            raise OSError("simulated manifest write failure")
+        writer(path, record)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(export, "write_json", prevent_manifest)
+        with pytest.raises(OSError, match="simulated"):
+            export.apply_export(approved, **args, replace_existing=True)
+    assert original.manifest.read_bytes() == original_manifest
+    assert {path.name: path.read_bytes() for path in original.directory.iterdir()} == original_output
+    result = export.apply_export(approved, **args, replace_existing=True)
+    assert result.status == "generated"
+    assert export.apply_export(approved, **args).status == "already_generated"
+    merged, = result.directory.glob("*03*.zip")
+    copied, = result.directory.glob("*04*.zip")
+    assert copied.read_bytes() == before[copy]
+    with ZipFile(merged) as archive, ZipFile(source) as episode:
+        assert [archive.read(f"page-{number:04d}.png") for number in range(1, 5)] == [
+            path.read_bytes() for path in files[:4]
+        ]
+        assert [archive.read(name) for name in archive.namelist()[4:]] == [episode.read(name) for name in episode.namelist()]
+    assert all(path.read_bytes() == data for path, data in before.items())
+
+    completion = WorkCompletion(plan.inventory.work.work_key, catalog, watchlist, args["library"],
+                                args["management"], args["library"].parent / "crawl-status")
+    paths = RecrawlPaths(catalog, watchlist, args["library"], args["library"].parent / "reimport-backup",
+                         completion.status, completion.management)
+    material = approved.frontmatter[0].material
+    _, token, _ = load_frontmatter_state(args["management"], plan.inventory)
+    cleanup_material(args["management"], plan.inventory, 3, material["generation"],
+                     expected_token=token, invalidate_current=True)
+    with pytest.raises(FinalizationStale, match="承認失効"):
+        export.apply_export(approved, **args)
+    manifest = generation_manifest(completion)
+    assert manifest["frontmatter"][0]["added_count"] == 4
+    assert verify_generated_output(completion, manifest) == result.directory
+    preview = preview_finalization(completion, paths)
+    assert preview.ready, preview.blockers
+    receipt = apply_finalization(completion, paths, preview)
+    assert receipt["generation_operation"] == manifest["operation"]
+    cleanup = preview_cleanup(completion)
+    assert len(cleanup.records) == 2
+    assert apply_cleanup(completion, cleanup).completed == 2
+    assert verify_generated_output(completion, manifest) == result.directory
+
+
+def test_frontmatter_changed_during_export_rolls_back_and_zero_requires_approval(library):
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (
+        confirm_reviews,
+        plan_frontmatter,
+        read_reviews,
+    )
+
+    plan, args, (episode, _), _ = _frontmatter_fixture(library)
+    preview = read_reviews(args["management"], plan, evaluate=True)
+    confirm_reviews(args["management"], plan, preview, {3: 4})
+    approved = plan_frontmatter(args["management"], plan)
+    source_bytes = episode.read_bytes()
+    material = approved.frontmatter[0].pages[0]
+
+    def change_material(message):
+        if "公開前" in message:
+            raw = material.read_bytes()
+            material.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+
+    with pytest.raises(FinalizationStale, match="承認失効"):
+        export.apply_export(approved, **args, progress=change_material)
+    assert not export.export_pending(args["management"], plan.inventory.work.work_key)
+    assert not tuple(args["root"].rglob("*.zip"))
+    assert episode.read_bytes() == source_bytes
+    with pytest.raises(ValueError, match="承認失効"):
+        plan_frontmatter(args["management"], plan)
+    after = read_reviews(args["management"], plan)
+    confirm_reviews(args["management"], plan, after, {3: 0})
+    result = export.apply_export(plan_frontmatter(args["management"], plan), **args)
+    assert json.loads(result.manifest.read_text(encoding="utf-8"))["frontmatter"][0]["added_count"] == 0
+    merged, = result.directory.glob("*03*.zip")
+    with ZipFile(merged) as archive, ZipFile(episode) as input_archive:
+        assert archive.namelist() == input_archive.namelist()
+
+
 def test_export_mixed_work_and_idempotency(library):
     plan, args, source = _export_fixture(library)
     before = [path.read_bytes() for path in source]

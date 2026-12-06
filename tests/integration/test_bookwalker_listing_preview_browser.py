@@ -111,6 +111,16 @@ async def test_preview_deduplicates_links_only_inside_each_card_without_product_
     assert upstream['calls'] == [('GET', URL)]
 
 
+async def test_frontmatter_public_reference_reads_only_series_and_selected_product(browser_page, upstream):
+    adapter = bw.BookWalkerDiscoveryAdapter()
+    preview, products, title = await adapter.preview_frontmatter_series(browser_page, target())
+    assert preview.ready and title == 'Synthetic'
+    assert products[-1].external_id == _uuid(1)
+    await adapter.preview_frontmatter_author(browser_page, products[-1])
+    assert upstream['calls'] == [('GET', URL), ('GET', products[-1].url)]
+    assert await browser_page.evaluate('typeof window.viewerStarted') == 'undefined'
+
+
 @pytest.mark.parametrize('fault', ['duplicate', 'two_ids', 'hidden', 'query', 'fragment', 'credentials', 'port',
     'partial', 'counts', 'no_count', 'one_count', 'sort', 'no_sort', 'pagination', 'canonical', 'redirect', 'http'])
 async def test_partial_ambiguous_or_unsafe_series_is_blocked_before_writes(browser_page, upstream, tmp_path, fault):

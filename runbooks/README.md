@@ -116,4 +116,4 @@ This avoids noisy rename diffs and broken instructions during an in-progress inv
   既存巻コンパイルとの終了確定・任意元ZIP整理（planned）。
 
 - [Work終了処理 — 巻頭ページ補完](work-finalization-frontmatter/README.md) —
-  BOOK☆WALKER巻紐付け、許諾済み巻頭素材管理、本編画像照合、全巻プレビュー、既存巻ZIP生成・終了確定との統合（planned）。
+  BOOK☆WALKERの公開書誌による巻紐付け、許諾済みローカル素材、本編画像照合、全巻プレビュー、巻ZIP生成・終了確定との統合（人工fixtureで検証済み）。

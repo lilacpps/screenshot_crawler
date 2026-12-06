@@ -4816,3 +4816,17 @@ while ambiguous missing-mapping cases remain conservatively guarded. Synthetic
 coverage verifies retained=true, subsequent ordinary mapping/native-call=false,
 and missing mapping with either a current segment or carry history retains the
 strict guard. No proof or JPEG gate is weakened.
+
+## 作品終了処理の巻頭紐付け（2026-12-06）
+
+巻頭補完は既存Discoveryの正規シリーズ一覧を再利用する。選択商品の著者は、
+静的な正規商品ページから取得してWorkと照合する。掲載位置を実巻番号に使わず、
+明示巻番号または既存の第1巻判定、作品と著者の一致、利用者による版の確認が必要。
+登録済みシリーズURLが一つなら再利用できる。完全性を証明できない一覧と曖昧な版は
+要確認となり、許諾済みローカル素材の実巻への紐付けを利用できる。
+
+静的な公開画面の読み取りだけに共有CDP、Playwright、AccessGuardを使う。
+第14条・第15条・第35条で通常試し読みの閲覧と複写・保管・再利用の利用条件を確認し、
+本機能向けの明示許諾が確認できなかったため、readerによる素材準備は未実装。
+人工Chromium fixtureで公開一覧と選択商品のGET、reader遷移や先読みの抑止を確認した。
+通常crawl、取得権限、Batch、quotaの既存経路は従来どおり。

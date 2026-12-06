@@ -7,11 +7,14 @@ import re
 import stat
 from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from .inventory import IMAGE_SUFFIXES, FinalizationError, InputArchive, checked_path, file_state
 from .planner import PlannedVolume
+
+if TYPE_CHECKING:
+    from .frontmatter_review import ReviewVolume
 
 _CHUNK = 1024 * 1024
 _MAX_PAGE_BYTES = 128 * _CHUNK
@@ -63,8 +66,8 @@ def page_members(archive: ZipFile, filename: Path, count: int) -> list[ZipInfo]:
     return members
 
 
-def inspect_volume(volume: PlannedVolume) -> int:
-    total = 0
+def inspect_volume(volume: PlannedVolume, *, prefix_count: int = 0, prefix_bytes: int = 0) -> int:
+    total = prefix_bytes
     for row in volume.rows:
         assert row.path is not None and row.page_count is not None
         try:
@@ -72,7 +75,7 @@ def inspect_volume(volume: PlannedVolume) -> int:
                 total += sum(info.file_size for info in page_members(archive, row.path, row.page_count))
         except BadZipFile as exc:
             raise FinalizationError(f"不正なZIP: {row.path}") from exc
-    if total > _MAX_ARCHIVE_BYTES or volume.page_count > _MAX_ARCHIVE_PAGES:
+    if total > _MAX_ARCHIVE_BYTES or volume.page_count + prefix_count > _MAX_ARCHIVE_PAGES:
         raise FinalizationError(f"第{volume.number}巻のページ件数またはサイズが上限を超えています")
     return total
 
@@ -106,8 +109,11 @@ def _page_evidence(
 
 def write_verified_volume(
     volume: PlannedVolume, destination: Path, check: Callable[[], None],
+    *, frontmatter: ReviewVolume | None = None,
 ) -> dict:
     if volume.mode == "copy":
+        if frontmatter is not None:
+            raise FinalizationError("既存巻ZIPには巻頭素材を追加できません")
         row = volume.rows[0]
         assert row.path is not None and row.artifact is not None
         pages = _page_evidence(row, check, None, 1)
@@ -118,6 +124,8 @@ def write_verified_volume(
     else:
         pages = []
         with ZipFile(destination, "x", compression=ZIP_DEFLATED, compresslevel=1) as output:
+            if frontmatter is not None and frontmatter.confirmed:
+                pages.extend(_prepend_material(output, frontmatter, check))
             for row in volume.rows:
                 pages.extend(_page_evidence(row, check, output, len(pages) + 1))
         copied_hash = None
@@ -140,3 +148,25 @@ def write_verified_volume(
         "volume": volume.number, "mode": volume.mode, "file": destination.name,
         "sha256": sha256, "page_count": len(pages), "pages": pages,
     }
+
+
+def _prepend_material(output: ZipFile, approved: ReviewVolume, check):
+    count = approved.confirmed
+    if approved.material is None or count is None or not 0 < count <= len(approved.pages):
+        raise FinalizationError("巻頭素材と確定枚数を確認できません")
+    records = []
+    for index, (path, proof) in enumerate(zip(approved.pages[:count], approved.material["pages"][:count],
+                                              strict=True), 1):
+        check()
+        path = checked_path(path)
+        state = file_state(path)
+        if state[0] != proof["size"]:
+            raise FinalizationError("巻頭素材のサイズが確定時と異なります")
+        name = f"page-{index:04d}{path.suffix}"
+        with path.open("rb") as source, output.open(name, "w") as destination:
+            sha256 = stream_hash(source, check, destination)
+        if sha256 != proof["sha256"] or file_state(path) != state:
+            raise FinalizationError("巻頭素材が確定時と異なります")
+        records.append({"member": name, "sha256": sha256, "crc32": output.getinfo(name).CRC,
+                        "frontmatter_index": index})
+    return records

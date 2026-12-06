@@ -23,9 +23,11 @@ from screenshot_crawler.maintenance.volume_builder.export import (
     _key,
     _safe_name,
     export_pending,
+    generation_plan_digest,
     output_names,
 )
 from screenshot_crawler.maintenance.volume_builder.inventory import (
+    IMAGE_SUFFIXES,
     FinalizationError,
     checked_path,
     digest,
@@ -84,13 +86,9 @@ def generation_manifest(completion: WorkCompletion) -> dict:
     if not manifest or manifest.get("verified") is not True:
         raise FinalizationError("検証済みの巻生成記録がありません")
     try:
-        binding = {"work": manifest["work"], "output": manifest["output"]}
-        plan = (manifest["input_revision"], manifest["mapping"], binding)
-        if "layout_revision" in manifest:
-            plan += (manifest["layout_revision"],)
         if (
             UUID(manifest["operation"]).hex != manifest["operation"]
-            or digest(plan) != manifest["plan_digest"]
+            or generation_plan_digest(manifest) != manifest["plan_digest"]
         ):
             raise FinalizationError("巻生成記録の計画digestが一致しません")
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
@@ -188,12 +186,13 @@ def _verify_inputs(plan, manifest, check) -> None:
             raise FinalizationError("完成品の保存先が巻設定と一致しません")
         if len(plan.volumes) != len(manifest["volumes"]):
             raise FinalizationError("巻数が生成記録と一致しません")
+        material = _frontmatter_records(plan, manifest)
         for volume, name, record in zip(plan.volumes, names, manifest["volumes"], strict=True):
-            if (volume.number, volume.mode, name, volume.page_count) != (
+            pages = _verified_prefix(material.get(volume.number), record["pages"])
+            if (volume.number, volume.mode, name, volume.page_count + len(pages)) != (
                 record["volume"], record["mode"], record["file"], record["page_count"],
             ):
                 raise FinalizationError("巻構成やページ数が生成記録と一致しません")
-            pages = []
             for row in volume.rows:
                 for proof in _page_evidence(row, check, None, 1):
                     if volume.mode == "merge":
@@ -203,8 +202,46 @@ def _verify_inputs(plan, manifest, check) -> None:
                 raise FinalizationError("巻の収録順と実測ページが生成記録と一致しません")
             if volume.mode == "copy" and record["sha256"] != volume.rows[0].artifact.sha256.lower():
                 raise FinalizationError("そのまま収録した巻の実測SHAが一致しません")
-    except (KeyError, TypeError) as exc:
+    except (IndexError, KeyError, TypeError) as exc:
         raise FinalizationError("生成記録に完全な収録証拠がありません") from exc
+
+
+def _frontmatter_records(plan, manifest) -> dict:
+    if "frontmatter" not in manifest:
+        return {}
+    entries = manifest["frontmatter"]
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise FinalizationError("巻頭追加の生成記録が不正です")
+    numbers = [volume.number for volume in plan.volumes if volume.mode == "merge"]
+    if [entry.get("volume") for entry in entries] != numbers:
+        raise FinalizationError("巻頭追加の生成記録と話統合巻が一致しません")
+    return {entry["volume"]: entry for entry in entries}
+
+
+def _verified_prefix(selection: dict | None, output_pages: list[dict]) -> list[dict]:
+    """Check stored insertion evidence independently of retained material files."""
+    if selection is None:
+        return []
+    count = selection["added_count"]
+    if type(count) is not int or count < 0 or count > len(output_pages):
+        raise FinalizationError("巻頭追加枚数の生成記録が不正です")
+    if count == 0:
+        return []
+    material = selection["material"]
+    approval = selection["approval_input"]
+    if (not isinstance(material, dict) or not isinstance(approval, dict)
+            or approval.get("pages_verified") is not True or not approval.get("body")
+            or not isinstance(material.get("pages"), list) or count > len(material["pages"])):
+        raise FinalizationError("巻頭ページの承認証拠がありません")
+    prefix = output_pages[:count]
+    for index, (page, source) in enumerate(zip(prefix, material["pages"][:count], strict=True), 1):
+        member = source["name"]
+        suffix = Path(member).suffix
+        if (suffix not in IMAGE_SUFFIXES or member != f"page-{index:04d}{suffix}"
+                or page.get("frontmatter_index") != index or page.get("member") != member
+                or page.get("sha256") != source["sha256"] or "source_id" in page):
+            raise FinalizationError("巻頭素材と生成ZIPの先頭ページ記録が一致しません")
+    return prefix
 
 
 def preview_finalization(

@@ -389,6 +389,21 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
         preview, _products, _title = await self._read_preview_listing(page, target)
         return preview
 
+    async def preview_frontmatter_series(self, page, target):
+        """Reuse the complete public listing with titles and edition signals."""
+        return await self._read_preview_listing(page, target)
+
+    async def preview_frontmatter_author(self, page, product: BookWalkerListedProduct):
+        from screenshot_crawler.registration.observation import (
+            registration_document,
+            require_canonical,
+        )
+
+        async with registration_document(page, product.url):
+            await require_canonical(page, product.url)
+            values = await page.locator('.t-c-product-main-data__authors').all_text_contents()
+            return clean_bookwalker_author(values[0]) if len(values) == 1 else None
+
     async def prepare_exclusion_preview(self, page, target):
         self._prepared_series_listing = None
         preview, products, title = await self._read_preview_listing(page, target)

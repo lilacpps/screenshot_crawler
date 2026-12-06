@@ -1024,3 +1024,11 @@ Discovery, acquisition, quality checks, preparation for re-acquisition and
 renumber use the current archive state. Archive saves share Catalog job
 exclusion with managed execution. A restore preserves historical status and
 requires an operator to review the location of the original ZIPs.
+
+## 作品終了処理の巻頭ページ補完（2026-12-06）
+
+任意の巻頭補完は、許諾済みローカル画像の明示的な採用と、先頭話ZIPの画像照合で行う。
+BOOK☆WALKERの公開書誌は商品紐付けの証拠に使う。通常試し読み画像の複写・保管と
+再利用について実装範囲に対する許諾は未確認のため、素材は利用者が許諾根拠とともに用意する。
+追加枚数は0を含む明示確定とし、出力計画の証拠に素材世代・順序・承認を含める。
+出力の再検証は完成品と保存済み証拠で成立し、巻頭素材の保管期間と元話ZIP整理を独立させる。

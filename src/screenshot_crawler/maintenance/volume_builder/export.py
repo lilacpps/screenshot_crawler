@@ -20,6 +20,8 @@ from screenshot_crawler.maintenance.work_deletion_gate import (
 )
 from screenshot_crawler.watchlist.service import WatchlistService
 
+from .frontmatter import frontmatter_lock
+from .frontmatter_review import frontmatter_evidence, plan_frontmatter
 from .inventory import (
     FinalizationCancelled,
     FinalizationError,
@@ -31,7 +33,7 @@ from .inventory import (
 )
 from .packaging import archive_hash, inspect_volume, write_verified_volume
 from .planner import VolumePlan, build_plan, row_label
-from .storage import input_identity, load_reference, read_json, work_file, write_json
+from .storage import input_identity, load_draft, load_reference, read_json, work_file, write_json
 
 
 def _no_op(*_args):
@@ -254,7 +256,9 @@ def apply_export(
     with _locked(catalog, watchlist, library, management, root) as (output, records):
         manifest = work_file(records, "finalization", work_key)
         mapping = work_file(records, "volume_mapping", work_key)
-        with CatalogJobLock(manifest), CatalogJobLock(mapping):
+        with CatalogJobLock(manifest), CatalogJobLock(mapping), ExitStack() as locks:
+            if approved.frontmatter is not None:
+                locks.enter_context(frontmatter_lock(records, work_key))
             pending = _journal_path(records, work_key)
             if read_json(pending) is not None:
                 raise FinalizationError("復旧待ちの操作があります。先に復旧を実行してください")
@@ -268,17 +272,45 @@ def apply_export(
                 stored = load_reference(records, inventory)
                 if not stored or stored.get("evidence_digest") != plan.draft.reference_evidence:
                     raise FinalizationStale("公開巻情報が変わりました。開始話を再照合してください")
+            if approved.frontmatter is not None:
+                plan = _recheck_frontmatter(records, plan, frontmatter_evidence(approved), check)
             destination, names = output_names(plan, output)
             owner = _ownership(plan, catalog)
             return _publish(
                 plan, output, destination, names, pending, manifest, owner, replace_existing,
                 check, progress, lambda: read_inventory(catalog, watchlist, library, work_key, check=check),
+                records,
             )
+
+
+def _recheck_frontmatter(records, plan, expected, check):
+    saved, _, token = load_draft(records, plan.inventory)
+    if token is not None and saved != plan.draft:
+        raise FinalizationStale("保存済みの巻設定が変わりました。再確認してください")
+    try:
+        prepared = plan_frontmatter(records, plan, check=check)
+    except FinalizationCancelled:
+        raise
+    except FinalizationError as exc:
+        raise FinalizationStale(str(exc)) from exc
+    if frontmatter_evidence(prepared) != expected:
+        raise FinalizationStale("巻頭の承認または素材が変わりました。再確認してください")
+    return prepared
+
+
+def generation_plan_digest(record: dict) -> str:
+    values = (record["input_revision"], record["mapping"],
+              {"work": record["work"], "output": record["output"]})
+    if "layout_revision" in record:
+        values += (record["layout_revision"],)
+    if "frontmatter" in record:
+        values += (record["frontmatter"],)
+    return digest(values)
 
 
 def _publish(
     plan, root, destination, names, pending, manifest, owner, replace_existing, check, progress,
-    reread,
+    reread, records,
 ):
     _reject_alias(destination.parent)
     _reject_alias(destination)
@@ -289,8 +321,13 @@ def _publish(
     if not plan.draft.separate_sources:
         # Preserve the digest of plans saved before named supplements were tracked.
         mapping.pop("separate_sources")
-    legacy_digest = digest((plan.inventory.revision, mapping, binding))
-    plan_digest = digest((plan.inventory.revision, mapping, binding, plan.inventory.layout_revision))
+    materials = frontmatter_evidence(plan)
+    plan_record = {**binding, "input_revision": plan.inventory.revision, "mapping": mapping,
+                   "layout_revision": plan.inventory.layout_revision}
+    if materials is not None:
+        plan_record["frontmatter"] = materials
+    legacy_digest = generation_plan_digest({key: val for key, val in plan_record.items() if key != "layout_revision"})
+    plan_digest = generation_plan_digest(plan_record)
     old_hashes = {}
     if previous is not None and any(previous.get(key) != value for key, value in binding.items()):
         raise FinalizationError("このWorkの生成記録は別の完成品または出力先に属します")
@@ -308,11 +345,15 @@ def _publish(
         raise FinalizationError("生成記録が示す完成品がありません。移動先を確認してください")
 
     required = 0
+    selected = {row.number: row for row in (plan.frontmatter or ())}
     for volume in plan.volumes:
         check()
-        unpacked = inspect_volume(volume)
+        row = selected.get(volume.number)
+        count = row.confirmed if row else 0
+        prefix_bytes = sum(page["size"] for page in row.material["pages"][:count]) if count else 0
+        unpacked = inspect_volume(volume, prefix_count=count, prefix_bytes=prefix_bytes)
         required += (sum(row.file_state[0] for row in volume.rows)
-                     if volume.mode == "copy" else unpacked + unpacked // 100 + 1024 * volume.page_count)
+                     if volume.mode == "copy" else unpacked + unpacked // 100 + 1024 * (volume.page_count + count))
     if shutil.disk_usage(root).free < required:
         raise FinalizationError("完成品の生成に必要な空き容量がありません")
     operation = uuid4().hex
@@ -334,11 +375,18 @@ def _publish(
         for volume, name in zip(plan.volumes, names, strict=True):
             check()
             progress(f"第{volume.number}巻を生成・検証中…")
-            volumes.append(write_verified_volume(volume, stage / name, check))
+            frontmatter = selected.get(volume.number)
+            if frontmatter is None:
+                volumes.append(write_verified_volume(volume, stage / name, check))
+            else:
+                volumes.append(write_verified_volume(volume, stage / name, check, frontmatter=frontmatter))
         check()
         progress("公開前に入力ZIPの変更を確認中…")
-        if reread().revision != plan.inventory.revision:
+        current = reread()
+        if current.revision != plan.inventory.revision:
             raise FinalizationStale("生成中に入力が変わりました。再読込してください")
+        if materials is not None:
+            _recheck_frontmatter(records, build_plan(current, plan.draft), materials, check)
         journal["new_hashes"] = {record["file"]: record["sha256"] for record in volumes}
         write_json(pending, journal)
         if old_id is not None and (
@@ -352,12 +400,11 @@ def _publish(
             _rename(destination, backup)
         _rename(stage, destination)
         write_json(manifest, {
-            "schema_version": 1, **binding, "operation": operation, "plan_digest": plan_digest,
-            "input_revision": plan.inventory.revision, "verified_at": datetime.now(UTC).isoformat(),
-            "layout_revision": plan.inventory.layout_revision,
+            "schema_version": 1, **plan_record, "operation": operation, "plan_digest": plan_digest,
+            "verified_at": datetime.now(UTC).isoformat(),
             "verified": True, "directory_id": journal["stage_id"],
             "previous_directory": str(backup) if old_id is not None else None,
-            "mapping": mapping, "volumes": volumes,
+            "volumes": volumes,
             "inputs": [
                 {
                     "item_id": row.item.id, "source_id": row.source.id, "run_id": row.run.id,

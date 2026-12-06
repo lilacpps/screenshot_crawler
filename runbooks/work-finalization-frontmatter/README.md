@@ -1,6 +1,6 @@
 # Work終了処理 — 巻頭ページ補完 Runbook
 
-> PLANNED / NOT IMPLEMENTED — 2026-12-06
+> 許諾済みローカル素材経路を実装し、人工fixtureで検証済み — 2026-12-06
 > 対象: Windows/PySide6、既存work_key単位の巻コンパイル。進捗: [PROGRESS.md](PROGRESS.md)。
 > 既存の [巻統合](../work-finalization-volume-builder/README.md) / [終了確定](../work-finalization-completion/README.md) の後続・独立拡張。
 

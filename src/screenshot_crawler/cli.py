@@ -513,6 +513,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     work = subparsers.add_parser("work", help="Work maintenance operations")
     work_subparsers = work.add_subparsers(dest="work_action", required=True)
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_cli import add_frontmatter_parser
+
+    add_frontmatter_parser(work_subparsers)
     work_delete = work_subparsers.add_parser("delete", help="Preview/apply Work deletion or manage recovery")
     delete_selector = work_delete.add_mutually_exclusive_group()
     delete_selector.add_argument("--work-key", help="Exact Work key to preview or delete")
@@ -1444,6 +1447,11 @@ def _run_catalog(args: argparse.Namespace) -> None:
 
 
 def _run_work(args: argparse.Namespace) -> None:
+    if args.work_action == "frontmatter":
+        from screenshot_crawler.maintenance.volume_builder.frontmatter_cli import run_frontmatter
+
+        run_frontmatter(args)
+        return
     service = WorkDeletionPreviewService()
     if args.work_action != "delete":
         raise WorkDeletionApplyError(f"unsupported work action: {args.work_action}")

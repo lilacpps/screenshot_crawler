@@ -1,0 +1,90 @@
+"""Read public BookWalker metadata for an explicitly selected Work and volume."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from screenshot_crawler.site_adapters.bookwalker.access import bookwalker_access_profile
+from screenshot_crawler.site_adapters.bookwalker.discovery import (
+    BookWalkerDiscoveryAdapter,
+    BookWalkerListedProduct,
+    find_bookwalker_first_volume_candidates,
+    normalize_bookwalker_series_title,
+    parse_bookwalker_order,
+)
+from screenshot_crawler.watchlist.models import WatchlistTarget
+from screenshot_crawler.watchlist.service import WatchlistService
+
+from .frontmatter import confirm_bookwalker_mapping
+from .inventory import FinalizationError, InputInventory
+from .piccoma_reference import public_reference_session
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesReference:
+    url: str
+    title: str
+    digest: str
+    products: tuple[BookWalkerListedProduct, ...]
+    registered: bool
+
+    def candidates(self, number: int) -> tuple[BookWalkerListedProduct, ...]:
+        unnumbered = find_bookwalker_first_volume_candidates(list(self.products), self.title) if number == 1 else ()
+        return tuple(product for product in self.products if not product.special and (
+            parse_bookwalker_order(product.title)[0] == str(number) or product.external_id in unnumbered
+        ))
+
+
+def registered_series(watchlist: Path, work_key: str) -> tuple[str, ...]:
+    adapter = BookWalkerDiscoveryAdapter()
+    targets = WatchlistService(watchlist).read_document(require_file=True).targets
+    return tuple(dict.fromkeys(
+        resolved.discovery_url for target in targets
+        if target.work_key == work_key and target.site == "bookwalker"
+        and (resolved := adapter.resolve_registration_url(target.url)).discovery_url is not None
+    ))
+
+
+async def read_series(
+    inventory: InputInventory, watchlist: Path, runtime: Path, url: str = "",
+) -> SeriesReference:
+    adapter = BookWalkerDiscoveryAdapter()
+    saved = registered_series(watchlist, inventory.work.work_key)
+    if not url:
+        if len(saved) != 1:
+            raise FinalizationError("BOOK☆WALKERのシリーズURLを指定してください")
+        url = saved[0]
+    canonical = adapter.resolve_registration_url(url).discovery_url
+    if canonical is None or url != canonical:
+        raise FinalizationError("BOOK☆WALKERの正規シリーズ一覧URLを指定してください")
+    work = inventory.work
+    target = WatchlistTarget("frontmatter-preview", work.work_key, "bookwalker", canonical, work.title)
+    async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
+        preview, products, title = await session.observe(
+            lambda page: adapter.preview_frontmatter_series(page, target),
+        )
+    if normalize_bookwalker_series_title(title) != normalize_bookwalker_series_title(work.title):
+        raise FinalizationError("公開シリーズの作品名が現在のWorkと一致しません")
+    return SeriesReference(canonical, title, preview.digest, tuple(products), canonical in saved)
+
+
+async def select_product(
+    inventory: InputInventory, reference: SeriesReference, runtime: Path,
+    number: int, product_id: str, note: str,
+) -> dict:
+    product = next((item for item in reference.candidates(number) if item.external_id == product_id), None)
+    if product is None:
+        raise FinalizationError("選択された商品を指定巻の公開一覧で確認できません")
+    adapter = BookWalkerDiscoveryAdapter()
+    async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
+        author = await session.observe(lambda page: adapter.preview_frontmatter_author(page, product))
+    expected = normalize_bookwalker_series_title(inventory.work.author)
+    actual = normalize_bookwalker_series_title(author)
+    if not (expected and actual and expected == actual):
+        raise FinalizationError("別作品または著者不明の商品です。Workとの対応を確認できません")
+    return {
+        **confirm_bookwalker_mapping(
+            volume=number, product_id=product_id, url=product.url, title=product.title or "",
+            confirmation_note=note, series_url=reference.url,
+        ),
+        "series_digest": reference.digest, "public_author": author,
+    }

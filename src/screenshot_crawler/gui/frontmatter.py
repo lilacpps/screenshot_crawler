@@ -1,0 +1,546 @@
+"""The optional frontmatter workspace inside Work finalization."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+from pathlib import Path
+from threading import Event
+from zipfile import BadZipFile
+
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Slot
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+    MAX_MATERIAL_PAGES,
+    confirm_local_mapping,
+    decode_material_page,
+    load_frontmatter_state,
+    prepare_volume,
+    update_mapping,
+)
+from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import (
+    read_series,
+    select_product,
+)
+from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (
+    confirm_reviews,
+    read_reviews,
+)
+from screenshot_crawler.maintenance.volume_builder.inventory import (
+    FinalizationCancelled,
+    FinalizationStale,
+)
+
+
+def _preview_png(image, size):
+    with image:
+        image.thumbnail(size)
+        stream = io.BytesIO()
+        image.convert("RGBA").save(stream, "PNG")
+    return stream.getvalue()
+
+
+def _pixmap(data):
+    pixmap = QPixmap()
+    if data:
+        pixmap.loadFromData(data)
+    return pixmap
+
+
+class FrontmatterDialog(QDialog):
+    def __init__(self, owner, worker_type):
+        super().__init__(owner)
+        self.owner, self.worker_type = owner, worker_type
+        self.root, self.plan = owner.management_root, owner.plan
+        self.worker = None
+        self.thumbnail_worker = None
+        self.thumbnail_cancel = Event()
+        self.thumbnail_cache = {}
+        self.closing = False
+        self.rows = ()
+        self.choices = {}
+        self.anchor = {}
+        self.visible = ()
+        self.setWindowTitle("巻頭ページ補完")
+        self.resize(1120, 590)
+        layout = QVBoxLayout(self)
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        self.series_url = QLineEdit()
+        self.series_url.setPlaceholderText("BOOK☆WALKERのシリーズ一覧URL（登録済みなら省略可）")
+        controls.addWidget(self.series_url, 1)
+        self._button(controls, "公開巻を選択…", self._map_public)
+        self._button(controls, "ローカル素材を紐付け…", self._map_local)
+        self._button(controls, "紐付け解除", self._unmap)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        self._button(actions, "素材を準備・更新…", self._prepare)
+        self._button(actions, "再読込", self.reload)
+        self._button(actions, "全巻を照合", lambda: self.reload(evaluate=True))
+        self._button(actions, "0 枚を指定", self._zero)
+        self._button(actions, "画像を比較…", self._compare)
+        self._button(actions, "選択巻を確定…", self._confirm_selected)
+        self._button(actions, "高確信度を一括確定…", self._confirm_high)
+        self.filter = QComboBox()
+        self.filter.addItems(["全巻", "未準備", "要確認", "未確定"])
+        self.filter.currentIndexChanged.connect(self._render)
+        actions.addWidget(self.filter)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["実巻・紐付け", "状態・照合結果", "巻頭素材（挿入する最後の画像をクリック）"])
+        self.table.setColumnWidth(0, 170)
+        self.table.setColumnWidth(1, 300)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalScrollBar().valueChanged.connect(self._schedule_thumbnails)
+        layout.addWidget(self.table, 1)
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        footer = QHBoxLayout()
+        layout.addLayout(footer)
+        footer.addStretch()
+        self._button(footer, "処理を取り消す", self._cancel)
+        self._button(footer, "閉じる", self.reject)
+        self.reload()
+
+    def _button(self, layout, text, action):
+        button = QPushButton(text)
+        button.clicked.connect(action)
+        layout.addWidget(button)
+
+    def _start(self, operation, callback, message):
+        if self.worker is not None:
+            return
+        self.cancel = Event()
+        self.completed = callback
+        self.status.setText(message)
+        self.worker = self.worker_type(lambda progress: operation(self._check, progress))
+        self.worker.signals.succeeded.connect(self._finished, Qt.ConnectionType.QueuedConnection)
+        self.worker.signals.failed.connect(self._failed, Qt.ConnectionType.QueuedConnection)
+        self.worker.signals.progress.connect(self.status.setText, Qt.ConnectionType.QueuedConnection)
+        QThreadPool.globalInstance().start(self.worker)
+
+    def _check(self):
+        if self.cancel.is_set():
+            raise FinalizationCancelled("巻頭処理を取り消しました")
+
+    @Slot(object)
+    def _finished(self, value):
+        self.worker = None
+        self.completed(value)
+
+    @Slot(object)
+    def _failed(self, error):
+        self.worker = None
+        self.status.setText(str(error))
+
+    def _cancel(self):
+        if self.worker is not None:
+            self.cancel.set()
+        self.thumbnail_cancel.set()
+
+    def reject(self):
+        if self.worker is None:
+            self.closing = True
+            self.thumbnail_cancel.set()
+            if self.thumbnail_worker is None:
+                super().reject()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._schedule_thumbnails()
+
+    def _fresh_plan(self):
+        from screenshot_crawler.maintenance.volume_builder.inventory import read_inventory
+        from screenshot_crawler.maintenance.volume_builder.planner import build_plan
+        from screenshot_crawler.maintenance.volume_builder.storage import load_draft
+
+        owner = self.owner
+        inventory = read_inventory(owner.catalog_path, owner.watchlist_path, owner.library_root,
+                                   owner.work_key, check=self._check)
+        draft, _, _ = load_draft(self.root, inventory)
+        if draft != self.plan.draft:
+            raise FinalizationStale("巻設定が変わりました。巻統合画面から入力を再読込してください")
+        return build_plan(inventory, draft)
+
+    def reload(self, _checked=False, *, evaluate=False):
+        def read(check, progress):
+            plan = self._fresh_plan()
+            return plan, read_reviews(self.root, plan, evaluate=evaluate, check=check, progress=progress)
+
+        self._start(read, self._loaded, "巻頭の入力を確認中…")
+
+    def _loaded(self, value):
+        self.plan, self.rows = value
+        self.choices.clear()
+        self.anchor.clear()
+        self._render()
+        self.status.setText("巻頭素材の終端を選択し、追加枚数を確認してください。")
+
+    def _render(self):
+        selected = self._selected()
+        mode = self.filter.currentIndex()
+        self.visible = tuple(row for row in self.rows if mode == 0 or not row.copy and (
+            mode == 1 and not row.pages or mode == 2 and (row.stale or row.issue
+                or row.suggestion and row.suggestion.status != "high") or mode == 3 and row.confirmed is None
+        ))
+        self.table.setRowCount(0)
+        self.table.setRowCount(len(self.visible))
+        for index, row in enumerate(self.visible):
+            self.table.setRowHeight(index, 120)
+            label = row.mapping and (row.mapping.get("title") or row.mapping.get("source_label"))
+            self.table.setItem(index, 0, QTableWidgetItem(f"第{row.number}巻\n{label or '—'}"))
+            self.table.setItem(index, 1, QTableWidgetItem(self._description(row)))
+            if selected is not None and selected.number == row.number:
+                self.table.selectRow(index)
+        if self.table.currentRow() < 0 and self.visible:
+            self.table.selectRow(0)
+        self._schedule_thumbnails()
+
+    def _description(self, row):
+        if row.copy:
+            return "既存巻ZIPをコピー"
+        parts = [f"素材 {len(row.pages)} 枚"]
+        if row.material and row.material["status"] == "source_exhausted":
+            parts.append(f"提供終了／指定 {row.material['requested_count']} 枚")
+        elif row.material and row.material["status"] == "limit_reached":
+            parts.append(f"指定上限 {row.material['requested_count']} 枚に到達")
+        if row.issue:
+            parts.append(row.issue)
+        if row.stale:
+            parts.append("入力変更により承認失効")
+        if row.suggestion is not None:
+            match = row.suggestion
+            confidence = {"high": "高確信度", "review": "要確認", "unknown": "判定不能"}[match.status]
+            parts.append(f"{confidence} {match.reason}")
+            if match.material_page is not None:
+                parts.append(f"素材 {match.material_page} ↔ 本編 {match.body_page} ／距離 {match.distance} ／連続 {match.sequence}")
+                if match.body_page and match.body_page > 1:
+                    parts.append(f"位置の差 {match.material_page - match.body_page} 枚")
+                if match.runner_up is not None and match.runner_up < 256:
+                    parts.append(f"次点距離 {match.runner_up}")
+        if row.confirmed is not None:
+            parts.append(f"確定 {row.confirmed} 枚")
+        choice = self.choices.get(row.number)
+        if choice is not None:
+            parts.append(f"指定 {choice} 枚")
+        return "\n".join(parts)
+
+    def _schedule_thumbnails(self):
+        QTimer.singleShot(0, self._thumbnails)
+
+    def _thumbnails(self):
+        if self.closing or not self.isVisible():
+            return
+        viewport = self.table.viewport()
+        first = self.table.rowAt(0)
+        last = self.table.rowAt(max(0, viewport.height() - 1))
+        if first < 0:
+            return
+        indexes = range(first, (last if last >= 0 else len(self.visible) - 1) + 1)
+        visible_keys = {(row.number, row.material["generation"], index)
+                        for i in indexes if (row := self.visible[i]).pages
+                        for index in range(len(row.pages))}
+        self.thumbnail_cache = {key: data for key, data in self.thumbnail_cache.items()
+                                if key in visible_keys}
+        requests = {}
+        for index, row in enumerate(self.visible):
+            current = self.table.cellWidget(index, 2)
+            if index not in indexes:
+                if current is not None:
+                    self.table.removeCellWidget(index, 2)
+            elif row.pages and current is None:
+                self.table.setCellWidget(index, 2, self._strip(row))
+            if index in indexes and row.pages:
+                for page, path in enumerate(row.pages):
+                    key = (row.number, row.material["generation"], page)
+                    if key not in self.thumbnail_cache:
+                        requests[key] = path
+        if requests and self.thumbnail_worker is None and self.worker is None:
+            cancellation = self.thumbnail_cancel = Event()
+            self.thumbnail_worker = self.worker_type(lambda _progress: _load_thumbnails(requests, cancellation))
+            self.thumbnail_worker.signals.succeeded.connect(
+                self._thumbnail_finished, Qt.ConnectionType.QueuedConnection,
+            )
+            self.thumbnail_worker.signals.failed.connect(
+                self._thumbnail_failed, Qt.ConnectionType.QueuedConnection,
+            )
+            QThreadPool.globalInstance().start(self.thumbnail_worker)
+
+    @Slot(object)
+    def _thumbnail_finished(self, images):
+        self.thumbnail_worker = None
+        if self.closing:
+            self.reject()
+            return
+        self.thumbnail_cache.update(images)
+        for index, row in enumerate(self.visible):
+            if row.pages and self.table.cellWidget(index, 2) is not None:
+                self.table.setCellWidget(index, 2, self._strip(row))
+        if not self.thumbnail_cancel.is_set():
+            self._schedule_thumbnails()
+
+    @Slot(object)
+    def _thumbnail_failed(self, error):
+        self.thumbnail_worker = None
+        if self.closing:
+            self.reject()
+            return
+        self.status.setText(str(error))
+
+    def _strip(self, row):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        strip = QWidget()
+        layout = QHBoxLayout(strip)
+        layout.setContentsMargins(3, 1, 3, 1)
+        chosen = self.choices.get(row.number, row.confirmed)
+        if chosen is None and row.suggestion is not None:
+            chosen = row.suggestion.count
+        chosen = chosen or 0
+        for index in range(1, len(row.pages) + 1):
+            button = QToolButton()
+            button.setText(str(index))
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setIconSize(QSize(48, 64))
+            data = self.thumbnail_cache.get((row.number, row.material["generation"], index - 1))
+            if data:
+                button.setIcon(QIcon(_pixmap(data)))
+            anchor = row.suggestion and row.suggestion.material_page == index
+            if anchor:
+                button.setStyleSheet("QToolButton { border: 2px solid #cc8f24; }")
+                button.setToolTip("照合の一致アンカー")
+            elif index <= chosen:
+                button.setStyleSheet("QToolButton { border: 2px solid #3f9b7b; }")
+            button.clicked.connect(lambda _, number=row.number, page=index: self._choose(number, page))
+            layout.addWidget(button)
+        layout.addStretch()
+        scroll.setWidget(strip)
+        return scroll
+
+    def _selected(self):
+        index = self.table.currentRow()
+        return self.visible[index] if 0 <= index < len(self.visible) else None
+
+    def _choose(self, number, page):
+        if self.worker is not None:
+            return
+        self.choices[number] = page
+        self.anchor[number] = page
+        index = next(i for i, row in enumerate(self.visible) if row.number == number)
+        self.table.selectRow(index)
+        self.table.item(index, 1).setText(self._description(self.visible[index]))
+        self.table.removeCellWidget(index, 2)
+        self._schedule_thumbnails()
+
+    def _zero(self):
+        row = self._selected()
+        if row is not None and not row.copy:
+            self._choose(row.number, 0)
+
+    def _compare(self):
+        row = self._selected()
+        if row is None or not row.pages or self.worker is not None:
+            return
+        anchor = row.suggestion
+        index = self.anchor.get(row.number) or (anchor.material_page if anchor else None) or 1
+        def load(check, _progress):
+            images = [_preview_png(decode_material_page(row.pages[index - 1]), (560, 740))]
+            check()
+            if row.body:
+                body_index = (anchor.body_page if anchor else None) or 1
+                images.append(_preview_png(row.body[body_index - 1].preview(), (560, 740)))
+            check()
+            return images
+
+        def show(images):
+            dialog = QDialog(self)
+            dialog.setWindowTitle(f"第{row.number}巻の画像比較")
+            layout = QHBoxLayout(dialog)
+            for data in images:
+                label = QLabel()
+                label.setPixmap(_pixmap(data))
+                layout.addWidget(label)
+            self.status.setText("巻頭素材と本編の比較画像を表示しています。")
+            dialog.exec()
+
+        self._start(load, show, "比較画像を読込中…")
+
+    def _map_local(self):
+        row = self._selected()
+        if row is None or row.copy or self.worker is not None:
+            return
+        label, ok = QInputDialog.getText(self, "ローカル巻紐付け", "素材の出所")
+        if not ok:
+            return
+        note, ok = QInputDialog.getText(self, "ローカル巻紐付け", f"第{row.number}巻と版を確認した根拠")
+        if ok and label.strip() and note.strip():
+            self._write_mapping(row.number, confirm_local_mapping(volume=row.number, source_label=label,
+                                                                confirmation_note=note))
+
+    def _unmap(self):
+        row = self._selected()
+        if row and not row.copy and self.worker is None and self._ask(f"第{row.number}巻の紐付けを解除します。"):
+            self._write_mapping(row.number, None)
+
+    def _write_mapping(self, number, entry):
+        def write(check, _progress):
+            plan = self._fresh_plan()
+            _, token, _ = load_frontmatter_state(self.root, plan.inventory)
+            check()
+            update_mapping(self.root, plan, number, entry, token)
+            return plan, read_reviews(self.root, plan, check=check)
+        self._start(write, self._loaded, "巻の紐付けを保存中…")
+
+    def _map_public(self):
+        row = self._selected()
+        if row is None or row.copy or self.worker is not None:
+            return
+        owner = self.owner
+        url = self.series_url.text().strip()
+
+        def listed(reference):
+            products = reference.candidates(row.number)
+            if not products:
+                self.status.setText("対応する実巻の商品を公開一覧で確認できません。")
+                return
+            labels = [f"{item.title}   ({item.external_id})" for item in products]
+            choice, ok = QInputDialog.getItem(self, f"第{row.number}巻の商品", "作品と版を確認", labels,
+                                             editable=False)
+            if not ok:
+                return
+            note, ok = QInputDialog.getText(self, "巻紐付けの確認", "作品・版・実巻が一致する根拠")
+            if not ok or not note.strip():
+                return
+            product = products[labels.index(choice)]
+
+            def confirm(check, _progress):
+                plan = self._fresh_plan()
+                _, token, _ = load_frontmatter_state(self.root, plan.inventory)
+                entry = asyncio.run(select_product(plan.inventory, reference, owner.runtime_path,
+                                                   row.number, product.external_id, note))
+                current = self._fresh_plan()
+                if plan.inventory.layout_revision != current.inventory.layout_revision:
+                    raise FinalizationStale("商品確認中に巻設定が変わりました")
+                check()
+                update_mapping(self.root, current, row.number, entry, token)
+                return current, read_reviews(self.root, current, check=check)
+
+            self._start(confirm, self._loaded, "選択した商品の公開書誌を確認中…")
+
+        self._start(lambda _check, _progress: asyncio.run(read_series(
+            self.plan.inventory, owner.watchlist_path, owner.runtime_path, url,
+        )), listed, "公開シリーズ一覧を読込中…")
+
+    def _prepare(self):
+        row = self._selected()
+        if row is None or row.copy or self.worker is not None:
+            return
+        paths, _ = QFileDialog.getOpenFileNames(self, "許諾済み巻頭画像を選択", "", "画像 (*.png *.jpg *.jpeg *.webp)")
+        if not paths:
+            return
+        files = self._ordered_files(paths)
+        if files is None:
+            return
+        authorization, ok = QInputDialog.getText(self, "素材の利用許諾", "保存と再利用の許諾根拠")
+        if not ok or not authorization.strip():
+            return
+        requested, ok = QInputDialog.getInt(self, "準備する枚数", "最大ページ数", 10, 1, MAX_MATERIAL_PAGES)
+        if not ok:
+            return
+        replace = bool(row.material) and self._ask("既存の先頭画像や巻開始が異なる場合も準備を続けますか？")
+
+        def prepare(check, _progress):
+            plan = self._fresh_plan()
+            prepare_volume(self.root, plan, row.number, files[0].parent, authorization=authorization,
+                           files=files, count=requested, replace=replace, check=check)
+            return plan, read_reviews(self.root, plan, check=check)
+
+        self._start(prepare, self._loaded, f"第{row.number}巻の許諾済み素材を検証中…")
+
+    def _ordered_files(self, paths):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("素材のページ順を確認")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("先頭ページから並べてください。ドラッグで順序を変更できます。"))
+        listing = QListWidget()
+        listing.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        listing.addItems(paths)
+        layout.addWidget(listing)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return tuple(Path(listing.item(index).text()) for index in range(listing.count()))
+        return None
+
+    def _ask(self, text):
+        return QMessageBox.question(self, "巻頭補完の確認", text, QMessageBox.StandardButton.Yes |
+                                    QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+
+    def _confirm_selected(self):
+        row = self._selected()
+        if row is None or row.copy:
+            return
+        count = self.choices.get(row.number, row.confirmed)
+        if count is None and row.suggestion is not None:
+            count = row.suggestion.count
+        if count is None:
+            self.status.setText("終端の画像または 0 枚を指定してください。")
+            return
+        self._confirm({row.number: count})
+
+    def _confirm_high(self):
+        self._confirm({row.number: row.suggestion.count for row in self.rows
+                       if row.confirmed is None and not row.stale and row.suggestion
+                       and row.suggestion.status == "high" and row.number not in self.choices})
+
+    def _confirm(self, choices):
+        if not choices or self.worker is not None:
+            return
+        summary = "\n".join(f"第{number}巻　{count} 枚" for number, count in choices.items())
+        if not self._ask(summary):
+            return
+        preview = self.rows
+
+        def save(check, _progress):
+            plan = self._fresh_plan()
+            return plan, confirm_reviews(self.root, plan, preview, choices, check=check)
+
+        self._start(save, self._loaded, "選択内容を再検証して保存中…")
+
+
+def _load_thumbnails(requests, canceled):
+    result = {}
+    for key, path in requests.items():
+        if canceled.is_set():
+            break
+        try:
+            result[key] = _preview_png(decode_material_page(path), (48, 64))
+        except (BadZipFile, OSError, ValueError):
+            result[key] = None
+    return result

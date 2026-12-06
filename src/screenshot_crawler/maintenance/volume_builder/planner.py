@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .inventory import InputArchive, InputInventory
+
+if TYPE_CHECKING:
+    from .frontmatter_review import ReviewVolume
 
 MAX_VOLUME = 99_999
 
@@ -53,6 +57,7 @@ class VolumePlan:
     volumes: tuple[PlannedVolume, ...]
     omissions: tuple[InputArchive, ...]
     blockers: tuple[str, ...]
+    frontmatter: tuple[ReviewVolume, ...] | None = None
 
     @property
     def ready(self) -> bool:

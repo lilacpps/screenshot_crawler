@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal, Sl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -276,6 +277,9 @@ class WorkFinalizationDialog(QDialog):
         body.addLayout(controls)
         self.reload_button = self._button(controls, "入力を再読込", self._reload)
         self.save_button = self._button(controls, "巻設定を保存", self._save)
+        self.frontmatter_button = self._button(controls, "巻頭ページ補完…", self._frontmatter)
+        self.use_frontmatter = QCheckBox("確定した巻頭ページを追加")
+        controls.addWidget(self.use_frontmatter)
         controls.addStretch()
         self.generate_button = self._button(controls, "完成品を生成", self._generate)
         self.recover_button = self._button(controls, "公開を復旧", self._recover)
@@ -1210,6 +1214,8 @@ class WorkFinalizationDialog(QDialog):
 
     def _refresh_actions(self):
         active = not self.busy and not self.archived_work
+        self.frontmatter_button.setEnabled(bool(active and self.plan and not self.dirty
+                                               and not self.requires_review and not self.requires_reload))
         self.volume_page.setEnabled(not self.archived_work)
         self.acquisition_page.setEnabled(active)
         self.renumber_page.setEnabled(active)
@@ -1547,6 +1553,12 @@ class WorkFinalizationDialog(QDialog):
         if value:
             self.output_root.setText(value)
 
+    def _frontmatter(self):
+        from .frontmatter import FrontmatterDialog
+
+        if self.frontmatter_button.isEnabled():
+            FrontmatterDialog(self, _Worker).exec()
+
     def _export_args(self):
         text = self.output_root.text().strip()
         if not text:
@@ -1561,6 +1573,18 @@ class WorkFinalizationDialog(QDialog):
         plan = self.plan
         if self.busy or self.requires_review or self.requires_reload or plan is None or not plan.ready:
             return
+        if self.use_frontmatter.isChecked():
+            from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (
+                plan_frontmatter,
+            )
+
+            check = self._cancellable_check()
+            self._start(lambda _progress: plan_frontmatter(self.management_root, plan, check=check),
+                        self._confirm_generation, "確定した巻頭ページを確認中…")
+        else:
+            self._confirm_generation(plan)
+
+    def _confirm_generation(self, plan):
         try:
             args = self._export_args()
             destination, _ = output_names(plan, args["root"])
@@ -1569,6 +1593,9 @@ class WorkFinalizationDialog(QDialog):
             self.status.setText(str(exc))
             return
         text = f"{destination}\n\n{len(plan.volumes)}巻を検証して公開します。"
+        if plan.frontmatter is not None:
+            for row in plan.frontmatter:
+                text += f"\n第{row.number}巻　巻頭追加 {row.confirmed} 枚"
         if plan.omissions:
             text += f"\nプレビューで確認した {len(plan.omissions)} 件を除外します。"
         if exists:

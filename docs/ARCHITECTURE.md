@@ -986,6 +986,16 @@ and execution controls retain their existing order and meaning.
 復旧できる。完了manifestはWork、入力IDとハッシュ、計画、明示除外、出力ページ
 順とハッシュ、旧完成品の退避先、検証日時を保持する。
 
+巻頭補完の素材準備・照合・承認は `maintenance/volume_builder/frontmatter*.py` が担当する。
+管理ルートの `frontmatter/` にWorkの紐付け、順序付き単ページ素材の世代、
+照合候補と明示確定を置く。巻開始Item/Source、版、採用Artifactの先頭画像、素材の順序と
+ハッシュで承認を識別する。既存のBookWalker Discoveryが公開一覧と書誌を読み、
+通常crawl・Discovery・Batchとは独立して管理情報を保存する。
+補完ONの出力は、既存の公開ロックと管理記録のロックに続いてWork単位の巻頭ロックを
+取得し、計画に入った承認・素材を再照合する。既存のステージングと復旧journalで公開し、
+巻頭のメンバー証跡を入力話ZIPの収録証跡と区別する。補完OFFでは従来の計画digestと
+同じ計算を使う。終了確定は保存済みの巻頭証拠と完成品を検証する。
+
 `maintenance/work_finalize.py` は入力・品質判断・未収録了承を再読込し、生成manifestの
 巻構造、入力ID/ハッシュ、ページ順と現在の完成品を照合する。終了確定は生成manifestと
 別のversioned receiptを保存し、Watchlistのアーカイブフラグと操作IDを同じCASで反映する。

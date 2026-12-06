@@ -85,6 +85,23 @@ Catalog namespaceのjournalで復旧可。明示復元は退避時の有効な�
 生成するには該当行の明示除外が必要。作成済み手動境界と既存ピッコマ設定JSONは
 引き続き読み込める。CDPの公開一覧確認では本文・権利操作へ遷移しない。
 
+### 巻頭ページ補完（2026-12-06）
+
+巻統合で保存した話統合巻の実巻と開始話を使い、許諾済みローカル画像を
+`output/management/frontmatter/` に順序付き世代として保持する。画像の形式、容量、
+単ページ、SHA-256を確認して世代を公開する。準備の既定10枚は巻別に1〜20枚へ変更可。
+同じ素材は再利用し、先頭画像の変更は利用者が再準備を指定する。現行素材の明示削除で承認は失効する。
+
+本編先頭最大3枚と素材を比較し、256ビットpHashの全体・余白トリム・中央距離、候補差と
+連続一致で提案する。0枚を含めて確定はGUIで明示する。開始話、素材、版や承認の変更を
+巻単位で検知する。GUIの比較画像と可視行サムネイルはWorkerで縮小する。
+CLIは `work frontmatter map/prepare/detect/status/cleanup`。試し読み画像の自動保存は未成立で、
+公開書誌と人工画像による検証範囲は [巻頭補完の進捗](../runbooks/work-finalization-frontmatter/PROGRESS.md)。
+
+生成は補完OFFが既定。ONでは、保存された追加枚数と画像をロック下で再検証し、既存の作品単位
+ステージングで冒頭に追加する。巻コピーは元ZIP全体のバイト列を保持する。生成記録に巻頭証拠を
+持つ場合は計画digestへ含め、終了確定と元ZIP整理は完成品・入力ZIPの証拠を使用する。
+
 ## Forward-click timeout recovery (2026-11-23)
 
 Magapoke, Comic DAYS and Jump+ page-forward controls use Playwright's ordinary
