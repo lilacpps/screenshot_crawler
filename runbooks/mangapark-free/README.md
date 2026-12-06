@@ -1,6 +1,7 @@
 # マンガPark — Free-only Site Adapter Runbook
 
-**Status: PLANNED / NOT YET IMPLEMENTED (2026-12-05 JST)**  
+**Status: IMPLEMENTED / SYNTHETIC E2E VERIFIED (2026-12-06 JST)**
+
 Site key: `mangapark`  
 Implementation branch: `feat/mangapark-free` (着手時の最新 `main` から作成。既存同名branchを上書きしない。mainへ自動mergeしない)  
 Progress / evidence: [PROGRESS.md](PROGRESS.md)
@@ -164,13 +165,15 @@ Coreにsite名のifを追加しない。Catalog schema、他サイト実装、�
 
 ## 8. 最終受け入れ条件
 
-- [ ] 指定作品URLの正規登録・GUI preview・exclusion/saveが機能する。
-- [ ] 全話のFull/Incremental Discovery、正しい順序/ID/分類、Catalog更新が機能する。
-- [ ] Freeバッジ優先、非Free日付ありquota、非Free日付なしpaidのルールと未知状態のfail-closedをテストした。
-- [ ] 不完全一覧で既存Sourceを破壊せず、再Discoveryでaccess変化と既存Item/Artifact履歴を正しく扱う。
-- [ ] Batchは現在のavailable/freeだけを選択・実行し、quota/paid/unknown等の利用・消費はゼロ。Webチケット利用可能性を保持する。
-- [ ] 許諾済みテスト素材で標準Batchが完走し、本文順序・完全性・END・Manifest/ZIP/Catalogが整合する。
-- [ ] 失敗はcompletedにせず、再実行で完了済み話を除外する。既存サイトに回帰なし。
-- [ ] 対象テスト/lint/独立レビュー、site README/note/PROGRESSを完了し、liveの許諾・実施範囲・未検証を区別して記録する。
+- [x] 指定作品URLの正規登録・GUI preview・exclusion/saveが機能する。
+- [x] 全話のFull/Incremental Discovery、正しい順序/ID/分類、Catalog更新が機能する。
+- [x] Freeバッジ優先、非Free日付ありquota、非Free日付なしpaidのルールと未知状態のfail-closedをテストした。
+- [x] 不完全一覧で既存Sourceを破壊せず、再Discoveryでaccess変化と既存Item/Artifact履歴を正しく扱う。
+- [x] Batchは現在のavailable/freeだけを選択・実行し、quota/paid/unknown等の利用・消費はゼロ。Webチケット利用可能性を保持する。
+- [x] 許諾済みテスト素材で標準Batchが完走し、本文順序・完全性・END・Manifest/ZIP/Catalogが整合する。
+- [x] 失敗はcompletedにせず、再実行で完了済み話を除外する。既存サイトに回帰なし。
+- [x] 対象テスト/lint/独立レビュー、site README/note/PROGRESSを完了し、liveの許諾・実施範囲・未検証を区別して記録する。
+
+実サイトで確認した範囲は公開一覧、Discovery、Batch Plan、Free Viewerの通常閲覧操作と先頭識別。市販作品の自動保存とlive Batch Runは **NOT VERIFIED**。検証条件と証拠は [PROGRESS.md](PROGRESS.md) に記録した。
 
 最終報告にbranch/commit、変更ファイル、phaseごとのPASS/FAIL/NOT VERIFIED、テスト数、実サイト確認範囲、制約、次回quota対応の引継ぎ事項を含める。

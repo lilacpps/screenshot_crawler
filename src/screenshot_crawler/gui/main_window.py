@@ -1193,6 +1193,8 @@ class MainWindow(QMainWindow):
             site: combo.currentData()
             for site, combo in getattr(self, "_site_grant_resource_combos", {}).items()
         }
+        for site, resource in getattr(self, "_site_resource_invalid", {}).items():
+            previous.setdefault(site, resource)
         while self.site_resource_layout.count():
             child = self.site_resource_layout.takeAt(0)
             if child.widget() is not None:
@@ -1201,6 +1203,8 @@ class MainWindow(QMainWindow):
         self._site_resource_invalid: dict[str, str] = {}
         snapshot = self.model.snapshot
         if snapshot is None:
+            self.grant_resource_combo.setEnabled(False)
+            self.site_resource_toggle.setEnabled(False)
             return
         selected_sites = sorted(
             {
@@ -1211,7 +1215,10 @@ class MainWindow(QMainWindow):
         )
         for site in selected_sites:
             overview = snapshot.resources.get(site)
-            if overview is None:
+            if not self._has_grant_resources(overview):
+                prior = previous.get(site)
+                if prior is not None:
+                    self._site_resource_invalid[site] = str(prior)
                 continue
             label = QLabel(f"{site}:")
             combo = QComboBox()
@@ -1231,6 +1238,7 @@ class MainWindow(QMainWindow):
             combo.currentIndexChanged.connect(
                 lambda _index, selected_site=site: self._on_site_resource_changed(selected_site)
             )
+            combo.setEnabled(self._selected_sites_support_grant_resources(snapshot))
             self.site_resource_layout.addWidget(label)
             self.site_resource_layout.addWidget(combo)
             self._site_grant_resource_combos[site] = combo
@@ -1238,7 +1246,10 @@ class MainWindow(QMainWindow):
         common_resources: set[str] = set()
         for index, site in enumerate(selected_sites):
             overview = snapshot.resources.get(site)
-            supported = set(overview.grant_resources) if overview is not None else set()
+            supported = (
+                {resource for resource in overview.grant_resources if isinstance(resource, str) and resource}
+                if overview is not None else set()
+            )
             common_resources = supported if index == 0 else common_resources & supported
         prior_common = self.grant_resource_combo.currentData()
         self.grant_resource_combo.blockSignals(True)
@@ -1250,7 +1261,28 @@ class MainWindow(QMainWindow):
             self.grant_resource_combo.addItem(f"{prior_common} (unsupported)", prior_common)
         self.grant_resource_combo.setCurrentIndex(self.grant_resource_combo.findData(prior_common))
         self.grant_resource_combo.blockSignals(False)
+        self.grant_resource_combo.setEnabled(
+            self._selected_sites_support_grant_resources(snapshot)
+        )
         self._on_common_resource_changed()
+
+    @staticmethod
+    def _has_grant_resources(overview: object | None) -> bool:
+        resources = getattr(overview, "grant_resources", ())
+        return any(isinstance(resource, str) and bool(resource.strip()) for resource in resources)
+
+    def _selected_sites_support_grant_resources(self, snapshot=None) -> bool:
+        snapshot = snapshot or self.model.snapshot
+        selected = self.model.selected_keys
+        if snapshot is None or not selected:
+            return False
+        selected_keys = [key for key in snapshot.keys if key.identity in selected]
+        if len(selected_keys) != len(selected) or any(key.target is None for key in selected_keys):
+            return False
+        sites = {key.site for key in selected_keys}
+        return bool(sites) and all(
+            self._has_grant_resources(snapshot.resources.get(site)) for site in sites
+        )
 
     def _on_common_resource_changed(self) -> None:
         for combo in getattr(self, "_site_grant_resource_combos", {}).values():
@@ -1261,7 +1293,9 @@ class MainWindow(QMainWindow):
         combos = getattr(self, "_site_grant_resource_combos", {})
         count = sum(combo.currentData() is not None for combo in combos.values())
         self.site_resource_toggle.setText(f"サイト別 ({count}件指定)" if count else "サイト別")
-        self.site_resource_toggle.setEnabled(bool(combos))
+        self.site_resource_toggle.setEnabled(
+            bool(combos) and self._selected_sites_support_grant_resources()
+        )
         self.site_resource_scroll.setVisible(self.site_resource_toggle.isChecked() and bool(combos))
 
     def _toggle_site_resources(self, expanded: bool) -> None:
@@ -1386,8 +1420,11 @@ class MainWindow(QMainWindow):
             enabled = False
         if self._job_controller is not None and getattr(self._job_controller, "orphaned_live_worker", False):
             enabled = False
-        for button in (self.discover_button, self.batch_run_button, self.grant_only_button):
+        for button in (self.discover_button, self.batch_run_button):
             button.setEnabled(enabled)
+        self.grant_only_button.setEnabled(
+            enabled and self._selected_sites_support_grant_resources()
+        )
 
     def _show_execution_preview(
         self,
@@ -1428,6 +1465,10 @@ class MainWindow(QMainWindow):
         if action == "grant_only":
             resources: list[tuple[str, str]] = []
             for site in sorted(by_site):
+                overview = snapshot.resources.get(site)
+                if not self._has_grant_resources(overview):
+                    blockers.append(f"{site}: Grant-only is not supported by this site")
+                    continue
                 combo = self._site_grant_resource_combos.get(site)
                 if combo is None:
                     blockers.append(f"{site}: no supported Grant-only Resource selector")
@@ -1443,8 +1484,7 @@ class MainWindow(QMainWindow):
                 if not isinstance(value, str) or not value:
                     blockers.append(f"{site}: Grant-only Resource is not selected")
                     continue
-                overview = snapshot.resources.get(site)
-                if value != "all" and (overview is None or value not in overview.grant_resources):
+                if value != "all" and value not in overview.grant_resources:
                     blockers.append(f"{site}: selected Resource {value!r} is not supported")
                     continue
                 resources.append((site, value))

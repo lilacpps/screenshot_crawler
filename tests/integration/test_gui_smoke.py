@@ -964,15 +964,23 @@ def test_selected_multi_site_request_keeps_hidden_key_and_serializes_resources(
     """The lightweight path signs all selected sites without Catalog preview."""
     from screenshot_crawler.management.execution import execution_request_payload
     from screenshot_crawler.management.inventory import InventoryService
+    from screenshot_crawler.watchlist.service import WatchlistService
     from tools.gui_sample import create_sample
 
     db, watchlist = create_sample(tmp_path / "inputs")
     runtime = tmp_path / "inputs" / "sample-runtime.yaml"
+    WatchlistService(watchlist).add(
+        key="piccoma-example",
+        work_key="piccoma-example",
+        site="piccoma",
+        url="https://piccoma.com/web/product/23222/episodes",
+        label="Piccoma example",
+    )
     snapshot = InventoryService().load(db, watchlist, runtime_path=runtime)
     window = MainWindow(db, watchlist, runtime, auto_load=False)
     window.set_snapshot(snapshot)
-    window.model.set_checked_keys({"sample-0000", "sample-0001"})
-    window.model.set_search("sample-0001")
+    window.model.set_checked_keys({"sample-0001", "piccoma-example"})
+    window.model.set_search("piccoma-example")
     captured = []
     monkeypatch.setattr(window, "_start_execution", captured.append)
     monkeypatch.setattr(
@@ -986,15 +994,15 @@ def test_selected_multi_site_request_keeps_hidden_key_and_serializes_resources(
     window._show_execution_preview("grant_only")
     assert len(captured) == 1
     request = captured[0]
-    assert set(request.selected_keys) == {"sample-0000", "sample-0001"}
-    assert request.sites == ("magapoke", "mangaone")
-    assert dict(request.resources_by_site) == {"magapoke": "all", "mangaone": "all"}
-    assert request.fingerprint_kind == "inputs-v1"
-    assert request.plan_fingerprint.startswith("inputs-v1:")
+    assert set(request.selected_keys) == {"sample-0001", "piccoma-example"}
+    assert request.sites == ("magapoke", "piccoma")
+    assert dict(request.resources_by_site) == {"magapoke": "all", "piccoma": "all"}
+    assert request.fingerprint_kind == "inputs-v2"
+    assert request.plan_fingerprint.startswith("inputs-v2:")
     payload = execution_request_payload(request)
     assert payload["keys_by_site"] == {
         "magapoke": ["sample-0001"],
-        "mangaone": ["sample-0000"],
+        "piccoma": ["piccoma-example"],
     }
     window.close()
 
