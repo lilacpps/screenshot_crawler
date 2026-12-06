@@ -15,6 +15,7 @@ MAX_DRAW_CALLS = 20_000
 _COUNTER = re.compile(r"^(\d+)\s*/\s*(\d+)$")
 _CARD_VOLUME_SUFFIX = re.compile(r"^(?P<base>.+?)(?P<number>[1-9][0-9]{0,2})巻$")
 _READER_VOLUME_SUFFIX = re.compile(r"^(?P<base>.+)\((?P<number>[1-9][0-9]{0,2})\)$")
+_COVER_KAN_VOLUME_SUFFIX = re.compile(r"(?P<base>.+?)\s+(?P<number>[1-9][0-9]{0,2})巻")
 _ABBREVIATED_CARD_TITLE = re.compile(r"^(?P<prefix>.+)\.\.\.\((?P<number>[1-9][0-9]{0,2})\)$")
 
 
@@ -30,9 +31,12 @@ def resolve_owned_card_title(caption: str, cover_alt: object) -> str | None:
     if not isinstance(cover_alt, str):
         return None
     full_title = _READER_VOLUME_SUFFIX.fullmatch(normalize_title(cover_alt))
+    if full_title is None:
+        # Preserve the separator in cover titles ending in " 7巻" so digits in the work name stay separate.
+        full_title = _COVER_KAN_VOLUME_SUFFIX.fullmatch(unicodedata.normalize("NFKC", cover_alt).strip())
     if full_title is None or full_title["number"] != abbreviated["number"]:
         return None
-    prefix, base = abbreviated["prefix"], full_title["base"]
+    prefix, base = abbreviated["prefix"], normalize_title(full_title["base"])
     if not base.startswith(prefix) or base == prefix or base.endswith("..."):
         return None
     return cover_alt.strip()
@@ -854,21 +858,12 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
       i2i:inner?[...inner.children].filter(e=>e.matches('.recommend-grid.book-last-dead-end__section.book-last-dead-end__i2i')):[],
       newArrival:inner?[...inner.children].filter(e=>e.matches('.recommend-grid.book-last-dead-end__section.book-last-dead-end__new-arrival')):[]};
     terminal.moduleCounts={review:modules.review.length,coupon:modules.coupon.length,author:modules.author.length,i2i:modules.i2i.length,newArrival:modules.newArrival.length};
-    const newArrivalShapeValid=modules.newArrival.length===0||(()=>{
-      if(modules.newArrival.length!==1)return false;
-      const module=modules.newArrival[0];
-      if(module.tagName!=='SECTION')return false;
-      const headings=[...module.children].filter(e=>e.matches('a.recommend-grid__heading.recommend-grid__heading--more'));
-      const lists=[...module.children].filter(e=>e.matches('ul.recommend-grid__list'));
-      if(module.children.length!==2||headings.length!==1||lists.length!==1)return false;
-      const items=[...lists[0].children];
-      if(items.length!==1||!items[0].matches('li.recommend-grid__item'))return false;
-      const links=[...items[0].children].filter(e=>e.matches('a.recommend-grid__link'));
-      return items[0].children.length===1&&links.length===1;
-    })();
-    terminal.newArrivalShapeValid=newArrivalShapeValid;
     const viewer=layout?.closest('.comic-viewer')||null;
     const headerRoots=viewer?[...viewer.querySelectorAll(':scope > .legacy-comic-header')]:[];
+    // The wrapped header must still belong to a direct UI child of the pinned viewer.
+    const uiRoots=viewer?[...viewer.querySelectorAll(':scope > .comic-viewer__ui')]:[];
+    if(uiRoots.length===1&&uiRoots[0].tagName==='DIV')
+      headerRoots.push(...uiRoots[0].querySelectorAll(':scope > div.legacy-comic-header'));
     const header=headerRoots.length===1?headerRoots[0]:null;
     const bars=header?[...header.querySelectorAll(':scope > .legacy-comic-header__bar')]:[];
     const menus=bars.length===1?[...bars[0].querySelectorAll(':scope > .legacy-comic-header__menu--pc')]:[];
@@ -880,10 +875,9 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
       'contents-button':menus.length===1?[...menus[0].querySelectorAll(':scope > button.contents-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
       'settings-button':menus.length===1?[...menus[0].querySelectorAll(':scope > button.settings-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
     };
-    const knownHeaderRegion=header&&header.parentElement===viewer?header:null;
     terminal.unknownActionScopeKnown=!!root&&!!inner&&terminal.shellChainValid&&terminal.insidePinnedLayout;
     terminal.unknownOutsideKnownRegionCount=actionable.filter(
-      action=>!root?.contains(action)&&!knownHeaderRegion?.contains(action)).length;
+      action=>!root?.contains(action)&&!header?.contains(action)).length;
     const lotteryCandidates=inner?[...inner.querySelectorAll('button.banner__row--lottery')].filter(e=>visible(e)&&rect(e).viewport):[];
     const lotteryButtons=modules.coupon.length===1?[...modules.coupon[0].querySelectorAll(':scope > button.banner__row.banner__row--lottery')]
       .filter(e=>visible(e)&&rect(e).viewport):[];
@@ -904,40 +898,52 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
         return url.origin===location.origin&&!url.username&&!url.password&&!url.search&&!url.hash&&path.test(url.pathname);
       }catch{return false;}
     };
-    // Only the author and related modules use this wrapper around their heading and list.
-    const wrappedRecommendation=(module,author)=>{
+    const wrappedRecommendation=(module,{headingPath,itemPath=/^\/books\/[1-9][0-9]*\/$/,singleItem=false}={})=>{
       const body=module?.firstElementChild;
       if(module?.tagName!=='SECTION'||module.children.length!==1
         ||body?.tagName!=='DIV'||body.classList.length!==0||body.children.length!==2)return null;
       const [heading,list]=body.children;
-      if(!heading.matches(author?'a.recommend-grid__heading.recommend-grid__heading--more':'div.recommend-grid__heading')
-        ||heading.children.length!==(author?2:1)||!heading.firstElementChild.matches('h2.recommend-grid__title')
-        ||!list.matches('ul.recommend-grid__list')||list.children.length===0)return null;
-      if(author){
+      if(!heading.matches(headingPath?'a.recommend-grid__heading.recommend-grid__heading--more':'div.recommend-grid__heading')
+        ||heading.children.length!==(headingPath?2:1)||!heading.firstElementChild.matches('h2.recommend-grid__title')
+        ||!list.matches('ul.recommend-grid__list')||list.children.length===0||(singleItem&&list.children.length!==1))return null;
+      if(headingPath){
         const more=heading.lastElementChild;
         if(!more.matches('span.recommend-grid__more')||more.children.length!==1
           ||!more.firstElementChild.matches('svg.recommend-grid__more-icon')
-          ||!exactRecommendationHref(heading,/^\/lists\/authors\/[1-9][0-9]*\/$/))return null;
+          ||!exactRecommendationHref(heading,headingPath))return null;
       }
       if(![...list.children].every(item=>item.matches('li.recommend-grid__item')&&item.children.length===1
         &&item.firstElementChild.matches('a.recommend-grid__link')
-        &&exactRecommendationHref(item.firstElementChild,/^\/books\/[1-9][0-9]*\/$/)))return null;
-      return {heading:author?heading:null,list};
+        &&exactRecommendationHref(item.firstElementChild,itemPath)))return null;
+      return {heading:headingPath?heading:null,list};
     };
+    const newArrival=modules.newArrival.length===1?modules.newArrival[0]:null;
+    const wrappedNewArrival=wrappedRecommendation(newArrival,{
+      headingPath:/^\/mypage\/arrival-alerts\/all\/$/,
+      itemPath:/^\/books\/[1-9][0-9]*\/A[0-9]+\/$/,
+      singleItem:true,
+    });
+    const newArrivalShapeValid=modules.newArrival.length===0||!!wrappedNewArrival||(()=>{
+      if(newArrival?.tagName!=='SECTION'||newArrival.children.length!==2)return false;
+      const headings=[...newArrival.children].filter(e=>e.matches('a.recommend-grid__heading.recommend-grid__heading--more'));
+      const lists=[...newArrival.children].filter(e=>e.matches('ul.recommend-grid__list'));
+      if(headings.length!==1||lists.length!==1)return false;
+      const items=[...lists[0].children];
+      if(items.length!==1||!items[0].matches('li.recommend-grid__item'))return false;
+      return items[0].children.length===1&&items[0].firstElementChild.matches('a.recommend-grid__link');
+    })();
+    terminal.newArrivalShapeValid=newArrivalShapeValid;
     const safeModules=modules.review.length===1&&modules.coupon.length===1&&modules.author.length===1
       &&modules.i2i.length===1&&newArrivalShapeValid;
     if(!actionInventoryCapped&&inner&&root&&safeModules&&marker&&terminal.markerInsideInner&&terminal.markerVisible&&terminal.markerTextExact&&terminal.markerControls===0){
-      const wrappedAuthor=wrappedRecommendation(modules.author[0],true);
-      const wrappedI2i=wrappedRecommendation(modules.i2i[0],false);
+      const wrappedAuthor=wrappedRecommendation(modules.author[0],{headingPath:/^\/lists\/authors\/[1-9][0-9]*\/$/});
+      const wrappedI2i=wrappedRecommendation(modules.i2i[0]);
       for(const action of actionable){
         let category=null;
         if(!inner.contains(action)){
-          const closeAction=action.matches('button.close-button')&&header&&headerRoots.includes(header)
-            &&header.parentElement===viewer&&bars.length===1&&action.parentElement===bars[0];
-          const contentsAction=action.matches('button.contents-button')&&header&&header.parentElement===viewer
-            &&bars.length===1&&menus.length===1&&action.parentElement===menus[0];
-          const settingsAction=action.matches('button.settings-button')&&header&&header.parentElement===viewer
-            &&bars.length===1&&menus.length===1&&action.parentElement===menus[0];
+          const closeAction=action.matches('button.close-button')&&bars.length===1&&action.parentElement===bars[0];
+          const contentsAction=action.matches('button.contents-button')&&menus.length===1&&action.parentElement===menus[0];
+          const settingsAction=action.matches('button.settings-button')&&menus.length===1&&action.parentElement===menus[0];
           if(observedControlsVariant&&(closeAction||contentsAction||settingsAction))category='header';
           else terminal.unknownActionCount++;
           if(category)terminal.partition[category]=(terminal.partition[category]||0)+1;
@@ -963,7 +969,9 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
           else if(modules.i2i.includes(recommendation)&&(
             directHeading||itemLink||(wrappedI2i&&itemList===wrappedI2i.list)
           ))category='recommendI2i';
-          else if(modules.newArrival.includes(recommendation)&&(directHeading||itemLink))category='recommendNewArrival';
+          else if(recommendation===newArrival&&(
+            directHeading||itemLink||action===wrappedNewArrival?.heading||(wrappedNewArrival&&itemList===wrappedNewArrival.list)
+          ))category='recommendNewArrival';
         }
         if(!category){terminal.unknownActionCount++;continue;}
         terminal.partition[category]=(terminal.partition[category]||0)+1;
@@ -976,7 +984,7 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
       &&newArrivalPartitionValid
       &&Object.values(terminal.partition).reduce((sum,count)=>sum+count,0)===visibleActions;
     const observedControlsValid=observedControlsVariant
-      &&lotteryCandidates.length===1&&lotteryButtons.length===1&&headerRoots.length===1&&header.parentElement===viewer
+      &&lotteryCandidates.length===1&&lotteryButtons.length===1&&headerRoots.length===1
       &&bars.length===1&&menus.length===1&&Object.values(headerControls).every(count=>count===1);
     const legacyControlsValid=!observedControlsVariant&&lotteryCandidates.length===0;
     if(terminal.insidePinnedLayout&&terminal.shellChainValid&&mudaRoots.length===0&&terminal.rootVisible&&terminal.innerVisible&&terminal.rootInViewport&&terminal.innerInViewport&&terminal.actionPartitionComplete&&modalCount===0

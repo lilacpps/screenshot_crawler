@@ -38,6 +38,15 @@ NEW_ARRIVAL_MARKUP = (
     '<a class="recommend-grid__link" href="/books/134336/A000000012/">Related</a>'
     '</li></ul></section>'
 )
+WRAPPED_NEW_ARRIVAL_MARKUP = (
+    '<section class="recommend-grid book-last-dead-end__section book-last-dead-end__new-arrival">'
+    '<div><a class="recommend-grid__heading recommend-grid__heading--more" href="/mypage/arrival-alerts/all/">'
+    '<h2 class="recommend-grid__title">New releases</h2>'
+    '<span class="recommend-grid__more"><svg class="recommend-grid__more-icon"></svg></span></a>'
+    '<ul class="recommend-grid__list"><li class="recommend-grid__item">'
+    '<a class="recommend-grid__link" href="/books/134336/A000000012/">Related</a>'
+    '</li></ul></div></section>'
+)
 
 
 @pytest_asyncio.fixture(loop_scope="module")
@@ -68,16 +77,22 @@ def _html(
             '<canvas class="page-canvas" width="300" height="150" '
             'style="position:absolute;right:0;width:auto;height:100%"></canvas></div>'
         )
-    if terminal_profile not in {"angel", "angel-observed", "angel-new-arrival", "muda"}:
+    if terminal_profile not in {"angel", "angel-observed", "angel-new-arrival", "angel-wrapped", "muda"}:
         raise ValueError("unsupported neutral terminal profile")
-    viewer_open = '<div class="comic-viewer">' if terminal_profile in {"muda", "angel-observed"} else ""
-    viewer_close = "</div>" if terminal_profile in {"muda", "angel-observed"} else ""
+    observed_angel = terminal_profile in {"angel-observed", "angel-wrapped"}
+    has_native_controls = observed_angel or terminal_profile == "muda"
+    viewer_open = '<div class="comic-viewer">' if has_native_controls else ""
+    viewer_close = "</div>" if has_native_controls else ""
     header_controls = (
         '<div class="legacy-comic-header__bar is-entrance-delayed"><button class="close-button">Close</button>'
         '<div class="legacy-comic-header__menu legacy-comic-header__menu--pc">'
         '<button class="contents-button">Contents</button><button class="settings-button">Settings</button></div></div>'
-        if terminal_profile in {"muda", "angel-observed"} else ""
+        if has_native_controls else ""
     )
+    header_tag = "div" if terminal_profile == "angel-wrapped" else "header"
+    header = f'<{header_tag} class="legacy-comic-header"><span class="legacy-comic-header__title">{TITLE}</span>{header_controls}</{header_tag}>'
+    if terminal_profile == "angel-wrapped":
+        header = f'<div class="comic-viewer__ui" style="display:contents">{header}</div>'
     terminal_markup = (
         '<div class="comic-viewer__custom-cell comic-viewer__custom-cell--interactive" style="display:none"><div class="viewer-liber__viewer-last-cell">'
         '<div class="viewer-last-shell" style="display:none">'
@@ -93,12 +108,15 @@ def _html(
         '</div></div></div></div></div>'
         if terminal_profile == "muda" else ""
     )
-    if terminal_profile in {"angel", "angel-observed", "angel-new-arrival"}:
+    if terminal_profile != "muda":
         observed_lottery = (
             '<button class="banner__row banner__row--lottery">Lottery</button>'
-            if terminal_profile == "angel-observed" else ""
+            if observed_angel else ""
         )
-        new_arrival = NEW_ARRIVAL_MARKUP if terminal_profile == "angel-new-arrival" else ""
+        new_arrival = {
+            "angel-new-arrival": NEW_ARRIVAL_MARKUP,
+            "angel-wrapped": WRAPPED_NEW_ARRIVAL_MARKUP,
+        }.get(terminal_profile, "")
         terminal_markup = (
             '<div class="comic-viewer__custom-cell comic-viewer__custom-cell--interactive" style="display:none"><div class="viewer-liber__viewer-last-cell">'
             '<div class="viewer-last-shell" style="display:none"><div class="book-last-dead-end" style="position:fixed;left:30vw;top:80px;width:40vw;height:300px;background:#eee">'
@@ -122,7 +140,7 @@ def _html(
       {'.book-last__author{margin-top:0}' if terminal_profile == 'muda' else ''}
       </style></head><body>
       {viewer_open}
-      <header class="legacy-comic-header"><span class="legacy-comic-header__title">{TITLE}</span>{header_controls}</header>
+      {header}
       <footer class="legacy-comic-footer"><span class="legacy-comic-footer__page-output">{current} / {total}</span></footer>
       <div class="comic-viewer__scroll-container comic-viewer__scroll-container--horizontal-rtl comic-viewer__scroll-container--spread">
         {''.join(slots)}{terminal_markup}
@@ -172,7 +190,7 @@ def _html(
           if(window.__ejFixtureMode==='delayed-terminal'){{terminalShell.style.display='none';setTimeout(()=>terminalShell.style.display='block',250);}}
           else if(window.__ejFixtureMode==='opacity-hidden-terminal'){{terminalShell.style.display='block';terminalShell.style.opacity='0';setTimeout(()=>terminalShell.style.opacity='1',250);}}
           else terminalShell.style.display='block';
-          if('{terminal_profile}'==='muda'||'{terminal_profile}'==='angel-observed'){{document.body.classList.remove('toolbar-hidden');document.querySelector('.legacy-comic-header').hidden=false;document.querySelector('.legacy-comic-footer').hidden=false;}}
+          if({str(has_native_controls).lower()}){{document.body.classList.remove('toolbar-hidden');document.querySelector('.legacy-comic-header').hidden=false;document.querySelector('.legacy-comic-footer').hidden=false;}}
           if('{terminal_profile}'==='muda'&&window.__ejFixtureMode==='muda-transient-header'){{
             const header=document.querySelector('.legacy-comic-header'),footer=document.querySelector('.legacy-comic-footer');
             const parent=header.parentNode,next=header.nextSibling,title=header.querySelector('.legacy-comic-header__title');
@@ -187,7 +205,7 @@ def _html(
             const settings=document.querySelector('.legacy-comic-header button.settings-button');
             if(settings)settings.style.visibility='hidden';
           }}
-          if('{terminal_profile}'==='angel-observed'&&['transient-observed-terminal','permanent-hidden-observed-terminal'].includes(window.__ejFixtureMode)){{
+          if({str(observed_angel).lower()}&&['transient-observed-terminal','permanent-hidden-observed-terminal'].includes(window.__ejFixtureMode)){{
             const title=document.querySelector('.legacy-comic-header__title');
             const counter=document.querySelector('.legacy-comic-footer__page-output');
             const controls=[...document.querySelectorAll('.legacy-comic-header button.close-button,.legacy-comic-header button.contents-button,.legacy-comic-header button.settings-button')];
@@ -332,6 +350,9 @@ def _runner_listing_html(*, account_mode: str = "present", mode: str = "normal")
     if mode in {"abbreviated-title", "abbreviated-wrong-title"}:
         title = "Neutral Fixture...（2）"
         cover = '<img class="lazy-img" alt="Neutral Fixture Volume（２）">'
+    elif mode in {"abbreviated-kan-volume-title", "abbreviated-kan-wrong-title"}:
+        title = "Neutral Fixture...（2）"
+        cover = '<img class="lazy-img" alt="Neutral Fixture Volume　２巻">'
     elif mode in {"subtitled-title", "subtitled-wrong-title"}:
         title = "Neutral Fixture (2)"
         cover = '<img class="lazy-img" alt="Neutral Fixture 2 Exact subtitle">'
@@ -523,6 +544,8 @@ async def _run_neutral_core_flow(
             title = {
                 "wrong-title": "Other Volume",
                 "abbreviated-title": "Neutral Fixture Volume(2)",
+                "abbreviated-kan-volume-title": "Neutral Fixture Volume(2)",
+                "abbreviated-kan-wrong-title": "Neutral Fixture Other Volume(2)",
                 "abbreviated-wrong-title": "Neutral Fixture Other Volume(2)",
                 "subtitled-title": "Neutral Fixture 2 Exact subtitle",
                 "subtitled-wrong-title": "Neutral Fixture 2 Other subtitle",
@@ -559,7 +582,7 @@ async def _run_neutral_core_flow(
 
 @pytest.mark.parametrize(
     ("mode", "total"),
-    [("normal", 7), ("abbreviated-title", 7), ("subtitled-title", 8)],
+    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8)],
 )
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
     browser_page: Page, tmp_path, mode: str, total: int,
@@ -570,7 +593,7 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
 
     assert result.stop_state.value == "end"
     assert len(result.pages) == total
-    if mode == "abbreviated-title":
+    if mode in {"abbreviated-title", "abbreviated-kan-volume-title"}:
         assert adapter._reader_title == "Neutral Fixture Volume(2)"
     if mode == "subtitled-title":
         assert adapter._reader_title == "Neutral Fixture 2 Exact subtitle"
@@ -637,7 +660,7 @@ async def test_core_runner_rejects_an_unverified_final_single_advance(browser_pa
     assert await browser_page.locator(".book-last-dead-end").is_hidden()
 
 
-@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-new-arrival", "muda"])
+@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-new-arrival", "angel-wrapped", "muda"])
 @pytest.mark.parametrize(
     "fixture_mode", ["normal", "delayed-terminal", "opacity-hidden-terminal"]
 )
@@ -674,7 +697,7 @@ async def test_core_runner_accepts_each_observed_book_terminal_profile(
 
     assert result.stop_state.value == "end"
     assert len(result.pages) == 3
-    if terminal_profile == "angel-new-arrival":
+    if terminal_profile in {"angel-new-arrival", "angel-wrapped"}:
         output = tmp_path / "catalog-isolated" / "run"
         manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
         assert [page["sequence"] for page in manifest["pages"]] == [1, 2, 3]
@@ -689,8 +712,10 @@ async def test_core_runner_accepts_each_observed_book_terminal_profile(
             assert sorted(archive.namelist()) == [f"page-{index:04d}.png" for index in range(1, 4)]
 
 
+@pytest.mark.parametrize("terminal_profile", ["angel-observed", "angel-wrapped"])
 async def test_core_runner_waits_for_exact_hidden_angel_terminal_to_settle(
     browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch,
+    terminal_profile: str,
 ) -> None:
     from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
 
@@ -723,7 +748,7 @@ async def test_core_runner_waits_for_exact_hidden_angel_terminal_to_settle(
         tmp_path,
         mode="transient-observed-terminal",
         max_pages=10,
-        terminal_profile="angel-observed",
+        terminal_profile=terminal_profile,
     )
 
     assert result.stop_state.value == "end"
@@ -748,12 +773,14 @@ async def test_core_runner_waits_for_exact_hidden_angel_terminal_to_settle(
         "contents-button": 0,
         "settings-button": 0,
     }
+    new_arrival_partition = {"recommendNewArrival": 2} if terminal_profile == "angel-wrapped" else {}
     assert terminal["partition"] == {
         "review": 1,
         "coupon": 1,
         "lottery": 1,
         "recommendAuthor": 2,
         "recommendI2i": 1,
+        **new_arrival_partition,
     }
     assert settled[-1]["terminal"]["partition"] == {
         "review": 1,
@@ -762,6 +789,7 @@ async def test_core_runner_waits_for_exact_hidden_angel_terminal_to_settle(
         "recommendAuthor": 2,
         "recommendI2i": 1,
         "header": 3,
+        **new_arrival_partition,
     }
     assert settled[-1]["counterVisible"] is False
     assert settled[-1]["terminal"]["headerCounts"] == {
@@ -837,6 +865,7 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("wrong-route", 5, UnknownPageStateError),
         ("wrong-title", 5, UnknownPageStateError),
         ("abbreviated-wrong-title", 5, UnknownPageStateError),
+        ("abbreviated-kan-wrong-title", 5, UnknownPageStateError),
         ("subtitled-wrong-title", 5, UnknownPageStateError),
         ("half-spread", 5, UnknownPageStateError),
     ],
@@ -2106,6 +2135,39 @@ async def test_angel_new_arrival_rejects_unobserved_structure(
 
     frame = await _frame(browser_page, current=3)
     assert frame["status"] == "unknown-terminal-marker", json.dumps(frame.get("terminal"), sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "module.querySelector('.recommend-grid__heading').href='/mypage/arrival-alerts/'",
+        "module.querySelector('.recommend-grid__link').href='https://example.org/books/134336/A000000012/'",
+        "module.querySelector('.recommend-grid__link').href='/books/134336/'",
+        "module.querySelector('ul').append(module.querySelector('li').cloneNode(true))",
+        "module.firstElementChild.className='unexpected-wrapper'",
+        "module.querySelector('.recommend-grid__link').style.display='none'",
+        "ui.parentElement.before(ui)",
+        "ui.after(ui.cloneNode(true))",
+        "const header=ui.firstElementChild; const nested=document.createElement('div'); ui.append(nested); nested.append(header)",
+    ],
+    ids=[
+        "wrong-heading-route", "foreign-item-link", "wrong-item-route", "duplicate-item",
+        "unexpected-wrapper", "hidden-item-link", "ui-outside-viewer", "duplicate-ui", "nested-header",
+    ],
+)
+async def test_angel_wrapped_terminal_rejects_shape_drift(browser_page: Page, mutation: str) -> None:
+    baseline = await _show_terminal_profile(browser_page, "angel-wrapped")
+    assert EbookJapanAdapter._is_verified_end_frame(baseline, total=3) is True
+    await browser_page.evaluate(
+        f"""()=>{{
+          const module=document.querySelector('.book-last-dead-end__new-arrival');
+          const ui=document.querySelector('.comic-viewer__ui');
+          {mutation}
+        }}"""
+    )
+    frame = await _frame(browser_page, current=3)
+    assert frame["status"] == "unknown-terminal-marker", json.dumps(frame.get("terminal"), sort_keys=True)
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3) is False
 
 
 async def test_angel_observed_terminal_variant_partitions_only_scoped_controls(browser_page: Page) -> None:

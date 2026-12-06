@@ -12,7 +12,7 @@ The package has a reviewed Reader entry, conditional source ROI C capture with a
 
 A subsequent normal CLI Angel retry saved 287/287 pages (281 C/WebP and 6 D/PNG) but failed final advance with `unknown-terminal-marker`; it produced no verified END, ZIP, Artifact, or Item completion. Root's read-only saved-body audit verified all 287 payload hashes, decodes, dimensions and RGBA, plus the saved C proof metadata. Sequences 8–13 remained D for `source-request-ambiguous`, not pixel outliers; the audit did not rerun source ROI comparison. The separate user Catalog remained pending with zero Artifacts (SHA-256 `2E97E5585B0FA3F63B443C92809606D6ACCA4E355B3049B88D834B3CFB83D514`).
 
-Angel END accepts `.book-last-dead-end__new-arrival` only when absent or present exactly once as a direct `SECTION` child with one direct heading anchor, one direct list, one item, and one item-link anchor. A present module must expose exactly two visible actions, both classified as `recommendNewArrival`. Malformed, duplicate, nested-list, extra direct module/item children, wrong-parent, partial visibility, or unclassified actions remain UNKNOWN. The final shared-browser probe passed this shape in the hydrated lottery/native-header profile only. It verified the site frame predicate at the last page with coverage false, zero captures and Catalog writes; this is not a full-run END or ZIP result. Legacy line-coupon-only acceptance for this module has generated-fixture evidence only. See the owned runbook for exact timings and evidence hashes.
+The November shared-browser probe verified the direct-child new-arrival layout in the hydrated lottery/native-header profile. It verified the site frame predicate at the last page with zero captures and Catalog writes. Legacy line-coupon-only acceptance for this module has generated-fixture evidence. See the owned runbook for exact timings and evidence hashes.
 
 ## Registration and mode
 
@@ -99,8 +99,9 @@ title, owned state, and unique observed `読む` action.
 
 When a card caption uses `作品名の先頭...（巻番号）`, Reader entry resolves its
 full title from the `alt` of the unique `img.lazy-img` inside that exact
-product link. The cover title must extend the caption's visible prefix and
-carry the same volume number. A missing or conflicting cover title prevents
+product link. The cover title can end in `作品名（2）` or `作品名 2巻` and
+must extend the caption's visible prefix and carry the same volume number.
+A missing or conflicting cover title prevents
 entry. The resolved title participates in owned-card stabilization and the
 pre-click recheck. Discovery continues to use the visible listing caption.
 
@@ -155,8 +156,14 @@ Angel END requires the exact terminal marker and exhaustive scoped action
 partition. Author and related recommendations may use the observed sole
 classless `DIV` around their heading and item list. In that shape the author
 heading links to the site's author listing and the item links point to site
-series pages. The optional new-arrival module still requires its exact direct
-children. Muda END is scoped to the pinned seven-module `.book-last` layout.
+series pages. The optional new-arrival section has one heading and one item
+link, both visible. It supports the direct heading and list or one classless
+`DIV` around both. The wrapped heading and item must link to the same-origin
+arrival alerts and product pages, respectively. The three native header
+controls can be under the direct Reader header or under its header inside one
+direct `.comic-viewer__ui` `DIV`. Full capture coverage and a complete action
+partition are required for END. Muda END is scoped to the pinned seven-module
+`.book-last` layout.
 The terminal classifier recognizes only the observed single `a.matilda-banner`
 under its exact banner module and reports `loading` during bounded
 header/control hydration while all visible actions are classified and none
