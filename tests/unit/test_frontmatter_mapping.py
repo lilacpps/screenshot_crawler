@@ -1,0 +1,335 @@
+"""Artificial all-volume review, atomic reassignment, and serial preparation."""
+
+from contextlib import asynccontextmanager
+from dataclasses import replace
+
+import pytest
+from PIL import Image
+
+from screenshot_crawler.core.errors import AccessStopError
+from screenshot_crawler.maintenance.volume_builder import frontmatter_bookwalker as preparation
+from screenshot_crawler.maintenance.volume_builder import frontmatter_mapping as mapping
+from screenshot_crawler.maintenance.volume_builder import frontmatter_reference as reference_module
+from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+    confirm_bookwalker_mapping,
+    load_frontmatter_state,
+    load_material,
+    update_mappings,
+)
+from screenshot_crawler.maintenance.volume_builder.frontmatter_bookwalker import (
+    VolumePreparation,
+    VolumePreparationResult,
+)
+from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import SeriesReference
+from screenshot_crawler.maintenance.volume_builder.inventory import (
+    FinalizationCancelled,
+    FinalizationError,
+    read_inventory,
+)
+from screenshot_crawler.maintenance.volume_builder.planner import Boundary, MappingDraft, build_plan
+from screenshot_crawler.maintenance.volume_builder.storage import save_draft
+from screenshot_crawler.site_adapters.bookwalker.discovery import BookWalkerListedProduct
+from tests.unit.test_volume_builder import library as volume_library
+
+library = volume_library
+
+
+def product(number, *, actual=None, special=False):
+    identity = f"00000000-0000-4000-8000-{number:012d}"
+    return BookWalkerListedProduct(identity, f"https://bookwalker.jp/de{identity}/",
+                                   f"Same Title {number if actual is None else actual}", special)
+
+
+def reference(*products):
+    return SeriesReference("https://bookwalker.jp/series/900/list/", "Same Title", "listing-proof",
+                           tuple(products or (product(3), product(2), product(1))), False)
+
+
+def multi_volume(library):
+    catalog, watchlist, root, work, _, add = library
+    sources = [add(number)[1] for number in (1, 2, 3)]
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    draft = MappingDraft(tuple(Boundary(source.id, number) for number, source in enumerate(sources, 1)),
+                         last_episode=sources[-1].id)
+    plan = build_plan(inventory, draft)
+    management = root.parent / "management"
+    save_draft(management, inventory, draft, None)
+    runtime = root.parent / "runtime.yaml"
+    runtime.write_text("sites:\n  bookwalker:\n    inter_candidate_delay_ms: 0\n")
+    return plan, management, {"catalog": catalog.path, "runtime": runtime}, watchlist, root
+
+
+def confirmed(plan, root, numbers=(1, 2, 3)):
+    _, token, _ = load_frontmatter_state(root, plan.inventory)
+    update_mappings(root, plan, {number: confirm_bookwalker_mapping(
+        volume=number, product_id=product(number).external_id, url=product(number).url,
+        title=product(number).title, confirmation_note="Synthetic reviewed assignment",
+    ) for number in numbers}, token)
+
+
+@pytest.fixture
+def public_metadata(monkeypatch):
+    calls = []
+
+    class Session:
+        async def observe(self, operation):
+            return await operation(None)
+
+    @asynccontextmanager
+    async def session(*_args):
+        yield Session()
+
+    async def author(_self, _page, item):
+        calls.append(item.external_id)
+        return "Writer"
+
+    monkeypatch.setattr(mapping, "public_reference_session", session)
+    monkeypatch.setattr(reference_module, "public_reference_session", session)
+    monkeypatch.setattr(mapping.BookWalkerDiscoveryAdapter, "preview_frontmatter_author", author)
+    return calls
+
+
+def test_all_volume_inference_is_number_based_and_preserves_manual_mapping(library):
+    plan, root, _, _, _ = multi_volume(library)
+    ref = reference(product(3), product(22, actual=2), product(1), product(2), product(9, actual=1, special=True))
+    proposals = mapping.propose_mappings(plan, None, ref)
+    assert [(row.number, row.status) for row in proposals] == [(1, "suggested"), (2, "ambiguous"), (3, "suggested")]
+    assert proposals[0].product_id == product(1).external_id and proposals[1].product_id is None
+    confirmed(plan, root, (1,))
+    state = load_frontmatter_state(root, plan.inventory)[0]
+    assert mapping.propose_mappings(plan, state, ref)[0].status == "confirmed"
+    without_one = reference(product(2), product(3))
+    assert mapping.propose_mappings(plan, state, without_one)[0].status == "missing"
+
+
+@pytest.mark.asyncio
+async def test_manual_number_override_and_atomic_swap_require_review(library, public_metadata):
+    plan, root, args, _, _ = multi_volume(library)
+    confirmed(plan, root, (1, 2))
+    _, token, _ = load_frontmatter_state(root, plan.inventory)
+    with pytest.raises(FinalizationError):
+        await reference_module.select_product(plan.inventory, reference(), args["runtime"], 1,
+                                              product(2).external_id, "reviewed")
+    assert not public_metadata
+    await mapping.confirm_mappings(
+        root, plan, reference(), {1: product(2).external_id, 2: product(1).external_id},
+        expected_token=token, note="Manually checked different volume numbering", **args,
+    )
+    state = load_frontmatter_state(root, plan.inventory)[0]
+    assert state["mappings"]["1"]["product_id"] == product(2).external_id
+    assert state["mappings"]["1"]["volume_override"] and state["mappings"]["1"]["public_volume"] == "2"
+    assert state["mappings"]["2"]["product_id"] == product(1).external_id
+    assert public_metadata == [product(2).external_id, product(1).external_id]
+    assert mapping.propose_mappings(plan, state, reference())[0].product_id == product(2).external_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["duplicate", "foreign", "author", "cas", "layout"])
+async def test_mapping_failure_never_partially_publishes(library, public_metadata, monkeypatch, failure):
+    plan, root, args, _, _ = multi_volume(library)
+    confirmed(plan, root)
+    before, token, _ = load_frontmatter_state(root, plan.inventory)
+    selections = {1: product(2).external_id, 2: product(1).external_id}
+    if failure == "duplicate":
+        selections = {1: product(2).external_id}
+    elif failure == "foreign":
+        selections[1] = product(99).external_id
+    elif failure == "author":
+        async def wrong_author(_self, _page, item):
+            public_metadata.append(item.external_id)
+            return "Other Author" if item.external_id == product(1).external_id else "Writer"
+        monkeypatch.setattr(mapping.BookWalkerDiscoveryAdapter, "preview_frontmatter_author", wrong_author)
+    if failure == "cas":
+        update_mappings(root, plan, {3: None}, token)
+        before = load_frontmatter_state(root, plan.inventory)[0]
+    changed = replace(plan, inventory=replace(plan.inventory, layout_revision="changed"))
+    with pytest.raises(FinalizationError):
+        await mapping.confirm_mappings(
+            root, plan, reference(), selections, expected_token=token, note="reviewed", **args,
+            fresh_plan=lambda: changed if failure == "layout" else plan,
+        )
+    assert load_frontmatter_state(root, plan.inventory)[0] == before
+    if failure in {"duplicate", "foreign", "cas"}:
+        assert not public_metadata
+    elif failure == "author":
+        assert public_metadata == [product(2).external_id, product(1).external_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "local", "access", "cancel", "unexpected", "mapping"])
+async def test_bulk_preparation_is_serial_and_stops_on_global_failure(library, monkeypatch, failure):
+    plan, root, args, _, _ = multi_volume(library)
+    confirmed(plan, root)
+    calls = []
+
+    async def prepare(_root, _plan, number, **kwargs):
+        calls.append((number, kwargs["count"]))
+        if number == 2:
+            if failure == "local":
+                raise FinalizationError("Synthetic bad image")
+            if failure == "access":
+                raise AccessStopError(reason="http_429", site="bookwalker", url=product(2).url)
+            if failure == "cancel":
+                raise FinalizationCancelled("Synthetic cancel")
+            if failure == "unexpected":
+                raise RuntimeError("Synthetic connection lost")
+        if number == 1 and failure == "mapping":
+            _, token, _ = load_frontmatter_state(root, plan.inventory)
+            update_mappings(root, plan, {2: None}, token)
+        return {"available_count": number, "status": "limit_reached", "skipped": number == 1}
+
+    monkeypatch.setattr(preparation, "prepare_bookwalker_volume", prepare)
+    results = await preparation.prepare_bookwalker_volumes(
+        root, plan, [VolumePreparation(1, 10), VolumePreparation(2, 15), VolumePreparation(3, 20)],
+        authorization="Synthetic user request", **args,
+    )
+    expected = ("cancelled" if failure == "cancel" else "stopped") if failure in {"access", "cancel", "unexpected", "mapping"} else "failed" if failure == "local" else "prepared"
+    assert [row.status for row in results] == ["skipped", expected,
+                                              "not_attempted" if expected in {"stopped", "cancelled"} else "prepared"]
+    assert calls[0] == (1, 10)
+    assert len(calls) == (1 if failure == "mapping" else 2 if expected in {"stopped", "cancelled"} else 3)
+
+
+@pytest.mark.asyncio
+async def test_bulk_materials_persist_and_rerun_skips_without_capture(library, monkeypatch):
+    plan, root, args, _, _ = multi_volume(library)
+    confirmed(plan, root)
+    calls = []
+
+    async def capture(url, directory, count, _runtime, check, _progress):
+        calls.append(url)
+        directory.mkdir()
+        files = []
+        for index in range(count):
+            check()
+            path = directory / f"page-{index + 1:04d}.png"
+            Image.new("RGB", (8, 8), (index, 50, 70)).save(path)
+            files.append(path)
+        return tuple(files), "limit_reached"
+
+    monkeypatch.setattr(preparation, "_capture", capture)
+    requests = [VolumePreparation(number, number) for number in (1, 2, 3)]
+    first = await preparation.prepare_bookwalker_volumes(root, plan, requests, authorization="Synthetic owned images", **args)
+    assert [row.pages for row in first] == [1, 2, 3]
+    generations = [load_material(root, plan.inventory.work.work_key, number)["generation"] for number in (1, 2, 3)]
+    second = await preparation.prepare_bookwalker_volumes(root, plan, requests, authorization="Synthetic owned images", **args)
+    assert all(row.status == "skipped" for row in second) and len(calls) == 3
+    assert [load_material(root, plan.inventory.work.work_key, number)["generation"] for number in (1, 2, 3)] == generations
+
+
+@pytest.mark.asyncio
+async def test_bulk_cancel_during_pacing_preserves_finished_volumes(library, monkeypatch):
+    plan, root, args, _, _ = multi_volume(library)
+    confirmed(plan, root)
+    args["runtime"].write_text("sites:\n  bookwalker:\n    inter_candidate_delay_ms: 10000\n")
+    calls = []
+
+    async def prepare(_root, _plan, number, **_kwargs):
+        calls.append(number)
+        return {"available_count": 10, "status": "limit_reached"}
+
+    def check():
+        if calls:
+            raise FinalizationCancelled("Cancel before the next volume")
+
+    monkeypatch.setattr(preparation, "prepare_bookwalker_volume", prepare)
+    results = await preparation.prepare_bookwalker_volumes(
+        root, plan, [VolumePreparation(number) for number in (1, 2, 3)],
+        authorization="Synthetic owned images", check=check, **args,
+    )
+    assert calls == [1]
+    assert [row.status for row in results] == ["prepared", "cancelled", "not_attempted"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["duplicate", "count", "unconfirmed"])
+async def test_bulk_preflight_rejects_invalid_selection_before_capture(library, monkeypatch, invalid):
+    plan, root, args, _, _ = multi_volume(library)
+    confirmed(plan, root, (1, 2))
+    calls = []
+
+    async def prepare(*_args, **_kwargs):
+        calls.append(True)
+        raise AssertionError("Must reject before capture")
+
+    requests = [VolumePreparation(1), VolumePreparation(1)] if invalid == "duplicate" else (
+        [VolumePreparation(1, 21)] if invalid == "count" else [VolumePreparation(1), VolumePreparation(3)]
+    )
+    monkeypatch.setattr(preparation, "prepare_bookwalker_volume", prepare)
+    with pytest.raises(FinalizationError):
+        await preparation.prepare_bookwalker_volumes(root, plan, requests, authorization="Synthetic", **args)
+    assert not calls
+
+
+def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library, public_metadata, monkeypatch):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from screenshot_crawler.gui import bookwalker_frontmatter as gui
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
+
+    plan, root, args, watchlist, library_root = multi_volume(library)
+    app = QApplication.instance() or QApplication([])
+    owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args["catalog"],
+                                   watchlist_path=watchlist, library_root=library_root,
+                                   management_root=root, runtime_path=args["runtime"])
+
+    def wait(dialog):
+        deadline = monotonic() + 20
+        while dialog.worker is not None and monotonic() < deadline:
+            app.processEvents()
+            sleep(.01)
+        app.processEvents()
+        assert dialog.worker is None, dialog.status.text()
+
+    wait(owner)
+    dialog = gui.BookWalkerPreparationDialog(owner, _Worker)
+    wait(dialog)
+    assert dialog.table.rowCount() == 3 and not dialog.prepare_button.isEnabled()
+
+    async def read_reference(*_args, **_kwargs):
+        return reference()
+
+    monkeypatch.setattr(gui, "read_mapping_reference", read_reference)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    dialog.fetch_button.click()
+    wait(dialog)
+    assert dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
+    dialog.combos[2].setCurrentIndex(dialog.combos[2].findData(product(3).external_id))
+    assert not dialog.save_button.isEnabled()  # duplicate until the swap is complete
+    dialog.combos[3].setCurrentIndex(dialog.combos[3].findData(product(2).external_id))
+    dialog.counts[1].setValue(15)
+    dialog.counts[2].setValue(20)
+    dialog.save_button.click()
+    wait(dialog)
+    assert dialog.prepare_button.isEnabled()
+    dialog.series_url.setText("https://bookwalker.jp/series/999/list/")
+    assert not dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
+    dialog.series_url.setText(reference().url)
+    assert dialog.prepare_button.isEnabled()
+    state = load_frontmatter_state(root, plan.inventory)[0]
+    assert state["mappings"]["2"]["volume_override"]
+    assert state["mappings"]["3"]["product_id"] == product(2).external_id
+    captured = []
+
+    async def prepare(_root, _plan, requests, **_kwargs):
+        captured.extend((row.number, row.count) for row in requests)
+        return (VolumePreparationResult(1, "prepared", 15, "limit_reached"),
+                VolumePreparationResult(2, "skipped", 10, "source_exhausted"),
+                VolumePreparationResult(3, "failed", detail="Synthetic failure"))
+
+    monkeypatch.setattr(gui, "prepare_bookwalker_volumes", prepare)
+    dialog.prepare_button.click()
+    wait(dialog)
+    assert captured == [(1, 15), (2, 20), (3, 10)]
+    assert "準備完了 1巻" in dialog.status.text() and "失敗 1巻" in dialog.status.text()
+    assert "指定枚数に到達" in dialog.table.item(dialog.indexes[1], 6).text()
+    dialog.reject()
+    reopened = gui.BookWalkerPreparationDialog(owner, _Worker)
+    wait(reopened)
+    assert reopened.combos[2].currentData() == product(3).external_id
+    reopened.reject()
+    owner.reject()

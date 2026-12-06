@@ -39,6 +39,9 @@ from screenshot_crawler.maintenance.volume_builder.frontmatter import (
     prepare_volume,
     update_mapping,
 )
+from screenshot_crawler.maintenance.volume_builder.frontmatter_bookwalker import (
+    prepare_bookwalker_volume,
+)
 from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import (
     read_series,
     select_product,
@@ -69,7 +72,7 @@ def _pixmap(data):
 
 
 class FrontmatterDialog(QDialog):
-    def __init__(self, owner, worker_type):
+    def __init__(self, owner, worker_type, *, prepare_bookwalker=False):
         super().__init__(owner)
         self.owner, self.worker_type = owner, worker_type
         self.root, self.plan = owner.management_root, owner.plan
@@ -82,7 +85,8 @@ class FrontmatterDialog(QDialog):
         self.choices = {}
         self.anchor = {}
         self.visible = ()
-        self.setWindowTitle("巻頭ページ補完")
+        self.prepare_bookwalker = prepare_bookwalker
+        self.setWindowTitle("BOOK☆WALKERの巻頭素材準備" if prepare_bookwalker else "巻頭ページ補完")
         self.resize(1120, 590)
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
@@ -95,17 +99,22 @@ class FrontmatterDialog(QDialog):
         self._button(controls, "紐付け解除", self._unmap)
         actions = QHBoxLayout()
         layout.addLayout(actions)
-        self._button(actions, "素材を準備・更新…", self._prepare)
+        self.bookwalker_prepare_button = self._button(actions, "BOOK☆WALKERから準備…", self._prepare_bookwalker)
+        self.bulk_prepare_button = self._button(actions, "全巻の対応・一括準備…", self._prepare_all_bookwalker)
+        self._button(actions, "ローカル画像から準備…", self._prepare)
+        review_actions = QHBoxLayout()
+        layout.addLayout(review_actions)
         self._button(actions, "再読込", self.reload)
-        self._button(actions, "全巻を照合", lambda: self.reload(evaluate=True))
-        self._button(actions, "0 枚を指定", self._zero)
-        self._button(actions, "画像を比較…", self._compare)
-        self._button(actions, "選択巻を確定…", self._confirm_selected)
-        self._button(actions, "高確信度を一括確定…", self._confirm_high)
+        actions.addStretch()
+        self._button(review_actions, "全巻を照合", lambda: self.reload(evaluate=True))
+        self._button(review_actions, "0 枚を指定", self._zero)
+        self._button(review_actions, "画像を比較…", self._compare)
+        self._button(review_actions, "選択巻を確定…", self._confirm_selected)
+        self._button(review_actions, "高確信度を一括確定…", self._confirm_high)
         self.filter = QComboBox()
         self.filter.addItems(["全巻", "未準備", "要確認", "未確定"])
         self.filter.currentIndexChanged.connect(self._render)
-        actions.addWidget(self.filter)
+        review_actions.addWidget(self.filter)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["実巻・紐付け", "状態・照合結果", "巻頭素材（挿入する最後の画像をクリック）"])
         self.table.setColumnWidth(0, 170)
@@ -113,6 +122,7 @@ class FrontmatterDialog(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.itemSelectionChanged.connect(self._refresh_material_actions)
         self.table.verticalScrollBar().valueChanged.connect(self._schedule_thumbnails)
         layout.addWidget(self.table, 1)
         self.status = QLabel()
@@ -130,6 +140,7 @@ class FrontmatterDialog(QDialog):
         button = QPushButton(text)
         button.clicked.connect(action)
         layout.addWidget(button)
+        return button
 
     def _start(self, operation, callback, message):
         if self.worker is not None:
@@ -138,6 +149,7 @@ class FrontmatterDialog(QDialog):
         self.completed = callback
         self.status.setText(message)
         self.worker = self.worker_type(lambda progress: operation(self._check, progress))
+        self._refresh_material_actions()
         self.worker.signals.succeeded.connect(self._finished, Qt.ConnectionType.QueuedConnection)
         self.worker.signals.failed.connect(self._failed, Qt.ConnectionType.QueuedConnection)
         self.worker.signals.progress.connect(self.status.setText, Qt.ConnectionType.QueuedConnection)
@@ -151,11 +163,13 @@ class FrontmatterDialog(QDialog):
     def _finished(self, value):
         self.worker = None
         self.completed(value)
+        self._refresh_material_actions()
 
     @Slot(object)
     def _failed(self, error):
         self.worker = None
         self.status.setText(str(error))
+        self._refresh_material_actions()
 
     def _cancel(self):
         if self.worker is not None:
@@ -198,7 +212,11 @@ class FrontmatterDialog(QDialog):
         self.choices.clear()
         self.anchor.clear()
         self._render()
-        self.status.setText("巻頭素材の終端を選択し、追加枚数を確認してください。")
+        self.status.setText(
+            "巻を選び「BOOK☆WALKERから準備…」を押してください。未紐付けの場合は公開巻の選択から始めます。"
+            "試し読みの先頭から既定10枚（最大20枚）準備します。"
+            if self.prepare_bookwalker else "巻頭素材の終端を選択し、追加枚数を確認してください。"
+        )
 
     def _render(self):
         selected = self._selected()
@@ -219,6 +237,25 @@ class FrontmatterDialog(QDialog):
         if self.table.currentRow() < 0 and self.visible:
             self.table.selectRow(0)
         self._schedule_thumbnails()
+        self._refresh_material_actions()
+
+    def _refresh_material_actions(self):
+        row = self._selected()
+        self.bulk_prepare_button.setEnabled(self.worker is None)
+        self.bookwalker_prepare_button.setEnabled(bool(
+            self.worker is None and row is not None and not row.copy
+        ))
+        if self.worker is not None:
+            reason = "処理中です。完了するまでお待ちください。"
+        elif row is None:
+            reason = "巻設定を保存した話統合巻を選択してください。"
+        elif row.copy:
+            reason = "既存巻ZIPはそのままコピーするため、巻頭素材の準備は不要です。"
+        elif not row.mapping or row.mapping.get("status") != "confirmed":
+            reason = "公開巻を選んで商品を紐付けてから、素材準備に進みます。"
+        else:
+            reason = "紐付けた商品の試し読みから、指定枚数の素材を準備します。"
+        self.bookwalker_prepare_button.setToolTip(reason)
 
     def _description(self, row):
         if row.copy:
@@ -415,7 +452,7 @@ class FrontmatterDialog(QDialog):
             return plan, read_reviews(self.root, plan, check=check)
         self._start(write, self._loaded, "巻の紐付けを保存中…")
 
-    def _map_public(self):
+    def _map_public(self, _checked=False, *, after_mapping=None):
         row = self._selected()
         if row is None or row.copy or self.worker is not None:
             return
@@ -449,11 +486,70 @@ class FrontmatterDialog(QDialog):
                 update_mapping(self.root, current, row.number, entry, token)
                 return current, read_reviews(self.root, current, check=check)
 
-            self._start(confirm, self._loaded, "選択した商品の公開書誌を確認中…")
+            def confirmed(value):
+                self._loaded(value)
+                if after_mapping is not None:
+                    after_mapping()
+
+            self._start(confirm, confirmed, "選択した商品の公開書誌を確認中…")
 
         self._start(lambda _check, _progress: asyncio.run(read_series(
             self.plan.inventory, owner.watchlist_path, owner.runtime_path, url,
         )), listed, "公開シリーズ一覧を読込中…")
+
+    def _prepare_all_bookwalker(self):
+        if self.worker is not None:
+            return
+        from .bookwalker_frontmatter import BookWalkerPreparationDialog
+
+        dialog = BookWalkerPreparationDialog(self.owner, self.worker_type)
+        dialog.series_url.setText(self.series_url.text())
+        dialog.exec()
+        self.reload()
+
+    def _prepare_bookwalker(self, _checked=False, *, number=None):
+        row = self._selected() if number is None else next(
+            (row for row in self.rows if row.number == number), None,
+        )
+        if self.worker is not None or row is None or row.copy:
+            return
+        if row not in self.visible:
+            self.filter.setCurrentIndex(0)
+        self.table.selectRow(next(index for index, item in enumerate(self.visible) if item.number == row.number))
+        if not row.mapping or row.mapping.get("status") != "confirmed":
+            self._map_public(after_mapping=lambda: self._prepare_bookwalker(number=row.number))
+            return
+        count, ok = QInputDialog.getInt(
+            self, f"第{row.number}巻の巻頭素材", "試し読みの先頭から準備する最大枚数", 10, 1, MAX_MATERIAL_PAGES,
+        )
+        if not ok:
+            return
+        replace = bool(row.material) and self._ask(
+            f"第{row.number}巻の素材を再取得しますか？\n"
+            "はい: 先頭画像の変更も確認済みとして再準備します。\n"
+            "いいえ: 同じ枚数の準備済み素材があれば再利用し、先頭画像が変わる場合は停止します。"
+        )
+
+        def prepare(check, progress):
+            plan = self._fresh_plan()
+            material = asyncio.run(prepare_bookwalker_volume(
+                self.root, plan, row.number, runtime=self.owner.runtime_path,
+                catalog=self.owner.catalog_path,
+                authorization="利用者の明示実行指示に基づく巻頭素材準備",
+                count=count, replace=replace, check=check, progress=progress, fresh_plan=self._fresh_plan,
+            ))
+            plan = self._fresh_plan()
+            return (plan, read_reviews(self.root, plan, check=check)), material
+
+        def prepared(value):
+            loaded, material = value
+            self._loaded(loaded)
+            reason = "準備済み素材を再利用" if material.get("skipped") else (
+                "指定枚数に到達" if material["status"] == "limit_reached" else "試し読みの提供終了"
+            )
+            self.status.setText(f"第{row.number}巻: {material['available_count']} 枚を準備しました（{reason}）。全巻を照合して終端を確認してください。")
+
+        self._start(prepare, prepared, f"第{row.number}巻の試し読みから素材を準備中…")
 
     def _prepare(self):
         row = self._selected()

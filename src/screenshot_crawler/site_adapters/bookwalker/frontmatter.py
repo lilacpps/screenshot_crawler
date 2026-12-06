@@ -1,0 +1,30 @@
+"""Trial-only entry for the explicitly requested frontmatter operation."""
+
+from screenshot_crawler.core.errors import UnknownPageStateError
+from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerAdapter
+from screenshot_crawler.site_adapters.bookwalker.discovery import parse_bookwalker_product_url
+from screenshot_crawler.site_adapters.bookwalker.reader_controls import ReaderControlKind
+
+
+class BookWalkerFrontmatterAdapter(BookWalkerAdapter):
+    """Reuse capture/rewind proofs without the ordinary auto-entry fallbacks."""
+
+    def resolve_initial_navigation_url(self, source_url):
+        product = parse_bookwalker_product_url(source_url)
+        if product is None or product.url != source_url:
+            raise UnknownPageStateError("巻頭素材には紐付けた正規商品URLが必要です")
+        self._frontmatter_product_id = product.external_id
+        return product.url
+
+    def _strict_expected_kind(self):
+        return ReaderControlKind.TRIAL
+
+    async def _open_reader_from_product(self, page):
+        await self._open_strict_reader_from_product(page)
+
+    async def initialize(self, page):
+        product = parse_bookwalker_product_url(page.url)
+        if (product is None or product.url != page.url
+                or product.external_id != getattr(self, "_frontmatter_product_id", None)):
+            raise UnknownPageStateError("巻頭素材は紐付けたBOOK☆WALKER商品ページから準備してください")
+        await super().initialize(page)

@@ -277,12 +277,18 @@ class WorkFinalizationDialog(QDialog):
         body.addLayout(controls)
         self.reload_button = self._button(controls, "入力を再読込", self._reload)
         self.save_button = self._button(controls, "巻設定を保存", self._save)
-        self.frontmatter_button = self._button(controls, "巻頭ページ補完…", self._frontmatter)
         self.use_frontmatter = QCheckBox("確定した巻頭ページを追加")
         controls.addWidget(self.use_frontmatter)
         controls.addStretch()
         self.generate_button = self._button(controls, "完成品を生成", self._generate)
         self.recover_button = self._button(controls, "公開を復旧", self._recover)
+        materials = QHBoxLayout()
+        body.addLayout(materials)
+        self.bookwalker_frontmatter_button = self._button(
+            materials, "BOOK☆WALKERから巻頭素材を準備…", self._prepare_bookwalker_frontmatter,
+        )
+        self.frontmatter_button = self._button(materials, "巻頭ページ補完…", self._frontmatter)
+        materials.addStretch()
         footer = QHBoxLayout()
         layout.addLayout(footer)
         footer.addStretch()
@@ -1216,6 +1222,20 @@ class WorkFinalizationDialog(QDialog):
         active = not self.busy and not self.archived_work
         self.frontmatter_button.setEnabled(bool(active and self.plan and not self.dirty
                                                and not self.requires_review and not self.requires_reload))
+        self.bookwalker_frontmatter_button.setEnabled(self.frontmatter_button.isEnabled())
+        if self.busy:
+            reason = "処理中です。完了するまでお待ちください。"
+        elif self.archived_work:
+            reason = "アーカイブ済みの作品です。通常に戻してから準備してください。"
+        elif self.dirty:
+            reason = "先に「巻設定を保存」を押してください。"
+        elif self.requires_review or self.requires_reload:
+            reason = "入力を再読込し、巻設定を確認して保存してください。"
+        elif self.plan is None:
+            reason = "入力を読み込み、巻設定を保存してください。"
+        else:
+            reason = "巻を選び、公開商品の紐付けと巻頭素材の準備を行います。"
+        self.bookwalker_frontmatter_button.setToolTip(reason)
         self.volume_page.setEnabled(not self.archived_work)
         self.acquisition_page.setEnabled(active)
         self.renumber_page.setEnabled(active)
@@ -1558,6 +1578,12 @@ class WorkFinalizationDialog(QDialog):
 
         if self.frontmatter_button.isEnabled():
             FrontmatterDialog(self, _Worker).exec()
+
+    def _prepare_bookwalker_frontmatter(self):
+        from .bookwalker_frontmatter import BookWalkerPreparationDialog
+
+        if self.bookwalker_frontmatter_button.isEnabled():
+            BookWalkerPreparationDialog(self, _Worker).exec()
 
     def _export_args(self):
         text = self.output_root.text().strip()

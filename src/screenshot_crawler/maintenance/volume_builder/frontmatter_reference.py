@@ -69,22 +69,32 @@ async def read_series(
 
 async def select_product(
     inventory: InputInventory, reference: SeriesReference, runtime: Path,
-    number: int, product_id: str, note: str,
+    number: int, product_id: str, note: str, *, allow_volume_override: bool = False,
 ) -> dict:
-    product = next((item for item in reference.candidates(number) if item.external_id == product_id), None)
+    products = reference.products if allow_volume_override else reference.candidates(number)
+    product = next((item for item in products if item.external_id == product_id), None)
     if product is None:
         raise FinalizationError("選択された商品を指定巻の公開一覧で確認できません")
     adapter = BookWalkerDiscoveryAdapter()
     async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
         author = await session.observe(lambda page: adapter.preview_frontmatter_author(page, product))
+    return confirmed_product(inventory, reference, number, product, author, note,
+                             allow_volume_override=allow_volume_override)
+
+
+def confirmed_product(inventory, reference, number, product, author, note, *, allow_volume_override=False):
+    """Keep public identity and author proof even for a manually different number."""
     expected = normalize_bookwalker_series_title(inventory.work.author)
     actual = normalize_bookwalker_series_title(author)
     if not (expected and actual and expected == actual):
         raise FinalizationError("別作品または著者不明の商品です。Workとの対応を確認できません")
-    return {
+    entry = {
         **confirm_bookwalker_mapping(
-            volume=number, product_id=product_id, url=product.url, title=product.title or "",
+            volume=number, product_id=product.external_id, url=product.url, title=product.title or "",
             confirmation_note=note, series_url=reference.url,
         ),
         "series_digest": reference.digest, "public_author": author,
     }
+    if allow_volume_override and product not in reference.candidates(number):
+        entry.update(volume_override=True, public_volume=parse_bookwalker_order(product.title)[0])
+    return entry

@@ -991,6 +991,24 @@ and execution controls retain their existing order and meaning.
 照合候補と明示確定を置く。巻開始Item/Source、版、採用Artifactの先頭画像、素材の順序と
 ハッシュで承認を識別する。既存のBookWalker Discoveryが公開一覧と書誌を読み、
 通常crawl・Discovery・Batchとは独立して管理情報を保存する。
+GUIの素材準備は `frontmatter_bookwalker.py` が共有CDP接続と専用Pageを所有し、
+`site_adapters/bookwalker/frontmatter.py` の試し読み限定Adapterで既存の入口検証、
+巻き戻し、capture proofを再利用する。専用Runnerは既存の保存確定後・ページ送り前の
+境界で指定枚数への到達を通知し、通常のENDやmax_pages例外を成功として扱わない。
+最後の見開きで一時取得が1枚多くなる場合も、管理素材には指定枚数だけを採用する。
+Catalog job lockと管理ルート単位の素材準備ロックを持ち、公開直前に巻設定と
+紐付けCASを再検証する。画像形式・SHA・順序を既存素材サービスで検証して世代を公開し、
+失敗時には一時取得のみを破棄する。
+`gui/bookwalker_frontmatter.py` は全巻の対応表、全公開商品の選択、巻別枚数と一括結果を扱う。
+`frontmatter_mapping.py` は既存の明示巻番号候補を全巻に適用し、保存済みの有効な手動対応を
+維持する。公開一覧は一度取得し、変更された選択商品を共有CDPの公開書誌セッションで順に
+検証する。別巻番号への対応は明示承認と公開巻番号を記録する。既存の単巻CLIは同番号の
+候補選択を維持する。`update_mappings()` が各巻の開始入力bindingと全商品の一意性を検証し、
+全選択の対応を一つの管理JSON CASで保存する。素材世代・挿入承認は既存digestで失効する。
+一括準備は `prepare_bookwalker_volumes()` がCatalog job lockと素材準備ロックの下で直列化する。
+巻ごとに入力と未処理巻の確定対応を再検証し、既存単巻サービスで世代を公開する。正常素材の
+再利用、失敗・停止・取り消し・未実行を区別し、再実行では正常な既存世代を再利用する。
+巻間は設定済みの `inter_candidate_delay_ms` を適用し、待機中も協調cancelを確認する。
 補完ONの出力は、既存の公開ロックと管理記録のロックに続いてWork単位の巻頭ロックを
 取得し、計画に入った承認・素材を再照合する。既存のステージングと復旧journalで公開し、
 巻頭のメンバー証跡を入力話ZIPの収録証跡と区別する。補完OFFでは従来の計画digestと

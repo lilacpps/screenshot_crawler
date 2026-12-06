@@ -451,6 +451,8 @@ def prepare_local_material(
     check=None,
     volume_mode: str = "merge",
     volume_start_source_id: int | None = None,
+    source_provenance: dict[str, Any] | None = None,
+    completion_reason: str | None = None,
 ) -> dict[str, Any]:
     """Validate and atomically publish an authorized local material generation.
 
@@ -462,6 +464,15 @@ def prepare_local_material(
         raise FinalizationError("保存・再利用の許諾根拠を明示してください")
     if type(requested_count) is not int or not 1 <= requested_count <= MAX_MATERIAL_PAGES:
         raise FinalizationError(f"要求枚数は1〜{MAX_MATERIAL_PAGES}枚で指定してください")
+    if source_provenance is not None:
+        parsed = parse_bookwalker_product_url(source_provenance.get("url", ""))
+        if (source_provenance.get("kind") != "bookwalker_trial" or parsed is None
+                or parsed.url != source_provenance.get("url")
+                or parsed.external_id != source_provenance.get("product_id")
+                or completion_reason not in {"limit_reached", "source_exhausted"}):
+            raise FinalizationError("BOOK☆WALKER素材の出所または終了理由が不正です")
+    elif completion_reason is not None:
+        raise FinalizationError("終了理由には素材の出所が必要です")
     if volume_mode != "merge":
         raise FinalizationError("既存巻ZIPのコピー対象には巻頭素材を追加できません")
     if volume_start_source_id is not None \
@@ -489,6 +500,8 @@ def prepare_local_material(
         seen.add(key)
         normalized.append(path)
     selected = normalized[:requested_count]
+    if completion_reason == "limit_reached" and len(selected) != requested_count:
+        raise FinalizationError("指定枚数に達していない素材を上限到達として保存できません")
     for path in selected:
         if check is not None:
             check()
@@ -505,6 +518,7 @@ def prepare_local_material(
             and previous.get("requested_count") == requested_count
             and old_hashes == new_hashes
             and previous.get("authorization_basis") == authorization_basis.strip()
+            and (source_provenance is None or previous.get("source") == source_provenance)
         ):
             with frontmatter_lock(root, inventory.work.work_key):
                 _state_for_write(root, inventory, expected_token)
@@ -547,10 +561,10 @@ def prepare_local_material(
             "work": input_identity(inventory), "volume": volume, "volume_mode": volume_mode,
             "volume_start_source_id": volume_start_source_id,
             "generation": generation,
-            "source": {"kind": "authorized_local", "directory_name": source_dir.name},
+            "source": source_provenance or {"kind": "authorized_local", "directory_name": source_dir.name},
             "authorization_basis": authorization_basis.strip(),
             "requested_count": requested_count, "available_count": len(selected),
-            "status": status, "observed_at": datetime.now(UTC).isoformat(),
+            "status": completion_reason or status, "observed_at": datetime.now(UTC).isoformat(),
             "prefix_sha256": digest([page["sha256"] for page in pages]),
             "mapping_digest": None,
             "pages": pages,
@@ -638,17 +652,23 @@ def cleanup_material(
 
 
 def update_mapping(root, plan, volume, entry, token):
+    update_mappings(root, plan, {volume: entry}, token)
+
+
+def update_mappings(root, plan, entries, token):
+    """Apply a reviewed set together so product swaps never publish duplicates."""
     starts = merge_volume_starts(plan)
-    if volume not in starts:
+    if not entries or any(type(volume) is not int or volume not in starts for volume in entries):
         raise FinalizationError("保存済みの話統合巻を指定してください")
     state, actual, _ = load_frontmatter_state(root, plan.inventory)
     if token != actual:
         raise FinalizationError("巻頭設定が変わりました。再読込してください")
     mappings = dict(state["mappings"]) if state else {}
-    if entry is None:
-        mappings.pop(str(volume), None)
-    else:
-        mappings[str(volume)] = {**entry, "binding": _volume_binding(plan, starts[volume])}
+    for volume, entry in entries.items():
+        if entry is None:
+            mappings.pop(str(volume), None)
+        else:
+            mappings[str(volume)] = {**entry, "binding": _volume_binding(plan, starts[volume])}
     save_frontmatter_mapping(root, plan.inventory, mappings, token)
 
 

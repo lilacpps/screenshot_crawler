@@ -4817,7 +4817,7 @@ coverage verifies retained=true, subsequent ordinary mapping/native-call=false,
 and missing mapping with either a current segment or carry history retains the
 strict guard. No proof or JPEG gate is weakened.
 
-## 作品終了処理の巻頭紐付け（2026-12-06）
+## 作品終了処理の巻頭紐付け・素材準備（2026-12-07）
 
 巻頭補完は既存Discoveryの正規シリーズ一覧を再利用する。選択商品の著者は、
 静的な正規商品ページから取得してWorkと照合する。掲載位置を実巻番号に使わず、
@@ -4825,8 +4825,33 @@ strict guard. No proof or JPEG gate is weakened.
 登録済みシリーズURLが一つなら再利用できる。完全性を証明できない一覧と曖昧な版は
 要確認となり、許諾済みローカル素材の実巻への紐付けを利用できる。
 
-静的な公開画面の読み取りだけに共有CDP、Playwright、AccessGuardを使う。
-第14条・第15条・第35条で通常試し読みの閲覧と複写・保管・再利用の利用条件を確認し、
-本機能向けの明示許諾が確認できなかったため、readerによる素材準備は未実装。
+公開書誌の読み取りは専用の静的取得を維持する。利用者の明示続行指示に基づき、
+GUIから確認済み商品の通常試し読みを先頭から取得する独立経路を追加した。
+GUIの準備ボタンは、未紐付けの話統合巻でも公開巻選択から開始できる。
+商品・版確認と紐付け保存が成功した場合に限り、選んだ実巻の準備へ続ける。
+選択の取り消しでは取得せず、処理中・既存巻ZIPのコピー行等の無効理由はtooltipで示す。
+終了処理の素材準備起動は全巻対応表を開く。公開一覧を一度取得し、各実巻の明示巻番号候補を推定する。
+特装版等は自動推定から外すが、手動では全公開商品から別巻番号・版も選択できる。
+保存済みの有効な手動対応は維持し、番号不明・複数候補は自動確定しない。
+手動の別巻対応は同じシリーズの商品と著者の照合後に明示承認して保存し、元の公開巻番号を記録する。
+`select_product()` の通常CLI/単巻経路は従来の同番号候補を維持し、全巻表の保存経路だけで任意対応を許可する。
+一括取得は確定対応と巻別枚数を受け取り、単巻の試し読み専用サービスを同時に一つだけ実行する。
+全処理中はCatalog job lockと素材準備ロックを保持し、巻間は既存のsite runtime設定で待機する。
+準備済みは画像SHA検証後に再利用し、アクセス拒否・入力や未処理巻の対応変更・cancelでは後続を止める。
+巻固有の画像/入口エラーは失敗として次巻へ進み、予期しない接続等のエラーは全体を停止する。
+完了済み世代は保持する。全巻表の推定・手動修正・atomic swap・重複拒否・巻別枚数・再起動後の
+対応復元・正常素材の再利用・途中失敗/停止/cancelは人工Catalog/画像とQt offscreenで検証する。
+`site_adapters/bookwalker/frontmatter.py` は既存Adapterのstrict entryをTRIALに限定し、
+商品自身のaction scope内で一意・安定した試し読みcontrolだけを選択する。
+遷移前に紐付けた商品IDを固定し、別商品またはviewerへの商品ページredirectも拒否する。
+購入済み、まる読み、subscription、汎用readerへはfallbackしない。商品IDの照合、
+初期巻き戻し、native JPEG/PNG/WebPのcapture proofとfail-closedは既存実装をそのまま使う。
+接続と専用Pageは素材サービスが共有BrowserSessionで所有し、既存Chromeや他タブは閉じない。
+既定10枚（1〜20枚）の保存後に次ページへ進む前に停止し、`limit_reached` と実ENDによる
+`source_exhausted` を区別する。manifestは商品ID/URL、利用者の実行指示、画像SHA/形式/順序を持つ。
+公式の保存・再利用許諾を独立確認したとの扱いにはしない。
 人工Chromium fixtureで公開一覧と選択商品のGET、reader遷移や先読みの抑止を確認した。
+追加経路は人工trial/owned/maruyomi control、指定枚数と見開き、短い提供終了、UNKNOWN、
+同一内容停止、商品redirect拒否、協調cancelとHTTP 429での停止、専用Pageのみのcloseを検証。
+実サイトの新しい準備経路と実素材の照合精度は未検証。
 通常crawl、取得権限、Batch、quotaの既存経路は従来どおり。

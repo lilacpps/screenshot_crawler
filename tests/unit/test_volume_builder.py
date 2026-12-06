@@ -1268,8 +1268,9 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     pytest.importorskip("PySide6")
     from time import monotonic, sleep
 
-    from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton
+    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QToolButton
 
+    from screenshot_crawler.gui.bookwalker_frontmatter import BookWalkerPreparationDialog
     from screenshot_crawler.gui.frontmatter import FrontmatterDialog
     from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
     from screenshot_crawler.maintenance.volume_builder.frontmatter import prepare_volume
@@ -1292,10 +1293,31 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
 
     wait(owner)
     assert owner.frontmatter_button.isEnabled()
+    assert owner.bookwalker_frontmatter_button.isEnabled()
+    saved = owner.saved_draft
+    owner.saved_draft = MappingDraft()
+    owner._refresh_actions()
+    assert not owner.bookwalker_frontmatter_button.isEnabled()
+    assert "巻設定を保存" in owner.bookwalker_frontmatter_button.toolTip()
+    owner.saved_draft = saved
+    owner._refresh_actions()
+    opened = []
+
+    def open_preparation(dialog):
+        wait(dialog)
+        opened.append(isinstance(dialog, BookWalkerPreparationDialog))
+        dialog.reject()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(BookWalkerPreparationDialog, "exec", open_preparation)
+        owner.bookwalker_frontmatter_button.click()
+    assert opened == [True]
     dialog = FrontmatterDialog(owner, _Worker)
     dialog.show()
     wait(dialog)
     assert dialog.table.rowCount() == 2
+    assert dialog.bookwalker_prepare_button.isEnabled()  # opens public mapping for local-only rows
+    assert "紐付け" in dialog.bookwalker_prepare_button.toolTip()
     assert [row.confirmed for row in dialog.rows] == [None, None]
     dialog.reload(evaluate=True)
     wait(dialog)
@@ -1337,8 +1359,119 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     reopened.reload()
     wait(reopened)
     assert reopened.rows[0].stale and reopened.rows[0].confirmed is None
+    from types import SimpleNamespace
+
+    from screenshot_crawler.gui import frontmatter as frontmatter_gui
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import confirm_bookwalker_mapping
+
+    product_id = "6de7534d-7022-481d-b2d3-05f03f384454"
+    product = SimpleNamespace(title="Synthetic 3", external_id=product_id)
+    mapped = []
+
+    async def read_series(*_args):
+        return SimpleNamespace(candidates=lambda _number: (product,))
+
+    async def select_product(_inventory, _reference, _runtime, number, selected_id, note):
+        mapped.append((number, selected_id))
+        return confirm_bookwalker_mapping(
+            volume=number, product_id=selected_id, url=f"https://bookwalker.jp/de{selected_id}/",
+            title=product.title, confirmation_note=note,
+        )
+
+    reopened.table.selectRow(0)
+    assert reopened.bookwalker_prepare_button.isEnabled()
+    prepared = []
+
+    async def prepare_bookwalker(root, current_plan, volume, **kwargs):
+        prepared.append((root, volume, kwargs["count"], kwargs["catalog"]))
+        kwargs["check"]()
+        assert kwargs["fresh_plan"]().draft == current_plan.draft
+        return {"available_count": 7, "status": "source_exhausted"}
+
+    monkeypatch.setattr(frontmatter_gui, "prepare_bookwalker_volume", prepare_bookwalker)
+    monkeypatch.setattr(frontmatter_gui, "read_series", read_series)
+    monkeypatch.setattr(frontmatter_gui, "select_product", select_product)
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_args, **_kwargs: ("", False))
+    reopened.bookwalker_prepare_button.click()
+    wait(reopened)
+    assert not mapped and not prepared  # canceling product selection must not capture
+    assert reopened.bookwalker_prepare_button.isEnabled()
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_args, **_kwargs: (_args[3][0], True))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Synthetic edition verified", True))
+    monkeypatch.setattr(QInputDialog, "getInt", lambda *_args: (10, True))
+    reopened.bookwalker_prepare_button.click()
+    wait(reopened)
+    assert mapped == [(3, product_id)]
+    assert prepared == [(args["management"], 3, 10, args["catalog"])]
+    assert "7 枚" in reopened.status.text() and "提供終了" in reopened.status.text()
+    reopened.table.selectRow(1)
+    assert not reopened.bookwalker_prepare_button.isEnabled()  # existing volume copy
+    assert "既存巻ZIP" in reopened.bookwalker_prepare_button.toolTip()
     reopened.reject()
     owner.reject()
+
+
+@pytest.mark.parametrize("failure", [None, "capture", "cancel", "mapping"])
+def test_bookwalker_frontmatter_preparation_publishes_only_valid_prefix(library, monkeypatch, failure):
+    import asyncio
+    import shutil
+
+    from screenshot_crawler.maintenance.volume_builder import frontmatter_bookwalker as service
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+        confirm_bookwalker_mapping,
+        load_frontmatter_state,
+        load_material,
+        update_mapping,
+    )
+    from screenshot_crawler.maintenance.volume_builder.inventory import FinalizationCancelled
+
+    plan, args, _, files = _frontmatter_fixture(library)
+    root = args["management"]
+    old = load_material(root, plan.inventory.work.work_key, 3)
+    _, token, _ = load_frontmatter_state(root, plan.inventory)
+    product_id = "6de7534d-7022-481d-b2d3-05f03f384454"
+    mapping = confirm_bookwalker_mapping(
+        volume=3, product_id=product_id, url=f"https://bookwalker.jp/de{product_id}/",
+        title="Synthetic 3", confirmation_note="Synthetic work and edition verified",
+    )
+    update_mapping(root, plan, 3, mapping, token)
+    calls = []
+
+    async def capture(url, directory, count, runtime, check, progress):
+        calls.append((url, count))
+        assert url == mapping["url"]
+        assert not directory.is_relative_to(root)
+        if failure == "capture":
+            raise RuntimeError("synthetic capture failure")
+        if failure == "cancel":
+            raise FinalizationCancelled("synthetic cancellation")
+        if failure == "mapping":
+            _, current_token, _ = load_frontmatter_state(root, plan.inventory)
+            update_mapping(root, plan, 3, None, current_token)
+        directory.mkdir()
+        result = []
+        for source in files[:count]:
+            target = directory / source.name
+            shutil.copyfile(source, target)
+            result.append(target)
+        return tuple(result), "limit_reached"
+
+    monkeypatch.setattr(service, "_capture", capture)
+    kwargs = {"runtime": Path("missing.yaml"), "catalog": args["catalog"],
+              "authorization": "User confirmed reuse", "count": 3, "fresh_plan": lambda: plan}
+    if failure:
+        with pytest.raises((RuntimeError, ValueError)):
+            asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))
+        assert load_material(root, plan.inventory.work.work_key, 3, allow_stale=True)["generation"] == old["generation"]
+    else:
+        prepared = asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))
+        assert prepared["source"] == {"kind": "bookwalker_trial", "url": mapping["url"], "product_id": product_id}
+        assert prepared["available_count"] == 3 and prepared["status"] == "limit_reached"
+        assert prepared["authorization_basis"] == kwargs["authorization"]
+        reused = asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))
+        assert reused["skipped"] and reused["generation"] == prepared["generation"]
+        assert len(calls) == 1
+    assert not list(root.parent.glob(".bw-frontmatter-*"))
 
 
 def test_frontmatter_export_staging_receipt_and_cleanup_without_material(library, monkeypatch):
