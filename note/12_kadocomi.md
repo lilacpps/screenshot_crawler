@@ -1,3 +1,29 @@
+## 1・2ページの告知と第2話（後編）の終了判定（2026-12-06）
+
+通常Batch `bb08d59fb299402f8ef9033c9aedd853` は113件完了、7件は既に完了済み、
+5件は本文保存前の `UnknownPageStateError` で停止した。先頭の本文1ページと
+main END n=1 が同居する構成に、診断で確認した次の並びを追加した。
+
+| Item / Source | 冒頭の後に続くスライド | 保存ページ数 |
+| --- | --- | ---: |
+| 62210 / 62517 | 本文1ページと PR n=2、空の main END n=1/n=2、番号なし secondary END の推薦 | 2 |
+| 62211 / 62518、62252 / 62559、62299 / 62606 | 空の PR n=1/n=2、空の PR n=1 と main END n=2、空の main END n=1/n=2 | 各1 |
+| 62319 / 62626 | 本文6見開き、空の PR n=1/n=2 が2枚、空の PR n=1 と main END n=2、空の main END n=1/n=2 | 13 |
+
+本文の並びと各マーカーのクラス、番号、所在、形状を照合する。末尾の本文とPRが同居する場合は
+本文の保存後に1回進む。空のPRスライドが続く場合は、全本文の保存後に各スライドの安定を確認して
+順番に1回ずつ進む。空の main END ペアで完了する。推薦がある場合は、その secondary END の形状を
+照合する。起動時の高さ0には既存の最大4回の再確認を適用する。未確認の構成や途中のスライドを
+飛ばす遷移では `UnknownPageStateError` で停止する。
+
+共有Crawler ChromeのCDPと検証用の匿名コンテキストを使い、5件を個別に
+`crawl --site kadocomi --access-strategy direct` で再実行した。全件が `end` で完了し、
+隔離先 `work/kadocomi/dec06-5fail-live/` のZIPでページ数、CRC、全WebPのデコード、
+完了ステータスを確認した。通常Catalogの5件は検証前に `pending` で、通常の出力先とともに
+隔離検証の書き込み対象から外した。通常Batchの完了、失敗時の `pending` 維持、ZIP未作成は
+ローカルChromiumの合成fixtureで確認した。関連Unit 8件、Chromium Integration 128件が
+成功し、skipは0件。対象はカドコミAdapterの構成判定と遷移のため、Researchと全suiteは省略した。
+
 ## 第55話（後編）から第57話（前編）のPRと終了判定（2026-12-06）
 
 通常Batch `3c95b50d8a51407b812ab4d18bacd367` の失敗診断4件（Item 62204～62207）は、

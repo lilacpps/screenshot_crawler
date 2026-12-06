@@ -680,6 +680,18 @@ PR n=2 と同居する末尾の本文1ページ、空の PR n=1/n=2、
 保存してからPR専用スライドを通過し、正規の main END で終了する。推薦の secondary END は
 所在と形状を照合する。確認した対象は `note/12_kadocomi.md` を参照。
 
+## 1・2ページの告知と第2話（後編）の終了判定（2026-12-06）
+
+先頭の本文1ページが main END n=1 と同居する構成に、次の並びを追加した。
+
+- 次の本文1ページが PR n=2 と同居し、空の main END ペアと推薦が続く。
+- 本文1ページの後に空の PR ペアが1枚続く。
+- 本文1ページと見開きの後に空の PR ペアが2枚続く。
+
+後者2つでは最後の PR ペアの後に、空の PR n=1 と main END n=2 が同居するスライド、
+空の main END ペアが続く。全本文を保存後、各PR専用スライドの安定を確認して1回ずつ進み、
+空の main END ペアで終了する。5件の実サイト検証結果は [カドコミの実装ノート](../../../../note/12_kadocomi.md) に記録した。
+
 ## Operational validation
 
 Use only a dedicated Watchlist and Catalog beneath ignored `work/kadocomi/`; never point at the normal user Catalog/output. Real-site browser access uses the existing shared Crawler Chrome through CDP and Playwright. The adapter does not launch Chrome or select a profile. Do not log in, buy, consume tickets/coins/points, access rental/purchased content, or bypass gates.

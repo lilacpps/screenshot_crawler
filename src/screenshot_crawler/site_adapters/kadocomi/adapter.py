@@ -48,6 +48,8 @@ _BEGINNING_PR_PAIRED_LAYOUT = "beginning_pr_paired"
 _BEGINNING_PR_MIXED_FINAL_LAYOUT = "beginning_pr_mixed_final"
 _BEGINNING_PR_FINAL_PR_LAYOUT = "beginning_pr_final_pr"
 _CONTENT_FIRST_FINAL_PR_LAYOUT = "content_first_final_pr"
+_CONTENT_FIRST_END_FINAL_PR_LAYOUT = "content_first_end_final_pr"
+_CONTENT_FIRST_FINAL_PR_LAYOUTS = {_CONTENT_FIRST_FINAL_PR_LAYOUT, _CONTENT_FIRST_END_FINAL_PR_LAYOUT}
 _PAIRED_FIRST_DOUBLE_END_LAYOUT = "paired_first_double_end"
 _PAIRED_FIRST_FINAL_PR_LAYOUT = "paired_first_final_pr"
 _PAIRED_FIRST_PR_END_LAYOUT = "paired_first_pr_end"
@@ -80,6 +82,7 @@ _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT = "direct_first_two_pr_pairs"
 _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "direct_first_final_pr_two_bridges"
 _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "paired_first_final_pr_two_bridges"
 _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT = "content_first_pr_pair_end_bridge"
+_CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT = "content_first_two_pr_pairs_end_bridge"
 _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT = "beginning_end_pr_pair_end_bridge"
 _CONTENT_FIRST_FINAL_PR_PAIR_DOUBLE_END_LAYOUT = "content_first_final_pr_pair_double_end"
 _CONTENT_FIRST_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT = "content_first_final_pr_pair_recommendation"
@@ -118,7 +121,9 @@ _TWO_PR_BRIDGE_LAYOUTS = {
     _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
     *_TWO_BRIDGE_FINAL_PR_LAYOUTS,
 }
-_PR_SEQUENCE_LAYOUTS = {*_SINGLE_PR_BRIDGE_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS}
+_PR_SEQUENCE_LAYOUTS = {
+    *_SINGLE_PR_BRIDGE_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS, _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
+}
 
 
 def _pr_sequence_bridge_indexes(layout: str, end_index: int) -> tuple[int, ...]:
@@ -126,6 +131,8 @@ def _pr_sequence_bridge_indexes(layout: str, end_index: int) -> tuple[int, ...]:
         return (end_index - 1,)
     if layout in _TWO_PR_BRIDGE_LAYOUTS:
         return (end_index - 2, end_index - 1)
+    if layout == _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT:
+        return (end_index - 3, end_index - 2, end_index - 1)
     return ()
 
 
@@ -143,7 +150,7 @@ _PR_END_LAYOUTS = {
     *_PR_SECONDARY_END_LAYOUTS,
 }
 _TRACKED_PR_LAYOUTS = {
-    _CONTENT_FIRST_FINAL_PR_LAYOUT, _PAIRED_FIRST_DOUBLE_END_LAYOUT,
+    *_CONTENT_FIRST_FINAL_PR_LAYOUTS, _PAIRED_FIRST_DOUBLE_END_LAYOUT,
     _PAIRED_FIRST_FINAL_PR_LAYOUT, *_PR_END_LAYOUTS,
     *_DIRECT_FIRST_LAYOUTS, *_NO_PR_LAYOUTS, *_PR_SEQUENCE_LAYOUTS,
 }
@@ -586,13 +593,16 @@ _CONTENT_FIRST_FINAL_PR_ARROW_SAFE_SCRIPT = r"""args => {
       rect.right <= box.right + 1 && rect.bottom <= box.bottom + 1;
   };
   if (!root.classList.contains('splide--rtl') || !visible(root) || slides.length !== args.endIndex + 2 ||
-      args.endIndex < 3 || active.length !== 1 || active[0] !== slides[args.endIndex - 1] ||
+      (args.openingEnd ? args.endIndex !== 2 : args.endIndex < 3) ||
+      active.length !== 1 || active[0] !== slides[args.endIndex - 1] ||
       !visible(active[0])) return {ok: false, reason: 'active_or_inventory'};
   const beginnings = [...root.querySelectorAll('div[data-type="beginning"]')];
   const prs = [...root.querySelectorAll('div[data-type="pr"]')];
-  const firstPRs = prs.filter(node => node.closest('.splide__slide') === slides[0]);
+  const openingMarkers = args.openingEnd
+    ? [...slides[0].querySelectorAll('div[data-type="end-of-book"]')]
+    : prs.filter(node => node.closest('.splide__slide') === slides[0]);
   const finalPRs = prs.filter(node => node.closest('.splide__slide') === slides[args.endIndex - 1]);
-  const finalPR = finalPRs[0], firstPR = firstPRs[0];
+  const finalPR = finalPRs[0], openingMarker = openingMarkers[0];
   const finalContents = [...active[0].querySelectorAll('div[data-type="contents"]')]
     .filter(node => prefix(node, '_pageCanvasWrapper_'));
   const finalCanvases = finalContents.length === 1 ? [...finalContents[0].querySelectorAll('canvas')] : [];
@@ -603,11 +613,12 @@ _CONTENT_FIRST_FINAL_PR_ARROW_SAFE_SCRIPT = r"""args => {
   const recommendationSlide = slides[args.endIndex + 1];
   const recommendations = [...root.querySelectorAll('div[data-type="end-of-book"]')]
     .filter(node => prefix(node, '_endOfBook_') && !prefix(node, '_endOfBookWrapper_'));
-  if (beginnings.length !== 0 || prs.length !== 2 || firstPRs.length !== 1 || finalPRs.length !== 1)
+  if (beginnings.length !== 0 || prs.length !== (args.openingEnd ? 1 : 2) ||
+      openingMarkers.length !== 1 || finalPRs.length !== 1)
     return {ok: false, reason: 'pr_inventory'};
-  if (!prefix(firstPR, '_endOfBookWrapper_') || prefix(firstPR, '_endOfBook_') ||
-      firstPR.getAttribute('data-n') !== '1' || firstPR.closest('div[data-type="beginning"]') !== null ||
-      !contained(firstPR, slides[0]) ||
+  if (!prefix(openingMarker, '_endOfBookWrapper_') || prefix(openingMarker, '_endOfBook_') ||
+      openingMarker.getAttribute('data-n') !== '1' ||
+      openingMarker.closest('div[data-type="beginning"]') !== null || !contained(openingMarker, slides[0]) ||
       !prefix(finalPR, '_endOfBookWrapper_') || prefix(finalPR, '_endOfBook_') ||
       finalPR.getAttribute('data-n') !== '2' || finalPR.closest('div[data-type="beginning"]') !== null ||
       !contained(finalPR, active[0]) || !visible(finalPR))
@@ -628,7 +639,7 @@ _CONTENT_FIRST_FINAL_PR_ARROW_SAFE_SCRIPT = r"""args => {
   if (focus !== document.body && focus !== document.documentElement)
     return {ok: false, reason: 'unexpected_focus'};
   return {ok: true, activeIndex: args.endIndex - 1, endIndex: args.endIndex, slotCount: 1,
-    firstPR: {dataN: firstPR.getAttribute('data-n'), slideIndex: 0},
+    openingMarker: {dataN: openingMarker.getAttribute('data-n'), slideIndex: 0},
     finalPR: {dataN: finalPR.getAttribute('data-n'), slideIndex: args.endIndex - 1},
     endNumbers, recommendationIndex: args.endIndex + 1};
 }""";
@@ -1196,20 +1207,20 @@ class KadocomiAdapter(SiteAdapter):
 
     @classmethod
     def _validate_content_first_final_pr_markers(
-        cls, snapshot: dict[str, Any], end_index: int
+        cls, snapshot: dict[str, Any], end_index: int, *, opening_end: bool = False
     ) -> None:
         beginning_markers = snapshot.get("beginningMarkers")
         pr_markers = snapshot.get("prMarkers")
+        expected = [("2", end_index - 1)] if opening_end else [("1", 0), ("2", end_index - 1)]
         if (
-            end_index < 3
+            (end_index != 2 if opening_end else end_index < 3)
             or snapshot.get("beginningMarkerCount") != 0
             or beginning_markers != []
-            or snapshot.get("prMarkerCount") != 2
+            or snapshot.get("prMarkerCount") != len(expected)
             or not isinstance(pr_markers, list)
-            or len(pr_markers) != 2
+            or len(pr_markers) != len(expected)
         ):
             raise UnknownPageStateError("Kadocomi content-first final PR roles are missing or duplicated")
-        expected = [("1", 0), ("2", end_index - 1)]
         for marker, (number, slide_index) in zip(pr_markers, expected, strict=True):
             if (
                 not isinstance(marker, dict)
@@ -1355,6 +1366,18 @@ class KadocomiAdapter(SiteAdapter):
             expected_secondary_indexes = [0]
             expected_prs = [("2", end_index - 2), ("1", end_index - 1)]
         elif (
+            len(pr_markers) == 1 and snapshot.get("directFirstContent") is False
+            and marker_count == 3 and marker_numbers == ["1", "1", "2"]
+            and marker_indexes == [0, 2, 2] and len(rows) == 4
+        ):
+            # The two body slides carry END n=1 and PR n=2 respectively.
+            # The following empty END pair establishes completion after both captures.
+            layout = _CONTENT_FIRST_END_FINAL_PR_LAYOUT
+            end_index = 2
+            self._validate_content_first_final_pr_markers(snapshot, end_index, opening_end=True)
+            expected_main_markers = [("1", 0), ("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = [end_index + 1]
+        elif (
             len(pr_markers) in (2, 3) and snapshot.get("directFirstContent") is False
             and marker_count == 3 and marker_numbers == ["1", "1", "2"]
             and marker_indexes[0] == 0
@@ -1418,19 +1441,25 @@ class KadocomiAdapter(SiteAdapter):
             expected_secondary_indexes = [0]
             expected_prs = [("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1)]
         elif (
-            len(pr_markers) == 3 and snapshot.get("directFirstContent") is False
+            len(pr_markers) in (3, 5) and snapshot.get("directFirstContent") is False
             and marker_count == 4 and marker_numbers == ["1", "2", "1", "2"]
             and marker_indexes[0] == 0
             and marker_indexes[1] + 1 == marker_indexes[2] == marker_indexes[3]
-            and marker_indexes[2] >= 4 and len(rows) == marker_indexes[2] + 1
+            and marker_indexes[2] >= (3 if len(pr_markers) == 3 else 5)
+            and len(rows) == marker_indexes[2] + 1
         ):
-            # The first wrapped singleton owns END n=1. Body pairs lead to
-            # the empty PR pair, then the empty PR n=1/main END n=2 bridge.
-            layout = _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT
+            # The first wrapped singleton owns END n=1. One or two empty PR pairs
+            # precede the empty PR n=1/main END n=2 bridge.
+            layout = (
+                _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT if len(pr_markers) == 3
+                else _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT
+            )
             end_index = marker_indexes[2]
             expected_main_markers = [("1", 0), ("2", end_index - 1), ("1", end_index), ("2", end_index)]
             expected_secondary_indexes = []
-            expected_prs = [("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1)]
+            bridges = _pr_sequence_bridge_indexes(layout, end_index)
+            expected_prs = [(number, index) for index in bridges[:-1] for number in ("1", "2")]
+            expected_prs.append(("1", bridges[-1]))
         elif len(pr_markers) == 3 and (
             snapshot.get("directFirstContent") is True
             or (isinstance(first_slots_for_profile, list) and len(first_slots_for_profile) == 2)
@@ -1723,7 +1752,7 @@ class KadocomiAdapter(SiteAdapter):
         if (
             expected_secondary_indexes
             and layout in {
-                _BEGINNING_PR_FINAL_PR_LAYOUT, _CONTENT_FIRST_FINAL_PR_LAYOUT,
+                _BEGINNING_PR_FINAL_PR_LAYOUT, *_CONTENT_FIRST_FINAL_PR_LAYOUTS,
                 _PAIRED_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_FINAL_PR_LAYOUT,
                 *_NO_PR_LAYOUTS, *_PR_SEQUENCE_LAYOUTS, *_PR_END_LAYOUTS,
             }
@@ -1753,6 +1782,7 @@ class KadocomiAdapter(SiteAdapter):
                                     layout in {
                                         _CONTENT_FIRST_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT,
                                         _BEGINNING_END_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT,
+                                        _CONTENT_FIRST_END_FINAL_PR_LAYOUT,
                                     }
                                     and self._marker_geometry_is_valid(box, allow_zero_height=True)
                                 )
@@ -1785,7 +1815,10 @@ class KadocomiAdapter(SiteAdapter):
             if bridges:
                 singleton_first = (
                     layout in _DIRECT_FIRST_LAYOUTS or layout in _SINGLE_BRIDGE_FINAL_PR_LAYOUTS
-                    or layout in {_CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT}
+                    or layout in {
+                        _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT,
+                        _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
+                    }
                 )
                 first_count = 1 if singleton_first else 2
                 if layout in _BEGINNING_END_LAYOUTS:
@@ -1863,7 +1896,7 @@ class KadocomiAdapter(SiteAdapter):
                     or (index >= end_index and slots)
                 ):
                     raise UnknownPageStateError("Kadocomi paired-first double-END spread shape changed")
-            elif layout in {_CONTENT_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_FINAL_PR_LAYOUT}:
+            elif layout in {*_CONTENT_FIRST_FINAL_PR_LAYOUTS, _DIRECT_FIRST_FINAL_PR_LAYOUT}:
                 if (
                     (index == 0 and len(slots) != 1)
                     or (0 < index < end_index - 1 and len(slots) != 2)
@@ -2113,7 +2146,7 @@ class KadocomiAdapter(SiteAdapter):
                 _BEGINNING_PR_PAIRED_LAYOUT,
                 _BEGINNING_PR_MIXED_FINAL_LAYOUT,
                 _BEGINNING_PR_FINAL_PR_LAYOUT,
-                _CONTENT_FIRST_FINAL_PR_LAYOUT,
+                *_CONTENT_FIRST_FINAL_PR_LAYOUTS,
                 _PAIRED_FIRST_DOUBLE_END_LAYOUT,
                 _PAIRED_FIRST_FINAL_PR_LAYOUT,
                 _PAIRED_FIRST_PR_END_LAYOUT,
@@ -2180,7 +2213,10 @@ class KadocomiAdapter(SiteAdapter):
                 and len(slide_slots) == end_index + 2
                 and not slide_slots[end_index + 1]
             )
-        if self._reader_layout in {_CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _CONTENT_FIRST_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT}:
+        if self._reader_layout in {
+            _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _CONTENT_FIRST_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT,
+            _CONTENT_FIRST_END_FINAL_PR_LAYOUT,
+        }:
             return (
                 indexes == [0, end_index, end_index]
                 and numbers == ["1", "1", "2"]
@@ -2196,7 +2232,9 @@ class KadocomiAdapter(SiteAdapter):
                 and len(slide_slots) == end_index + 2
                 and not slide_slots[end_index + 1]
             )
-        if self._reader_layout == _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT:
+        if self._reader_layout in {
+            _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT, _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
+        }:
             return (
                 indexes == [0, end_index - 1, end_index, end_index]
                 and numbers == ["1", "2", "1", "2"]
@@ -2427,7 +2465,7 @@ class KadocomiAdapter(SiteAdapter):
         )
         is_content_first_final_pr_turn = (
             self._reader_layout in {
-                _CONTENT_FIRST_FINAL_PR_LAYOUT, _PAIRED_FIRST_DOUBLE_END_LAYOUT,
+                *_CONTENT_FIRST_FINAL_PR_LAYOUTS, _PAIRED_FIRST_DOUBLE_END_LAYOUT,
                 _PAIRED_FIRST_FINAL_PR_LAYOUT, _DIRECT_FIRST_FINAL_PR_LAYOUT,
             }
             and self._end_slide_index is not None
@@ -2464,6 +2502,7 @@ class KadocomiAdapter(SiteAdapter):
                         else _CONTENT_FIRST_FINAL_PR_ARROW_SAFE_SCRIPT
                     ),
                     {"endIndex": self._end_slide_index,
+                     "openingEnd": layout == _CONTENT_FIRST_END_FINAL_PR_LAYOUT,
                      "doubleEnd": self._reader_layout == _PAIRED_FIRST_DOUBLE_END_LAYOUT,
                      "directFirst": self._reader_layout == _DIRECT_FIRST_FINAL_PR_LAYOUT,
                      "noRecommendation": (
