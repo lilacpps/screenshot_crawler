@@ -27,6 +27,7 @@ from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerStrict
 from screenshot_crawler.site_adapters.bookwalker.frontmatter import BookWalkerFrontmatterAdapter
 
 from .frontmatter import (
+    DEFAULT_MATERIAL_PAGES,
     MAX_MATERIAL_PAGES,
     current_mapping,
     load_frontmatter_state,
@@ -36,6 +37,8 @@ from .frontmatter import (
     prepare_local_material,
 )
 from .inventory import FinalizationCancelled, FinalizationError, FinalizationStale, checked_path
+
+SOURCE_NATIVE_CAPTURE_POLICY = "source-native-only-v1"
 
 
 class _PrefixComplete(Exception):
@@ -130,7 +133,7 @@ async def _capture(url, directory, count, runtime, check, progress):
 
 
 async def prepare_bookwalker_volume(
-    root, plan, volume, *, runtime, catalog, authorization, count=10, replace=False,
+    root, plan, volume, *, runtime, catalog, authorization, count=DEFAULT_MATERIAL_PAGES, replace=False,
     check=lambda: None, progress=lambda _text: None, fresh_plan=None,
 ):
     """Publish only a completely validated prefix, with CAS against its mapping."""
@@ -148,7 +151,7 @@ async def prepare_bookwalker_volume(
         if mapping is None or mapping.get("status") != "confirmed":
             raise FinalizationError("先に「公開巻を選択…」でBOOK☆WALKERの商品を紐付けてください")
         provenance = {"kind": "bookwalker_trial", "url": mapping["url"],
-                      "product_id": mapping["product_id"]}
+                      "product_id": mapping["product_id"], "capture_policy": SOURCE_NATIVE_CAPTURE_POLICY}
         previous = load_material(root, plan.inventory.work.work_key, volume, allow_stale=True,
                                  expected_volume_start_source_id=starts[volume])
         if (not replace and previous and not previous.get("stale")
@@ -183,7 +186,7 @@ async def prepare_bookwalker_volume(
 @dataclass(frozen=True, slots=True)
 class VolumePreparation:
     number: int
-    count: int = 10
+    count: int = DEFAULT_MATERIAL_PAGES
     replace: bool = False
 
 

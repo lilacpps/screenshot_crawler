@@ -666,14 +666,18 @@ async def test_native_success_clears_geometry_but_failure_keeps_fallback_trace()
     assert failure_page.geometry_cleared
 
 
-async def test_native_source_png_is_materialized_only_for_selected_calls() -> None:
+@pytest.mark.parametrize('width,height', [(1, 1), (0.5, 1), (1, 0.5), (0.5, 0.5)])
+async def test_native_source_png_is_materialized_only_for_selected_calls(width, height) -> None:
     call = _native_call_fixture()
+    call['sourceRect'].update(width=width, height=height)
     page = _FakePage([call])
     adapter = _TestBookWalkerAdapter()
 
     result = await adapter.capture_page(page)  # type: ignore[arg-type]
 
     assert result is not None
+    assert (result[0].width, result[0].height) == (1, 1)
+    assert result[0].mime_type == 'image/webp'
     assert page.materialize_count == 1
 
 

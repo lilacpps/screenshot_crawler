@@ -62,8 +62,6 @@ async def read_series(
         preview, products, title = await session.observe(
             lambda page: adapter.preview_frontmatter_series(page, target),
         )
-    if normalize_bookwalker_series_title(title) != normalize_bookwalker_series_title(work.title):
-        raise FinalizationError("公開シリーズの作品名が現在のWorkと一致しません")
     return SeriesReference(canonical, title, preview.digest, tuple(products), canonical in saved)
 
 
@@ -82,18 +80,32 @@ async def select_product(
                              allow_volume_override=allow_volume_override)
 
 
-def confirmed_product(inventory, reference, number, product, author, note, *, allow_volume_override=False):
-    """Keep public identity and author proof even for a manually different number."""
-    expected = normalize_bookwalker_series_title(inventory.work.author)
+def metadata_warnings(work, reference, author):
+    """Public BookWalker metadata is authoritative for the reviewed mapping."""
+    warnings = []
+    if normalize_bookwalker_series_title(work.title) != normalize_bookwalker_series_title(reference.title):
+        warnings.append(f"作品名が異なります：Work「{work.title}」／BOOK☆WALKER「{reference.title}」")
+    expected = normalize_bookwalker_series_title(work.author)
     actual = normalize_bookwalker_series_title(author)
-    if not (expected and actual and expected == actual):
-        raise FinalizationError("別作品または著者不明の商品です。Workとの対応を確認できません")
+    if not actual:
+        warnings.append("BOOK☆WALKERの公開著者は未取得です")
+    elif not expected:
+        warnings.append(f"Workの著者は未登録です。BOOK☆WALKERの公開著者「{author}」を使用します")
+    elif expected != actual:
+        warnings.append(f"著者が異なります：Work「{work.author}」／BOOK☆WALKER「{author}」")
+    return tuple(warnings)
+
+
+def confirmed_product(inventory, reference, number, product, author, note, *, allow_volume_override=False):
+    """Keep reviewed public metadata; local metadata differences are warnings."""
     entry = {
         **confirm_bookwalker_mapping(
             volume=number, product_id=product.external_id, url=product.url, title=product.title or "",
             confirmation_note=note, series_url=reference.url,
         ),
         "series_digest": reference.digest, "public_author": author,
+        "public_series_title": reference.title, "metadata_authority": "bookwalker_public",
+        "metadata_warnings": list(metadata_warnings(inventory.work, reference, author)),
     }
     if allow_volume_override and product not in reference.candidates(number):
         entry.update(volume_override=True, public_volume=parse_bookwalker_order(product.title)[0])

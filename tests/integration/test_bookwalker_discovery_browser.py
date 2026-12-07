@@ -428,8 +428,9 @@ async def test_bookwalker_discovery_scans_series_pages_and_product_controls(
     assert catalog.list_sources() == []
 
 
+@pytest.mark.parametrize('layout', ['tile', 'current'])
 async def test_bookwalker_discovery_supports_current_tile_listing_dom(
-    browser_page,
+    browser_page, layout,
 ) -> None:
     products = [
         (_uuid(3), "作品名 #3", False),
@@ -440,6 +441,15 @@ async def test_bookwalker_discovery_supports_current_tile_listing_dom(
     async def fulfill(route) -> None:
         if "/series/123/list/" in route.request.url:
             body = _current_tile_listing_html(products)
+            if layout == 'current':
+                cards = ''.join(
+                    f'<div class="t-c-grid-shelf__item"><article class="t-c-tile-card">'
+                    f'<h3><a href="/de{identity}/">{title}</a></h3></article></div>'
+                    for identity, title, _ in products
+                )
+                body = f'<section class="t-c-list-main"><h1>シリーズ公式タイトル</h1>' \
+                    f'<div id="js-list-main-content"><div class="t-c-list-main-content">' \
+                    f'<div class="t-c-grid-shelf">{cards}</div></div></div></section>'
         else:
             external_id = route.request.url.split("/de", 1)[1].split("/", 1)[0]
             body = _product_html(external_id)

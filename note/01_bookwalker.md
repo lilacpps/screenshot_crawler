@@ -2037,22 +2037,24 @@ same `external_id` が別non-null `discovery_key` に既存の場合、scopeを�
 
 現行の `BookWalkerDiscoveryAdapter` はこのscopeを検証し、series list内のproduct cardから
 `/de<uuid>/` product linkを重複排除して列挙する。旧fixture/旧DOM互換として
-`#js-series-list` + `article`を保持し、現行のserver-rendered listでは
-`ul.m-tile-list` + `li.m-tile`を使用する。paginationはboundedに進め、listingが
+`#js-series-list` + `article`と`ul.m-tile-list` + `li.m-tile`を保持し、
+現行のserver-rendered listでは`section.t-c-list-main:has(> #js-list-main-content)`内の
+`article.t-c-tile-card`を使用する。header/footerを含むsectionをscopeとし、
+一覧外の推薦商品を含めない。paginationはboundedに進め、listingが
 曖昧・空・loop・上限到達した場合はcomplete扱いにせずincompleteとする。商品ページの
 reader control観測はreaderを開かずに行う。
 
-2026-09-18にshared Crawler Chromeで`https://bookwalker.jp/series/317089/list/`
-をlive確認した。現行ページは`ul.m-tile-list` 1件、`li.m-tile` 11件で、
-canonical product linkは`a[href]`の`/de<uuid>/`形式だった。`#js-series-list`と
-`article`は存在しなかったため、旧selectorだけではDiscoveryが最初のrecordをyieldせず
-`incomplete`になっていた。現行対象は一覧内に11件が揃い、確認時点でpagination controlは
-表示されなかった。product pageのtitle/author/genre/reader-control抽出は同じlive確認で
-既存scriptが取得できることを確認した。
+2026-12-07にshared Crawler Chromeで`https://bookwalker.jp/series/509999/list/`
+（隙間）をlive確認した。旧`ul.m-tile-list`は存在せず、新形式のsection内に
+4商品が揃っていた。Discover FullをAdapterから読み取り実行し、巻番号4/3/2/1、
+作品名「隙間」、著者「高妍」、各商品の`paid`を確認した。readerは開かず、
+Catalog/Watchlistへは書き込んでいない。ページ分割は今回の対象にはなく、
+新形式での実paginationは未検証。旧tile形式の実サイト確認は2026-09-18のseries 317089。
 
 selectorの確認状態:
 
-- live確認済みのseries Discovery selector: `ul.m-tile-list`、`ul.m-tile-list > li.m-tile`
+- live確認済みの現行series Discovery selector: `section.t-c-list-main:has(> #js-list-main-content)`、`article.t-c-tile-card`
+- 旧tile形式（2026-09-18確認）: `ul.m-tile-list`、`ul.m-tile-list > li.m-tile`
 - local/synthetic fixtureで確認した互換selector: `#js-series-list`、`#js-series-list article`
 - local/synthetic fixtureで確認したspecial marker: `[data-badge]` の「購入特典」
 - Discoveryが既存Adapterから再利用するreader control scope: `#js-read-check-book-cover-main-button`、`#js-read-check`、`#js-subscription-check`
@@ -4820,8 +4822,17 @@ strict guard. No proof or JPEG gate is weakened.
 ## 作品終了処理の巻頭紐付け・素材準備（2026-12-07）
 
 巻頭補完は既存Discoveryの正規シリーズ一覧を再利用する。選択商品の著者は、
-静的な正規商品ページから取得してWorkと照合する。掲載位置を実巻番号に使わず、
-明示巻番号または既存の第1巻判定、作品と著者の一致、利用者による版の確認が必要。
+静的な正規商品ページから取得する。対応付けの作品名・著者はBOOK☆WALKERをauthorityとし、
+Work側の著者未登録・不一致や作品名の相違で保存を拒否しない。公開著者未取得も警告とする。
+保存前にGUIへ双方の値と警告を表示し、明示確認後に公開書誌と差分を対応記録へ保存する。
+Catalog/WatchlistのWork metadataをこの操作では変更しない。
+掲載位置を実巻番号に使わず、明示巻番号または既存の第1巻判定、利用者による商品・版の確認が必要。
+公開一覧の現行形式では上記section内の`.js-filter-sort-select`が`release`であること、
+上下2件の`.t-c-list-main-total`が同一の全件範囲で、実商品数とも一致することを確認する。
+旧sort/count形式も維持する。未確認の分割一覧は引き続き拒否する。
+見出しの既知カテゴリ`(マンガ（漫画）)`と、一覧カードの`.t-c-tile-card__info.--label`で
+一意に確認できた末尾レーベルを除いて作品名の差分を表示する。未確認・競合するレーベルや
+作品名自身の括弧は残す。通常Discover Fullのシリーズ名抽出も同じ処理を使う。
 登録済みシリーズURLが一つなら再利用できる。完全性を証明できない一覧と曖昧な版は
 要確認となり、許諾済みローカル素材の実巻への紐付けを利用できる。
 
@@ -4833,7 +4844,18 @@ GUIの準備ボタンは、未紐付けの話統合巻でも公開巻選択か�
 終了処理の素材準備起動は全巻対応表を開く。公開一覧を一度取得し、各実巻の明示巻番号候補を推定する。
 特装版等は自動推定から外すが、手動では全公開商品から別巻番号・版も選択できる。
 保存済みの有効な手動対応は維持し、番号不明・複数候補は自動確定しない。
-手動の別巻対応は同じシリーズの商品と著者の照合後に明示承認して保存し、元の公開巻番号を記録する。
+手動の別巻対応は同じシリーズの商品と公開著者の確認後に明示承認して保存し、元の公開巻番号を記録する。
+`read_mapping_authors()`は公開著者を確認画面用に取得するだけで対応を書き込まない。
+`confirm_mappings(expected_authors=...)`は保存時の再読取・入力/CASを検証し、
+確認画面後の公開著者変更は再確認を求める。取得した書誌は
+`public_series_title/public_author/metadata_authority=bookwalker_public/metadata_warnings`として保存する。
+著者未登録・不一致、作品名差分、公開著者未取得での保存と、承認取消時の無書込を
+人工Catalog・Qt offscreenで検証する。保存後の警告は表の状態tooltipで再表示できる。
+2026-12-07に実Work「隙間」（著者未登録）の保存済み4巻設定と実公開書誌を使い、
+通常Catalog/Watchlist/管理設定を書き換えない隔離管理rootへ全4巻の対応保存を確認した。
+全巻の`public_author=高妍`、`public_series_title=隙間`と未登録警告を保存できた。
+記録は`.tmp/bw-metadata-verify-fee948ff8fce4b9e8bbbba5ad3b0b40d/result.json`。
+関連Unit/Qt 47件と公開書誌のChromium Integration 2件がpass、skip 0。
 `select_product()` の通常CLI/単巻経路は従来の同番号候補を維持し、全巻表の保存経路だけで任意対応を許可する。
 一括取得は確定対応と巻別枚数を受け取り、単巻の試し読み専用サービスを同時に一つだけ実行する。
 全処理中はCatalog job lockと素材準備ロックを保持し、巻間は既存のsite runtime設定で待機する。
@@ -4846,12 +4868,37 @@ GUIの準備ボタンは、未紐付けの話統合巻でも公開巻選択か�
 遷移前に紐付けた商品IDを固定し、別商品またはviewerへの商品ページredirectも拒否する。
 購入済み、まる読み、subscription、汎用readerへはfallbackしない。商品IDの照合、
 初期巻き戻し、native JPEG/PNG/WebPのcapture proofとfail-closedは既存実装をそのまま使う。
+素材経路はnativeモードを固定し、元JPEG・検証済み可逆再構成JPEGを従来どおり最優先にする。
+それらが成立しない場合は既存のRGBA完全一致検証付きロスレスWebPを使う。
+codec検証に失敗したnative PNGは保持できるが、描画Canvas/Locator screenshotへは切り替えない。
+`capture_page()`がNoneならUNKNOWNとし、Coreの例外処理から`get_capture_targets()`を要求されても
+UNKNOWNで止める。通常のBookWalker crawlのfallbackは変更していない。
+素材出所に`capture_policy=source-native-only-v1`を追加し、旧policy素材の黙示再利用を防ぐ。
+旧方式は準備表に表示し、「未準備巻を選択」に含める。画像や要求枚数の変更は既存の再承認契約を使う。
+取得枚数の新規既定12枚は`DEFAULT_MATERIAL_PAGES`から共用し、既存の要求枚数は保持する。
+
+2026-12-07の旧ログでは`sourceRect.width=720.5`に対し、JS materializerは721px、Pythonの
+`round()`は720pxとなりnative画像が不一致扱いになっていた。通常nativeと再描画の検証3箇所を
+`math.floor(value + 0.5)`へそろえ、.5を含む幅・高さの回帰テストでnative WebP取得を確認した。
+描画・元画像のprovenance条件やJPEGの証明は緩和していない。
+実series 509999の第1巻で先頭3枚を隔離取得し直すlive probeも実行したが、通常viewportでは
+`cover_spread_requires_union`、縦長viewportの調査では描画矩形なしでnative取得が停止した。
+素材画像は保存成立せず、新規JPEG/WebPのlive成功は未確認。portrait化は本番採用していない。
+表紙のnative証拠を追加調査する余地があり、スクリーンショットへ戻す回避はしない。
+今回の関連Unit/Qt/Chromiumは375 passed、skip 0（BookWalker native/JPEG/元画像、素材専用経路、
+終了処理全体を含む）。Full suiteは対象外サイトのブラウザ検証の長時間実行のため途中停止した。
+Windowsの長いテスト保存先で発生した7件は短いbasetempで再通過した。
 接続と専用Pageは素材サービスが共有BrowserSessionで所有し、既存Chromeや他タブは閉じない。
-既定10枚（1〜20枚）の保存後に次ページへ進む前に停止し、`limit_reached` と実ENDによる
+既定12枚（1〜20枚）の保存後に次ページへ進む前に停止し、`limit_reached` と実ENDによる
 `source_exhausted` を区別する。manifestは商品ID/URL、利用者の実行指示、画像SHA/形式/順序を持つ。
 公式の保存・再利用許諾を独立確認したとの扱いにはしない。
 人工Chromium fixtureで公開一覧と選択商品のGET、reader遷移や先読みの抑止を確認した。
 追加経路は人工trial/owned/maruyomi control、指定枚数と見開き、短い提供終了、UNKNOWN、
 同一内容停止、商品redirect拒否、協調cancelとHTTP 429での停止、専用Pageのみのcloseを検証。
-実サイトの新しい準備経路と実素材の照合精度は未検証。
+2026-12-07にseries 509999の実サイトで`read_series()`から全4巻を取得し、
+各巻の候補が一意に対応すること、選択商品の公開著者「高妍」を確認した。
+同じ対象でDiscover Fullの全4商品の読み取りも確認した。隔離結果は
+`.tmp/bw-frontmatter-listing-result.json`（公開商品ID/巻番号/著者のみ、画像なし）。
+新旧一覧の完全性・不正URL・重複拒否、作品名の未確認括弧の保持を人工Chromiumで検証した。
+strict native経路での素材取得成功と実素材の照合精度は未検証。実サイトでは上記の停止を確認した。
 通常crawl、取得権限、Batch、quotaの既存経路は従来どおり。

@@ -1,5 +1,26 @@
 # BookWalker adapter
 
+## Public series listing and frontmatter references
+
+Frontmatter preparation always uses native capture, retaining the existing
+original/reconstructed JPEG priority and verified lossless WebP fallback. It
+rejects rendered-canvas and screenshot fallback. New material provenance records
+`capture_policy=source-native-only-v1`; old unproven material is not reused.
+Native crop dimensions use the browser materializer's positive half-up rounding.
+The 2026-12-07 trial-prefix live probe stopped safely at unsupported cover/native
+geometry; a new successful strict-native prefix is not yet verified.
+
+Discovery Full and the frontmatter reference reader support the current
+`section.t-c-list-main` containing `#js-list-main-content` and product articles,
+as well as the older `ul.m-tile-list` and `#js-series-list` layouts. The static
+reference reader checks the current sort and both total counts before accepting
+a complete single-page list; partial or ambiguous lists remain blocked.
+Only known heading category text and a suffix matching the cards' unambiguous
+public label are removed for Work-title matching. Other parentheses remain.
+On 2026-12-07, series 509999 returned all four numbered products through both
+the frontmatter reference reader and read-only Full Discovery. Reader entry and
+material capture were not part of this verification. Details: `note/01_bookwalker.md`.
+
 ## Single-part and spread retained final-join redraw recovery
 
 A complete raw final-join witness may authorize one fresh native capture after

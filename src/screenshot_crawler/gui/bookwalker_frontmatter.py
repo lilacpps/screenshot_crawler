@@ -24,20 +24,24 @@ from PySide6.QtWidgets import (
 )
 
 from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+    DEFAULT_MATERIAL_PAGES,
     MAX_MATERIAL_PAGES,
     load_frontmatter_state,
     load_material,
     merge_volume_starts,
 )
 from screenshot_crawler.maintenance.volume_builder.frontmatter_bookwalker import (
+    SOURCE_NATIVE_CAPTURE_POLICY,
     VolumePreparation,
     prepare_bookwalker_volumes,
 )
 from screenshot_crawler.maintenance.volume_builder.frontmatter_mapping import (
     confirm_mappings,
     propose_mappings,
+    read_mapping_authors,
     read_mapping_reference,
 )
+from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import metadata_warnings
 from screenshot_crawler.maintenance.volume_builder.inventory import (
     FinalizationCancelled,
     FinalizationError,
@@ -46,6 +50,11 @@ from screenshot_crawler.maintenance.volume_builder.inventory import (
 )
 from screenshot_crawler.maintenance.volume_builder.planner import build_plan
 from screenshot_crawler.maintenance.volume_builder.storage import load_draft
+
+
+def _legacy_capture(material):
+    source = material.get("source", {}) if material else {}
+    return source.get("kind") == "bookwalker_trial" and source.get("capture_policy") != SOURCE_NATIVE_CAPTURE_POLICY
 
 
 class BookWalkerPreparationDialog(QDialog):
@@ -193,7 +202,7 @@ class BookWalkerPreparationDialog(QDialog):
             number = proposal.number
             self.indexes[number] = index
             selected, count, checked = edits.get(number, (
-                proposal.product_id, material["requested_count"] if material else 10,
+                proposal.product_id, material["requested_count"] if material else DEFAULT_MATERIAL_PAGES,
                 proposal.product_id is not None,
             ))
             target = QTableWidgetItem()
@@ -223,6 +232,8 @@ class BookWalkerPreparationDialog(QDialog):
             self.counts[number] = count_input
             self.table.setItem(index, 4, QTableWidgetItem())
             text = f"準備済み {material['available_count']} 枚" if material else "未準備"
+            if _legacy_capture(material):
+                text += "（旧取得方式：再取得推奨）"
             if material and material.get("stale"):
                 text += "（対応変更で失効）"
             self.table.setItem(index, 6, QTableWidgetItem(text))
@@ -248,12 +259,17 @@ class BookWalkerPreparationDialog(QDialog):
                 text = "重複：商品を選び直してください"
             elif proposal.saved and proposal.saved.get("status") == "confirmed" and product_id == proposal.saved["product_id"]:
                 text = "確定済み（別巻番号／版）" if proposal.saved.get("volume_override") else "確定済み"
+                if proposal.saved.get("metadata_warnings"):
+                    text += "（書誌差分あり）"
             elif product_id:
                 same_number = self.reference and any(product.external_id == product_id for product in self.reference.candidates(proposal.number))
                 text = "推定・変更（未確定）" if same_number else "別巻番号／版（未確定）"
             else:
                 text = {"ambiguous": "複数候補：手動選択", "missing": "保存商品が一覧にない"}.get(proposal.status, "未指定")
             self.table.item(self.indexes[proposal.number], 4).setText(text)
+            self.table.item(self.indexes[proposal.number], 4).setToolTip(
+                "\n".join(proposal.saved.get("metadata_warnings", [])) if proposal.saved else "",
+            )
         self._refresh()
 
     def _refresh(self):
@@ -286,6 +302,7 @@ class BookWalkerPreparationDialog(QDialog):
         for proposal, material in self.records:
             checked = mode == "all" or mode == "missing" and (
                 not material or material.get("stale")
+                or _legacy_capture(material)
                 or material.get("requested_count") != self.counts[proposal.number].value()
             )
             self.table.item(self.indexes[proposal.number], 0).setCheckState(
@@ -328,7 +345,32 @@ class BookWalkerPreparationDialog(QDialog):
         if not self.save_button.isEnabled():
             return
         selections, edits = self._selections(), self._edits()
-        if not self._ask(self._summary(selections) + "\n作品・版と実巻の対応を確認して保存しますか？"):
+
+        def read(progress):
+            self._fresh_plan()
+            return asyncio.run(read_mapping_authors(
+                self.root, self.reference, selections, catalog=self.owner.catalog_path,
+                runtime=self.owner.runtime_path, check=self._check, progress=progress,
+            ))
+
+        self._start(read, lambda authors: self._save_reviewed(selections, edits, authors),
+                    "選択した巻の公開著者を確認中…")
+
+    def _save_reviewed(self, selections, edits, authors):
+        work = self.plan.inventory.work
+        summary = f"Work：{work.title}／著者：{work.author or '未登録'}\n"
+        summary += f"BOOK☆WALKERの公開シリーズ：{self.reference.title}\n" + self._summary(selections)
+        warnings = []
+        for number, product_id in selections.items():
+            if product_id is not None:
+                author = authors[product_id]
+                summary += f"\n実巻 {number} の公開著者：{author or '未取得'}"
+                warnings.extend(metadata_warnings(work, self.reference, author))
+        if warnings:
+            summary += "\n\n注意：\n" + "\n".join(dict.fromkeys(warnings))
+        summary += "\n\nBOOK☆WALKERの公開書誌を優先します。商品・版と実巻の対応を確認して保存しますか？"
+        if not self._ask(summary):
+            self.status.setText("対応の保存を取り消しました。")
             return
 
         def save(progress):
@@ -338,6 +380,7 @@ class BookWalkerPreparationDialog(QDialog):
                 catalog=self.owner.catalog_path, runtime=self.owner.runtime_path,
                 note="対応表の商品・版と実巻の対応を確認して確定",
                 check=self._check, progress=progress, fresh_plan=self._fresh_plan,
+                expected_authors=authors,
             ))
             return self._snapshot(current, self.reference)
 

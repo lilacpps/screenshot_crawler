@@ -9,13 +9,15 @@ from threading import Event
 from zipfile import BadZipFile
 
 from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Slot
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QGraphicsScene,
+    QGraphicsView,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+    DEFAULT_MATERIAL_PAGES,
     MAX_MATERIAL_PAGES,
     confirm_local_mapping,
     decode_material_page,
@@ -71,6 +74,57 @@ def _pixmap(data):
     return pixmap
 
 
+class _ImagePreviewDialog(QDialog):
+    """Keep original pixels and zoom the view without resizing the source."""
+
+    def __init__(self, owner, number, images):
+        super().__init__(owner)
+        self.setWindowTitle(f"第{number}巻の画像拡大・比較")
+        self.resize(1280, 850)
+        layout = QVBoxLayout(self)
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        for text, action in (("拡大 ＋", lambda: self._zoom(1.25)),
+                             ("縮小 −", lambda: self._zoom(0.8)),
+                             ("原寸 100%", self._original), ("全体表示", self._fit)):
+            button = QPushButton(text)
+            button.clicked.connect(action)
+            controls.addWidget(button)
+        controls.addWidget(QLabel("画像をドラッグして移動できます"))
+        controls.addStretch()
+        panes = QHBoxLayout()
+        layout.addLayout(panes, 1)
+        self.views = []
+        for title, data in zip(("選択した巻頭素材", "本編の照合ページ"), images):
+            column = QVBoxLayout()
+            column.addWidget(QLabel(title))
+            scene = QGraphicsScene(self)
+            scene.addPixmap(_pixmap(data))
+            view = QGraphicsView(scene)
+            view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+            view.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            column.addWidget(view, 1)
+            panes.addLayout(column, 1)
+            self.views.append(view)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._fit)
+
+    def _zoom(self, factor):
+        if all(0.05 <= view.transform().m11() * factor <= 8 for view in self.views):
+            for view in self.views:
+                view.scale(factor, factor)
+
+    def _original(self):
+        for view in self.views:
+            view.resetTransform()
+
+    def _fit(self):
+        for view in self.views:
+            view.fitInView(view.scene().itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+
 class FrontmatterDialog(QDialog):
     def __init__(self, owner, worker_type, *, prepare_bookwalker=False):
         super().__init__(owner)
@@ -108,9 +162,9 @@ class FrontmatterDialog(QDialog):
         actions.addStretch()
         self._button(review_actions, "全巻を照合", lambda: self.reload(evaluate=True))
         self._button(review_actions, "0 枚を指定", self._zero)
-        self._button(review_actions, "画像を比較…", self._compare)
+        self.compare_button = self._button(review_actions, "画像を拡大・比較…", self._compare)
         self._button(review_actions, "選択巻を確定…", self._confirm_selected)
-        self._button(review_actions, "高確信度を一括確定…", self._confirm_high)
+        self.confirm_all_button = self._button(review_actions, "全巻を一括確定…", self._confirm_all)
         self.filter = QComboBox()
         self.filter.addItems(["全巻", "未準備", "要確認", "未確定"])
         self.filter.currentIndexChanged.connect(self._render)
@@ -134,7 +188,7 @@ class FrontmatterDialog(QDialog):
         footer.addStretch()
         self._button(footer, "処理を取り消す", self._cancel)
         self._button(footer, "閉じる", self.reject)
-        self.reload()
+        self.reload(evaluate=True)
 
     def _button(self, layout, text, action):
         button = QPushButton(text)
@@ -214,8 +268,9 @@ class FrontmatterDialog(QDialog):
         self._render()
         self.status.setText(
             "巻を選び「BOOK☆WALKERから準備…」を押してください。未紐付けの場合は公開巻の選択から始めます。"
-            "試し読みの先頭から既定10枚（最大20枚）準備します。"
-            if self.prepare_bookwalker else "巻頭素材の終端を選択し、追加枚数を確認してください。"
+            f"試し読みの先頭から既定{DEFAULT_MATERIAL_PAGES}枚（最大20枚）準備します。"
+            if self.prepare_bookwalker else
+            "自動照合した追加候補を確認し、ずれた巻だけ画像または0枚で修正して「全巻を一括確定」を押してください。"
         )
 
     def _render(self):
@@ -242,6 +297,13 @@ class FrontmatterDialog(QDialog):
     def _refresh_material_actions(self):
         row = self._selected()
         self.bulk_prepare_button.setEnabled(self.worker is None)
+        self.compare_button.setEnabled(bool(self.worker is None and row and row.pages))
+        choices, unresolved = self._all_choices()
+        self.confirm_all_button.setEnabled(bool(self.worker is None and choices and not unresolved))
+        self.confirm_all_button.setToolTip(
+            "全巻の自動候補・手動修正・保存済みの枚数をまとめて確認して保存します。"
+            if not unresolved else "終端または0枚を指定してください：" + "、".join(unresolved)
+        )
         self.bookwalker_prepare_button.setEnabled(bool(
             self.worker is None and row is not None and not row.copy
         ))
@@ -274,6 +336,8 @@ class FrontmatterDialog(QDialog):
             confidence = {"high": "高確信度", "review": "要確認", "unknown": "判定不能"}[match.status]
             parts.append(f"{confidence} {match.reason}")
             if match.material_page is not None:
+                if match.count is not None:
+                    parts.append(f"追加候補 {match.count} 枚")
                 parts.append(f"素材 {match.material_page} ↔ 本編 {match.body_page} ／距離 {match.distance} ／連続 {match.sequence}")
                 if match.body_page and match.body_page > 1:
                     parts.append(f"位置の差 {match.material_page - match.body_page} 枚")
@@ -354,9 +418,7 @@ class FrontmatterDialog(QDialog):
         strip = QWidget()
         layout = QHBoxLayout(strip)
         layout.setContentsMargins(3, 1, 3, 1)
-        chosen = self.choices.get(row.number, row.confirmed)
-        if chosen is None and row.suggestion is not None:
-            chosen = row.suggestion.count
+        chosen = self._count(row)
         chosen = chosen or 0
         for index in range(1, len(row.pages) + 1):
             button = QToolButton()
@@ -392,6 +454,7 @@ class FrontmatterDialog(QDialog):
         self.table.item(index, 1).setText(self._description(self.visible[index]))
         self.table.removeCellWidget(index, 2)
         self._schedule_thumbnails()
+        self._refresh_material_actions()
 
     def _zero(self):
         row = self._selected()
@@ -405,22 +468,19 @@ class FrontmatterDialog(QDialog):
         anchor = row.suggestion
         index = self.anchor.get(row.number) or (anchor.material_page if anchor else None) or 1
         def load(check, _progress):
-            images = [_preview_png(decode_material_page(row.pages[index - 1]), (560, 740))]
+            def full_preview(image):
+                return _preview_png(image, image.size)
+
+            images = [full_preview(decode_material_page(row.pages[index - 1]))]
             check()
             if row.body:
                 body_index = (anchor.body_page if anchor else None) or 1
-                images.append(_preview_png(row.body[body_index - 1].preview(), (560, 740)))
+                images.append(full_preview(row.body[body_index - 1].preview()))
             check()
             return images
 
         def show(images):
-            dialog = QDialog(self)
-            dialog.setWindowTitle(f"第{row.number}巻の画像比較")
-            layout = QHBoxLayout(dialog)
-            for data in images:
-                label = QLabel()
-                label.setPixmap(_pixmap(data))
-                layout.addWidget(label)
+            dialog = _ImagePreviewDialog(self, row.number, images)
             self.status.setText("巻頭素材と本編の比較画像を表示しています。")
             dialog.exec()
 
@@ -505,7 +565,7 @@ class FrontmatterDialog(QDialog):
         dialog = BookWalkerPreparationDialog(self.owner, self.worker_type)
         dialog.series_url.setText(self.series_url.text())
         dialog.exec()
-        self.reload()
+        self.reload(evaluate=True)
 
     def _prepare_bookwalker(self, _checked=False, *, number=None):
         row = self._selected() if number is None else next(
@@ -520,7 +580,7 @@ class FrontmatterDialog(QDialog):
             self._map_public(after_mapping=lambda: self._prepare_bookwalker(number=row.number))
             return
         count, ok = QInputDialog.getInt(
-            self, f"第{row.number}巻の巻頭素材", "試し読みの先頭から準備する最大枚数", 10, 1, MAX_MATERIAL_PAGES,
+            self, f"第{row.number}巻の巻頭素材", "試し読みの先頭から準備する最大枚数", DEFAULT_MATERIAL_PAGES, 1, MAX_MATERIAL_PAGES,
         )
         if not ok:
             return
@@ -539,7 +599,7 @@ class FrontmatterDialog(QDialog):
                 count=count, replace=replace, check=check, progress=progress, fresh_plan=self._fresh_plan,
             ))
             plan = self._fresh_plan()
-            return (plan, read_reviews(self.root, plan, check=check)), material
+            return (plan, read_reviews(self.root, plan, evaluate=True, check=check)), material
 
         def prepared(value):
             loaded, material = value
@@ -564,7 +624,7 @@ class FrontmatterDialog(QDialog):
         authorization, ok = QInputDialog.getText(self, "素材の利用許諾", "保存と再利用の許諾根拠")
         if not ok or not authorization.strip():
             return
-        requested, ok = QInputDialog.getInt(self, "準備する枚数", "最大ページ数", 10, 1, MAX_MATERIAL_PAGES)
+        requested, ok = QInputDialog.getInt(self, "準備する枚数", "最大ページ数", DEFAULT_MATERIAL_PAGES, 1, MAX_MATERIAL_PAGES)
         if not ok:
             return
         replace = bool(row.material) and self._ask("既存の先頭画像や巻開始が異なる場合も準備を続けますか？")
@@ -573,7 +633,7 @@ class FrontmatterDialog(QDialog):
             plan = self._fresh_plan()
             prepare_volume(self.root, plan, row.number, files[0].parent, authorization=authorization,
                            files=files, count=requested, replace=replace, check=check)
-            return plan, read_reviews(self.root, plan, check=check)
+            return plan, read_reviews(self.root, plan, evaluate=True, check=check)
 
         self._start(prepare, self._loaded, f"第{row.number}巻の許諾済み素材を検証中…")
 
@@ -602,23 +662,51 @@ class FrontmatterDialog(QDialog):
         row = self._selected()
         if row is None or row.copy:
             return
-        count = self.choices.get(row.number, row.confirmed)
-        if count is None and row.suggestion is not None:
-            count = row.suggestion.count
+        count = self._count(row)
         if count is None:
             self.status.setText("終端の画像または 0 枚を指定してください。")
             return
         self._confirm({row.number: count})
 
-    def _confirm_high(self):
-        self._confirm({row.number: row.suggestion.count for row in self.rows
-                       if row.confirmed is None and not row.stale and row.suggestion
-                       and row.suggestion.status == "high" and row.number not in self.choices})
+    def _count(self, row):
+        if row.number in self.choices:
+            return self.choices[row.number]
+        if row.confirmed is not None:
+            return row.confirmed
+        return row.suggestion.count if row.suggestion else None
+
+    def _all_choices(self):
+        choices, unresolved = {}, []
+        for row in self.rows:
+            if row.copy:
+                continue
+            count = self._count(row)
+            if count is None or (count and row.issue):
+                unresolved.append(f"第{row.number}巻")
+            else:
+                choices[row.number] = count
+        return choices, unresolved
+
+    def _confirm_all(self):
+        choices, unresolved = self._all_choices()
+        if unresolved:
+            self.status.setText("終端または0枚の指定が必要です：" + "、".join(unresolved))
+            return
+        self._confirm(choices)
 
     def _confirm(self, choices):
         if not choices or self.worker is not None:
             return
-        summary = "\n".join(f"第{number}巻　{count} 枚" for number, count in choices.items())
+        rows = {row.number: row for row in self.rows}
+        def origin(number):
+            row = rows[number]
+            if number in self.choices:
+                return "手動修正"
+            if row.confirmed is not None:
+                return "保存済み"
+            return "自動候補・要確認" if row.suggestion.status != "high" else "自動候補"
+        summary = "\n".join(f"第{number}巻　{count} 枚（{origin(number)}）" for number, count in choices.items())
+        summary += "\n\n上記の追加枚数をまとめて確定しますか？"
         if not self._ask(summary):
             return
         preview = self.rows

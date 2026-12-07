@@ -10408,8 +10408,9 @@ class BookWalkerAdapter(SiteAdapter):
             source = new_call.get("source")
             if not isinstance(source_rect, dict) or not isinstance(source, dict):
                 raise CaptureUnavailableError("redraw source geometry unavailable")
-            expected_width = round(float(source_rect["width"]))
-            expected_height = round(float(source_rect["height"]))
+            # Match the materializer's Math.round(), including positive .5 ties.
+            expected_width = math.floor(float(source_rect["width"]) + 0.5)
+            expected_height = math.floor(float(source_rect["height"]) + 0.5)
             source_width = float(source["width"])
             source_height = float(source["height"])
             if (
@@ -10589,8 +10590,8 @@ class BookWalkerAdapter(SiteAdapter):
                 source = call.get("source")
                 if not isinstance(source_rect, dict) or not isinstance(source, dict):
                     raise CaptureUnavailableError("batch redraw source geometry unavailable")
-                expected_width = round(float(source_rect["width"]))
-                expected_height = round(float(source_rect["height"]))
+                expected_width = math.floor(float(source_rect["width"]) + 0.5)
+                expected_height = math.floor(float(source_rect["height"]) + 0.5)
                 current_capture = _capture_from_data_url(call.get("sourceCropPng"))
                 if (current_capture.width, current_capture.height) != (
                     expected_width,
@@ -11549,8 +11550,8 @@ class BookWalkerAdapter(SiteAdapter):
                     source_height = float(source["height"])
                     source_x = float(source_rect["x"])
                     source_y = float(source_rect["y"])
-                    expected_width = round(float(source_rect["width"]))
-                    expected_height = round(float(source_rect["height"]))
+                    expected_width = math.floor(float(source_rect["width"]) + 0.5)
+                    expected_height = math.floor(float(source_rect["height"]) + 0.5)
                 except (KeyError, TypeError, ValueError) as exc:
                     raise CaptureUnavailableError(
                         "BookWalker native source rectangle is invalid"

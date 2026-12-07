@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -36,10 +36,13 @@ from screenshot_crawler.site_adapters.bookwalker.reader_controls import (
 )
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
-# BookWalker has used both the legacy synthetic-fixture shape and the current
-# server-rendered tile list. Keep the compatibility selector narrow so that a
+# BookWalker has used legacy lists and the current server-rendered main section.
+# Keep the compatibility selector narrow so that a
 # recommendation list elsewhere on the page cannot become Discovery scope.
-SERIES_LIST_SELECTOR = '#js-series-list, ul.m-tile-list'
+SERIES_LIST_SELECTOR = (
+    '#js-series-list, ul.m-tile-list, '
+    'section.t-c-list-main:has(> #js-list-main-content)'
+)
 PRODUCT_CARD_SELECTOR = 'article, li.m-tile'
 WAIT_TIMEOUT_MS = 10_000
 POLL_INTERVAL_MS = 100
@@ -209,19 +212,28 @@ def parse_bookwalker_order(
 def normalize_bookwalker_series_title(value: str | None) -> str | None:
     """Normalize a BookWalker series/product title for exact comparison."""
 
+    return _clean_series_heading(value).casefold() or None
+
+
+def _clean_series_heading(value: str | None, labels: Collection[str] = ()) -> str:
+    """Strip presentation only from a heading, with labels proved by its cards."""
     normalized = clean_bookwalker_title(value)
     heading_match = _SERIES_HEADING_TITLE.fullmatch(normalized)
     if heading_match:
         normalized = heading_match.group("title").strip()
+        suffixes = _BOOKWALKER_PRESENTATION_SUFFIXES | set(labels)
+        category = "(マンガ（漫画）)"
+        if normalized.endswith(category):
+            normalized = normalized[:-len(category)].rstrip()
         while True:
             suffix_match = _PARENTHESIZED_TITLE_SUFFIX.search(normalized)
             if (
                 suffix_match is None
-                or suffix_match.group("value") not in _BOOKWALKER_PRESENTATION_SUFFIXES
+                or suffix_match.group("value") not in suffixes
             ):
                 break
             normalized = normalized[: suffix_match.start()].rstrip()
-    return normalized.casefold() or None
+    return normalized
 
 
 def find_bookwalker_first_volume_candidates(
@@ -430,13 +442,14 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
                 title = re.fullmatch(r'『(.+)』の電子書籍一覧', ' '.join(headings[0].split())) if len(headings) == 1 else None
                 if title is None:
                     raise DiscoveryIncompleteError('BookWalker series heading is missing or ambiguous')
-                sort = page.locator('#sortDropdownBox')
+                current = await listing.locator(':scope.t-c-list-main').count() == 1
+                sort = listing.locator('.js-filter-sort-select') if current else page.locator('#sortDropdownBox')
                 if await sort.count() != 1 or await sort.input_value() != 'release':
                     raise DiscoveryIncompleteError('BookWalker preview requires the native latest-release order')
-                section = listing.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," o-contents-section ")][1]')
+                section = listing if current else listing.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," o-contents-section ")][1]')
                 if await section.count() != 1:
                     raise DiscoveryIncompleteError('BookWalker series count scope is ambiguous')
-                counts = await section.locator('.o-contents-section__search_count').all_text_contents()
+                counts = await section.locator('.t-c-list-main-total' if current else '.o-contents-section__search_count').all_text_contents()
                 parsed = [re.fullmatch(r'\s*([0-9]+)\s*[～〜~]\s*([0-9]+)\s*件目\s*/\s*全\s*([0-9]+)\s*件\s*', c) for c in counts]
                 if len(parsed) != 2 or any(m is None for m in parsed):
                     raise DiscoveryIncompleteError('BookWalker complete-list count is missing')
@@ -453,6 +466,7 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
                     raise DiscoveryIncompleteError('BookWalker product count does not match the declared total')
                 if products != await self._preview_products(listing, page.url):
                     raise DiscoveryIncompleteError('BookWalker product rows changed during preview')
+                series_title = await self._listed_heading_title(listing, headings[0])
         except ObservationUnavailable as exc:
             raise DiscoveryIncompleteError('BookWalker preview document could not be verified') from exc
         identity = f'bookwalker-series:{parts.series_id}'
@@ -460,7 +474,7 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
             for i, p in enumerate(products))
         preview = ListingPreview(target.site, target.key, target.url, identity, rows,
             True, datetime.now(UTC), listing_digest(identity, rows))
-        return preview, products, title.group(1)
+        return preview, products, series_title
 
     async def _preview_products(self, listing, page_url):
         cards = listing.locator(PRODUCT_CARD_SELECTOR)
@@ -801,15 +815,22 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
                 if await candidate.is_visible():
                     title = " ".join((await candidate.inner_text()).split())
                     if title:
-                        return title
+                        return await self._listed_heading_title(listing, title)
         page_titles = page.locator("h1")
         for index in range(await page_titles.count()):
             candidate = page_titles.nth(index)
             if await candidate.is_visible():
                 title = " ".join((await candidate.inner_text()).split())
                 if title:
-                    return title
+                    return await self._listed_heading_title(listing, title)
         return None
+
+    @staticmethod
+    async def _listed_heading_title(listing: Locator, heading: str) -> str:
+        labels = await listing.locator('.t-c-tile-card__info.--label').all_text_contents()
+        labels = {" ".join(label.split()) for label in labels if label.strip()}
+        # Conflicting labels cannot authorize removal of a title suffix.
+        return _clean_series_heading(heading, labels if len(labels) == 1 else ())
 
     async def _product_links(
         self,

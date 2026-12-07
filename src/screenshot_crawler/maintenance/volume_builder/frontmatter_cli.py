@@ -12,6 +12,7 @@ from screenshot_crawler.catalog.service import CatalogService
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 
 from .frontmatter import (
+    DEFAULT_MATERIAL_PAGES,
     cleanup_material,
     confirm_local_mapping,
     load_frontmatter_state,
@@ -113,7 +114,7 @@ def _prepare(args):
             files = [directory / name for name in entry["files"]]
             results.append(prepare_volume(
                 args.management, plan, number, directory, authorization=entry["authorization"],
-                files=files, count=entry.get("count", 10), replace=entry.get("replace", False) is True,
+                files=files, count=entry.get("count", DEFAULT_MATERIAL_PAGES), replace=entry.get("replace", False) is True,
             ))
         except (FinalizationError, OSError) as exc:
             results.append({"work_key": work_key, "volume": number, "error": str(exc)})

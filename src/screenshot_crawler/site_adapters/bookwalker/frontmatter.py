@@ -9,6 +9,21 @@ from screenshot_crawler.site_adapters.bookwalker.reader_controls import ReaderCo
 class BookWalkerFrontmatterAdapter(BookWalkerAdapter):
     """Reuse capture/rewind proofs without the ordinary auto-entry fallbacks."""
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.capture_mode = "native"
+
+    async def capture_page(self, page):
+        captures = await super().capture_page(page)
+        if not captures:
+            raise UnknownPageStateError("巻頭素材の元画像を検証できません。画面キャプチャには切り替えません")
+        return captures
+
+    async def get_capture_targets(self, page):
+        # Core also asks for targets after CaptureUnavailableError/timeouts.
+        # Reject this route so it cannot reach canvas/Locator screenshots.
+        raise UnknownPageStateError("巻頭素材は元画像取得が必要です。画面キャプチャには切り替えません")
+
     def resolve_initial_navigation_url(self, source_url):
         product = parse_bookwalker_product_url(source_url)
         if product is None or product.url != source_url:

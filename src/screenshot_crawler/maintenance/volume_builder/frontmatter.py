@@ -38,6 +38,7 @@ from .inventory import (
 from .planner import VolumePlan, valid_volume
 from .storage import input_identity, read_json, write_json
 
+DEFAULT_MATERIAL_PAGES = 12
 MAX_MATERIAL_PAGES = 20
 MAX_IMAGE_BYTES = 128 * 1024 * 1024
 MAX_IMAGE_PIXELS = 32_000_000
@@ -444,7 +445,7 @@ def prepare_local_material(
     source_dir: Path,
     *,
     authorization_basis: str,
-    requested_count: int = 10,
+    requested_count: int = DEFAULT_MATERIAL_PAGES,
     expected_token: str | None = None,
     ordered_files: Iterable[Path] | None = None,
     reapprove: bool = False,

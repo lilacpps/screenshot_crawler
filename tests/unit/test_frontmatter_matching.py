@@ -19,7 +19,7 @@ def synthetic_page(seed):
     return image
 
 
-@pytest.mark.parametrize("count", [0, 4, 6, 8, 10])
+@pytest.mark.parametrize("count", [0, 4, 6, 8, 9, 10])
 def test_boundary_with_page_resize_and_white_margins(count):
     images = [synthetic_page(index) for index in range(count + 3)]
     body = [ImageOps.expand(image.resize((264, 372)), 12, 255) for image in images[count:]]

@@ -991,9 +991,17 @@ and execution controls retain their existing order and meaning.
 照合候補と明示確定を置く。巻開始Item/Source、版、採用Artifactの先頭画像、素材の順序と
 ハッシュで承認を識別する。既存のBookWalker Discoveryが公開一覧と書誌を読み、
 通常crawl・Discovery・Batchとは独立して管理情報を保存する。
+`gui/frontmatter.py`は表示時と素材準備後に自動照合し、手動指定・既存確定・候補の優先順で
+全話統合巻を一括承認する。候補不明はUIで明示し、`confirm_reviews()`の一括再検証・一度の書込を使う。
+拡大比較はWorkerで原寸PNGを用意し、`QGraphicsView`の変換とスクロールで表示する。
+通常の行サムネイルは引き続き可視範囲だけを縮小する。新規素材の既定枚数は共通定数12枚。
 GUIの素材準備は `frontmatter_bookwalker.py` が共有CDP接続と専用Pageを所有し、
 `site_adapters/bookwalker/frontmatter.py` の試し読み限定Adapterで既存の入口検証、
-巻き戻し、capture proofを再利用する。専用Runnerは既存の保存確定後・ページ送り前の
+巻き戻し、native capture proofを再利用する。素材AdapterはnativeモードとJPEG優先を維持し、
+native取得が返らない場合やCoreからfallback targetを要求された場合はUNKNOWNで止める。
+素材出所に`capture_policy=source-native-only-v1`を記録し、旧policyの素材を再利用しない。
+native画像の寸法検証ではJSの`Math.round()`と同じ正の半端切上げを使用する。
+専用Runnerは既存の保存確定後・ページ送り前の
 境界で指定枚数への到達を通知し、通常のENDやmax_pages例外を成功として扱わない。
 最後の見開きで一時取得が1枚多くなる場合も、管理素材には指定枚数だけを採用する。
 Catalog job lockと管理ルート単位の素材準備ロックを持ち、公開直前に巻設定と
@@ -1002,7 +1010,13 @@ Catalog job lockと管理ルート単位の素材準備ロックを持ち、公�
 `gui/bookwalker_frontmatter.py` は全巻の対応表、全公開商品の選択、巻別枚数と一括結果を扱う。
 `frontmatter_mapping.py` は既存の明示巻番号候補を全巻に適用し、保存済みの有効な手動対応を
 維持する。公開一覧は一度取得し、変更された選択商品を共有CDPの公開書誌セッションで順に
-検証する。別巻番号への対応は明示承認と公開巻番号を記録する。既存の単巻CLIは同番号の
+検証する。GUIは`read_mapping_authors()`で選択商品の公開著者を先に取得し、Workと
+BOOK☆WALKERの書誌および未登録・不一致警告を表示して保存を確認する。
+`confirm_mappings()`は表示済みの公開著者が変わっていないこととCASを再検証する。
+書誌のauthorityはBOOK☆WALKERとし、対応に`public_series_title`、`public_author`、
+`metadata_authority`、`metadata_warnings`を記録する。ローカルWork metadataの差分は
+ブロックせず、Catalog/WatchlistのWork metadataを自動変更しない。
+別巻番号への対応は明示承認と公開巻番号を記録する。既存の単巻CLIは同番号の
 候補選択を維持する。`update_mappings()` が各巻の開始入力bindingと全商品の一意性を検証し、
 全選択の対応を一つの管理JSON CASで保存する。素材世代・挿入承認は既存digestで失効する。
 一括準備は `prepare_bookwalker_volumes()` がCatalog job lockと素材準備ロックの下で直列化する。
@@ -1020,5 +1034,7 @@ Catalog job lockと管理ルート単位の素材準備ロックを持ち、公�
 Catalog側のjournalが二資源の確定状態を証明する。手動解除は操作IDの関連を削除する。
 
 `maintenance/finalization_cleanup.py` は有効な終了記録と現在の完成品で収録済み元ZIPを特定する。
+GUIの簡易退避ボタンは既存previewを作り、対象と移動先の確認からapplyまで連続実行する。
+空欄時は保存済み完成品パスと既定履歴rootを使い、場所の入力は完成品を移動した場合のoverrideにする。
 退避と復元はCatalog CASとファイル移動のjournalを使う。永久削除は退避履歴との照合後に
 別の操作として開始し、途中中断時にはファイル不在とCatalog状態を照合して再開する。

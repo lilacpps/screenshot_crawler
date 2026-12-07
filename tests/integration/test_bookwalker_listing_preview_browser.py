@@ -31,7 +31,7 @@ def registry():
     return result
 
 
-def html(fault=None):
+def html(fault=None, layout='legacy'):
     cards = []
     for i in (4, 3, 2, 1):
         identity = _uuid(2 if fault == 'duplicate' and i == 1 else i)
@@ -41,20 +41,35 @@ def html(fault=None):
             link = link.replace('https://', 'https://user@') if fault == 'credentials' else link.replace('.jp/', '.jp:443/') if fault == 'port' else link
         hidden = ' hidden' if fault == 'hidden' and i == 1 else ''
         second = f'<a href="https://bookwalker.jp/de{_uuid(99)}/">foreign</a>' if fault == 'two_ids' and i == 1 else ''
-        cards.append(f'<li class="m-tile"{hidden}><h3>Synthetic {i}</h3><a href="{link}">cover</a>'
-            f'<a href="{link}">title</a><a href="https://bookwalker.jp/de{identity}/?sample=1">trial</a>{second}</li>')
+        card = 'article' if layout == 'current' else 'li'
+        card_class = 't-c-tile-card' if layout == 'current' else 'm-tile'
+        label = 'Other Label' if fault == 'conflicting_labels' and i == 1 else 'Synthetic Label'
+        cards.append(f'<{card} class="{card_class}"{hidden}><h3>Synthetic {i}</h3><a href="{link}">cover</a>'
+            f'<a href="{link}">title</a><a href="https://bookwalker.jp/de{identity}/?sample=1">trial</a>{second}'
+            f'<p class="t-c-tile-card__info --label">{label}</p></{card}>')
     count = '1～4件目/全5件' if fault == 'partial' else '1～4件目/全4件'
     footer = '1～4件目/全6件' if fault == 'counts' else count
     counts = '' if fault == 'no_count' else f'<p class="o-contents-section__search_count">{count}</p>'
     counts += '' if fault in {'no_count', 'one_count'} else f'<div class="o-contents-section__search_count">{footer}</div>'
     sort = '' if fault == 'no_sort' else '<select id="sortDropdownBox"><option value="' + ('title' if fault == 'sort' else 'release') + '" selected>native order</option></select>'
     next_link = '<a rel="next" href="?page=2">Next</a>' if fault == 'pagination' else ''
-    return f'<h1>『Synthetic』の電子書籍一覧</h1>{sort}<section class="o-contents-section">{counts}' \
+    title = 'Synthetic（Extra）' if fault == 'title_parentheses' else 'Synthetic'
+    label = 'Other Label' if fault == 'unverified_label' else 'Synthetic Label'
+    heading = f'『{title}（{label}）(マンガ（漫画）)』の電子書籍一覧'
+    if layout == 'current':
+        counts = counts.replace('o-contents-section__search_count', 't-c-list-main-total')
+        sort = sort.replace('id="sortDropdownBox"', 'class="js-filter-sort-select"')
+        return f'<section class="t-c-list-main"><h1>{heading}</h1>' \
+            f'{sort}{counts}<div id="js-list-main-content"><div class="t-c-list-main-content">' \
+            f'<div class="t-c-grid-shelf">{"".join(cards)}</div></div></div>{next_link}</section>'
+    if fault not in {'title_parentheses', 'unverified_label', 'conflicting_labels'}:
+        heading = '『Synthetic』の電子書籍一覧'
+    return f'<h1>{heading}</h1>{sort}<section class="o-contents-section">{counts}' \
         f'<ul class="m-tile-list">{"".join(cards)}</ul>{next_link}</section>'
 
 
-@pytest.fixture
-def upstream(monkeypatch):
+@pytest.fixture(params=['legacy', 'current'])
+def upstream(monkeypatch, request):
     state = {'fault': None, 'calls': [], 'status': 200, 'canonical': URL, 'product_fault': None}
 
     class Handler(BaseHTTPRequestHandler):
@@ -68,7 +83,7 @@ def upstream(monkeypatch):
             if status == 302:
                 self.send_header('Location', 'https://foreign.invalid/reader')
             self.end_headers()
-            body = html(state['fault']) if path.startswith('/series/') else _product_page_html(path[3:-1], 'owned')
+            body = html(state['fault'], request.param) if path.startswith('/series/') else _product_page_html(path[3:-1], 'owned')
             if state['product_fault'] == 'missing' and faulty_product:
                 body = '<h1>Missing product metadata</h1>'
             canonical = state['canonical'] if path.startswith('/series/') else original
@@ -119,6 +134,18 @@ async def test_frontmatter_public_reference_reads_only_series_and_selected_produ
     await adapter.preview_frontmatter_author(browser_page, products[-1])
     assert upstream['calls'] == [('GET', URL), ('GET', products[-1].url)]
     assert await browser_page.evaluate('typeof window.viewerStarted') == 'undefined'
+
+
+@pytest.mark.parametrize('fault, expected', [
+    ('title_parentheses', 'Synthetic（Extra）'),
+    ('unverified_label', 'Synthetic（Other Label）'),
+    ('conflicting_labels', 'Synthetic（Synthetic Label）'),
+])
+async def test_series_title_preserves_parentheses_without_matching_label_proof(browser_page, upstream, fault, expected):
+    upstream['fault'] = fault
+    preview, products, title = await bw.BookWalkerDiscoveryAdapter().preview_frontmatter_series(browser_page, target())
+    assert preview.ready and len(products) == 4 and title == expected
+    assert upstream['calls'] == [('GET', URL)]
 
 
 @pytest.mark.parametrize('fault', ['duplicate', 'two_ids', 'hidden', 'query', 'fragment', 'credentials', 'port',

@@ -52,9 +52,32 @@ async def read_mapping_reference(root, plan, *, catalog, watchlist, runtime, url
         return reference
 
 
+async def read_mapping_authors(
+    root, reference, selections, *, catalog, runtime, check=lambda: None, progress=lambda _text: None,
+):
+    """Read selected public authors for display before the operator approves."""
+    products = {product.external_id: product for product in reference.products}
+    ids = tuple(dict.fromkeys(value for value in selections.values() if value is not None))
+    if any(product_id not in products for product_id in ids):
+        raise FinalizationError("選択した商品を公開一覧で確認できません。再取得してください")
+    authors = {}
+    with CatalogJobLock(catalog), CatalogJobLock(root / "frontmatter-browser"):
+        adapter = BookWalkerDiscoveryAdapter()
+        async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
+            for product_id in ids:
+                check()
+                product = products[product_id]
+                progress(f"{product.title} の公開著者を確認中…")
+                authors[product_id] = await session.observe(
+                    lambda page, item=product: adapter.preview_frontmatter_author(page, item),
+                )
+        check()
+    return authors
+
+
 async def confirm_mappings(
     root, plan, reference, selections, *, expected_token, catalog, runtime, note,
-    check=lambda: None, progress=lambda _text: None, fresh_plan=None,
+    check=lambda: None, progress=lambda _text: None, fresh_plan=None, expected_authors=None,
 ):
     """Validate all reviewed products, then publish one CAS; never partially save."""
     if not note.strip():
@@ -91,6 +114,10 @@ async def confirm_mappings(
                     product = products[product_id]
                     progress(f"実巻 {number} → {product.title} の公開書誌を確認中…")
                     author = await session.observe(lambda page, item=product: adapter.preview_frontmatter_author(page, item))
+                    if expected_authors is not None and (
+                        product_id not in expected_authors or author != expected_authors[product_id]
+                    ):
+                        raise FinalizationStale("確認画面の表示後に公開著者が変わりました。対応を確認し直してください")
                     entries[number] = confirmed_product(
                         plan.inventory, reference, number, product, author,
                         f"{note.strip()}（実巻 {number} → {product.title}）", allow_volume_override=True,

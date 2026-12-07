@@ -463,6 +463,7 @@ class WorkFinalizationDialog(QDialog):
         body = QVBoxLayout(self.cleanup_page)
         location = QHBoxLayout()
         body.addLayout(location)
+        location.addWidget(QLabel("完成品の場所（移動した場合のみ指定）"))
         self.cleanup_output = QLineEdit()
         self.cleanup_output.setPlaceholderText("完成品を移動している場合は現在の作品フォルダ")
         self.cleanup_output.textChanged.connect(self._clear_cleanup_plan)
@@ -470,7 +471,8 @@ class WorkFinalizationDialog(QDialog):
         self._button(location, "参照…", self._choose_cleanup_output)
         self.cleanup_summary = QPlainTextEdit()
         self.cleanup_summary.setReadOnly(True)
-        self.cleanup_summary.setPlainText("初期状態では元ZIPを保持します。")
+        self.cleanup_summary.setPlainText("「元ZIPを退避…」で、終了確定済みの元ZIPを既定の履歴フォルダへ退避できます。\n"
+                                         "上の指定欄は完成品を別の場所へ移動した場合だけ使用します。")
         body.addWidget(self.cleanup_summary)
 
         existing = QHBoxLayout()
@@ -481,6 +483,7 @@ class WorkFinalizationDialog(QDialog):
         self._button(existing, "退避履歴を確認", self._load_cleanup_history)
         actions = QHBoxLayout()
         body.addLayout(actions)
+        self.retire_button = self._button(actions, "元ZIPを退避…", self._retire_originals)
         self.preview_retire_button = self._button(actions, "元ZIPの退避を確認", lambda: self._preview_cleanup("retire"))
         self.preview_restore_button = self._button(actions, "復元を確認", lambda: self._preview_cleanup("restore"))
         self.preview_delete_button = self._button(actions, "永久削除を確認", lambda: self._preview_cleanup("delete"))
@@ -520,7 +523,10 @@ class WorkFinalizationDialog(QDialog):
             self.cleanup_summary.setPlainText("元ZIP整理が中断しています。復旧を実行してください。")
         self.status.setText(f"元ZIP整理の履歴 {len(history)} 件")
 
-    def _preview_cleanup(self, action):
+    def _retire_originals(self):
+        self._preview_cleanup("retire", apply_after_preview=True)
+
+    def _preview_cleanup(self, action, *, apply_after_preview=False):
         if self.busy:
             return
         self.cleanup_plan = None
@@ -529,11 +535,18 @@ class WorkFinalizationDialog(QDialog):
         value = self.cleanup_output.text().strip()
         directory = Path(value) if value else None
         check = self._cancellable_check()
+        def ready(preview):
+            self._cleanup_previewed(preview)
+            if apply_after_preview:
+                if preview.records:
+                    self._apply_cleanup()
+                else:
+                    self.status.setText("退避対象の元ZIPはありません。")
         self._start(
             lambda _progress: preview_cleanup(
                 self.completion, action=action, directory=directory, selected=selected, check=check,
             ),
-            self._cleanup_previewed, "完成品と元ZIP・statusを確認中…",
+            ready, "完成品と元ZIP・statusを確認中…",
         )
 
     def _cleanup_previewed(self, preview):
@@ -558,6 +571,10 @@ class WorkFinalizationDialog(QDialog):
         preview = self.cleanup_plan
         if self.busy or preview is None or not preview.records:
             return
+        lines = self.cleanup_summary.toPlainText().splitlines()
+        summary = "\n".join(lines[:8])
+        if len(lines) > 8:
+            summary += f"\nほか {len(lines) - 8} 行（全件は整理プレビューに表示）"
         if preview.action == "delete":
             entered, accepted = QInputDialog.getText(
                 self, "元ZIPの永久削除", "表示した退避ファイルを永久削除します。続けるには「削除」と入力してください。",
@@ -565,7 +582,7 @@ class WorkFinalizationDialog(QDialog):
             if not accepted or entered.strip() != "削除":
                 return
         elif QMessageBox.question(
-            self, "元ZIP整理", "プレビューのファイルを移動しますか？",
+            self, "元ZIP整理", summary + "\n\nプレビューの全対象ファイルを移動しますか？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
@@ -1244,6 +1261,7 @@ class WorkFinalizationDialog(QDialog):
         self.cleanup_page.setEnabled(not self.busy)
         cleanup_selected = bool(self.cleanup_records.currentData())
         self.preview_retire_button.setEnabled(self.archived_work and not self.cleanup_needs_recovery)
+        self.retire_button.setEnabled(self.archived_work and not self.cleanup_needs_recovery)
         self.preview_restore_button.setEnabled(
             self.archived_work and cleanup_selected and not self.cleanup_needs_recovery,
         )

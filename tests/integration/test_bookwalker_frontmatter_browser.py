@@ -10,6 +10,7 @@ from PIL import Image
 from screenshot_crawler.core.capture import CaptureResult
 from screenshot_crawler.core.errors import (
     AccessStopError,
+    CaptureUnavailableError,
     SameContentExceededError,
     UnknownPageStateError,
 )
@@ -68,6 +69,26 @@ async def test_frontmatter_rejects_product_redirect_before_reader_entry(browser_
     await browser_page.goto(destination)
     with pytest.raises(UnknownPageStateError):
         await adapter.initialize(browser_page)
+
+
+@pytest.mark.parametrize('mime,extension', [('image/jpeg', '.jpg'), ('image/webp', '.webp'), (None, None)])
+async def test_frontmatter_keeps_native_formats_and_rejects_rendered_fallback(browser_page, monkeypatch, mime, extension):
+    from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerAdapter
+
+    monkeypatch.setenv('BOOKWALKER_CAPTURE_MODE', 'canvas')
+    capture = (CaptureResult(b'synthetic image bytes', 1, 1, mime, extension),) if mime else None
+    async def native(_self, _page):
+        return capture
+    monkeypatch.setattr(BookWalkerAdapter, 'capture_page', native)
+    adapter = BookWalkerFrontmatterAdapter()
+    assert adapter.capture_mode == 'native'
+    if capture:
+        assert await adapter.capture_page(browser_page) == capture
+    else:
+        with pytest.raises(UnknownPageStateError):
+            await adapter.capture_page(browser_page)
+    with pytest.raises(UnknownPageStateError):
+        await adapter.get_capture_targets(browser_page)
 
 
 class PrefixFixture(SiteAdapter):
@@ -136,6 +157,27 @@ async def test_prefix_boundary_keeps_runner_guards(browser_page, tmp_path, parts
         assert len(pages) == (4 if parts == 2 else 3)
         assert adapter.turns == (1 if parts == 2 else 2)
         assert not (tmp_path / "diagnostics").exists()
+
+
+async def test_frontmatter_capture_error_cannot_enter_core_screenshot_fallback(browser_page, tmp_path, monkeypatch):
+    from screenshot_crawler.core import runner as runner_module
+
+    adapter = PrefixFixture()
+    await browser_page.route('**/*', lambda route: route.fulfill(body='Synthetic viewer'))
+    async def unavailable(_page):
+        raise CaptureUnavailableError('Synthetic missing native source')
+    async def forbidden_screenshot(_target):
+        raise AssertionError('Screenshot fallback must not be used')
+    monkeypatch.setattr(adapter, 'capture_page', unavailable)
+    monkeypatch.setattr(adapter, 'get_capture_targets',
+                        lambda page: BookWalkerFrontmatterAdapter().get_capture_targets(page))
+    monkeypatch.setattr(runner_module, 'capture_locator', forbidden_screenshot)
+    runner = _PrefixRunner(RunConfig(site='bookwalker', source_url=PRODUCT_URL,
+                                    output_dir=tmp_path / 'capture', diagnostics_dir=tmp_path / 'diagnostics'),
+                           1, lambda: None, lambda _text: None)
+    with pytest.raises(UnknownPageStateError):
+        await runner.run(browser_page, adapter)
+    assert runner._pages() == []
 
 
 @pytest.mark.parametrize("parts,total,fault", [(2, 10, None), (1, 2, None),

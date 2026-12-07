@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from PIL import Image
 
+from screenshot_crawler.catalog import WorkInput
 from screenshot_crawler.core.errors import AccessStopError
 from screenshot_crawler.maintenance.volume_builder import frontmatter_bookwalker as preparation
 from screenshot_crawler.maintenance.volume_builder import frontmatter_mapping as mapping
@@ -124,7 +125,7 @@ async def test_manual_number_override_and_atomic_swap_require_review(library, pu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["duplicate", "foreign", "author", "cas", "layout"])
+@pytest.mark.parametrize("failure", ["duplicate", "foreign", "author_changed", "cas", "layout"])
 async def test_mapping_failure_never_partially_publishes(library, public_metadata, monkeypatch, failure):
     plan, root, args, _, _ = multi_volume(library)
     confirmed(plan, root)
@@ -134,7 +135,7 @@ async def test_mapping_failure_never_partially_publishes(library, public_metadat
         selections = {1: product(2).external_id}
     elif failure == "foreign":
         selections[1] = product(99).external_id
-    elif failure == "author":
+    elif failure == "author_changed":
         async def wrong_author(_self, _page, item):
             public_metadata.append(item.external_id)
             return "Other Author" if item.external_id == product(1).external_id else "Writer"
@@ -147,12 +148,61 @@ async def test_mapping_failure_never_partially_publishes(library, public_metadat
         await mapping.confirm_mappings(
             root, plan, reference(), selections, expected_token=token, note="reviewed", **args,
             fresh_plan=lambda: changed if failure == "layout" else plan,
+            expected_authors={product(1).external_id: "Writer", product(2).external_id: "Writer"},
         )
     assert load_frontmatter_state(root, plan.inventory)[0] == before
     if failure in {"duplicate", "foreign", "cas"}:
         assert not public_metadata
-    elif failure == "author":
+    elif failure == "author_changed":
         assert public_metadata == [product(2).external_id, product(1).external_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('local_author, public_author, local_title, warning_count', [
+    ('Writer', 'Writer', 'Same Title', 0),
+    (None, 'Writer', 'Same Title', 1),
+    ('Different Writer', 'Writer', 'Same Title', 1),
+    ('Writer', None, 'Same Title', 1),
+    ('Writer', 'Writer', 'Local Title', 1),
+])
+async def test_public_metadata_is_saved_with_warnings_without_changing_catalog(
+    library, public_metadata, monkeypatch, local_author, public_author, local_title, warning_count,
+):
+    catalog, _, _, work, _, _ = library
+    catalog.upsert_work(WorkInput(work.work_key, local_title, local_author, work.genre))
+    plan, root, args, watchlist, _ = multi_volume(library)
+    before_catalog, before_watchlist = args['catalog'].read_bytes(), watchlist.read_bytes()
+
+    async def author(_self, _page, item):
+        return public_author
+
+    monkeypatch.setattr(mapping.BookWalkerDiscoveryAdapter, 'preview_frontmatter_author', author)
+    authors = await mapping.read_mapping_authors(root, reference(), {1: product(1).external_id}, **args)
+    assert authors == {product(1).external_id: public_author}
+    assert load_frontmatter_state(root, plan.inventory)[0] is None  # review never publishes
+    await mapping.confirm_mappings(root, plan, reference(), {1: product(1).external_id},
+                                   expected_token=None, expected_authors=authors, note='Reviewed public metadata', **args)
+    saved = load_frontmatter_state(root, plan.inventory)[0]['mappings']['1']
+    assert saved['status'] == 'confirmed' and saved['public_author'] == public_author
+    assert saved['public_series_title'] == 'Same Title' and saved['metadata_authority'] == 'bookwalker_public'
+    assert len(saved['metadata_warnings']) == warning_count
+    assert args['catalog'].read_bytes() == before_catalog and watchlist.read_bytes() == before_watchlist
+
+
+@pytest.mark.asyncio
+async def test_new_series_can_be_reviewed_despite_local_title_difference(library, public_metadata, monkeypatch):
+    plan, _, args, watchlist, _ = multi_volume(library)
+
+    async def listing(_self, _page, _target):
+        from types import SimpleNamespace
+        return SimpleNamespace(digest='public-proof'), reference().products, 'Public Title'
+
+    monkeypatch.setattr(reference_module.BookWalkerDiscoveryAdapter, 'preview_frontmatter_series', listing)
+    result = await reference_module.read_series(plan.inventory, watchlist, args['runtime'], reference().url)
+    assert result.title == 'Public Title' and not result.registered
+    assert reference_module.metadata_warnings(plan.inventory.work, result, 'Writer') == (
+        '作品名が異なります：Work「Same Title」／BOOK☆WALKER「Public Title」',
+    )
 
 
 @pytest.mark.asyncio
@@ -180,13 +230,13 @@ async def test_bulk_preparation_is_serial_and_stops_on_global_failure(library, m
 
     monkeypatch.setattr(preparation, "prepare_bookwalker_volume", prepare)
     results = await preparation.prepare_bookwalker_volumes(
-        root, plan, [VolumePreparation(1, 10), VolumePreparation(2, 15), VolumePreparation(3, 20)],
+        root, plan, [VolumePreparation(1), VolumePreparation(2, 15), VolumePreparation(3, 20)],
         authorization="Synthetic user request", **args,
     )
     expected = ("cancelled" if failure == "cancel" else "stopped") if failure in {"access", "cancel", "unexpected", "mapping"} else "failed" if failure == "local" else "prepared"
     assert [row.status for row in results] == ["skipped", expected,
                                               "not_attempted" if expected in {"stopped", "cancelled"} else "prepared"]
-    assert calls[0] == (1, 10)
+    assert calls[0] == (1, 12)
     assert len(calls) == (1 if failure == "mapping" else 2 if expected in {"stopped", "cancelled"} else 3)
 
 
@@ -261,7 +311,8 @@ async def test_bulk_preflight_rejects_invalid_selection_before_capture(library, 
     assert not calls
 
 
-def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library, public_metadata, monkeypatch):
+@pytest.mark.parametrize('work_author', ['Writer', None, 'Different Writer'])
+def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library, public_metadata, monkeypatch, work_author):
     from time import monotonic, sleep
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
@@ -271,6 +322,8 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     from screenshot_crawler.gui import bookwalker_frontmatter as gui
     from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
 
+    catalog, _, _, work, _, _ = library
+    catalog.upsert_work(WorkInput(work.work_key, work.title, work_author, work.genre))
     plan, root, args, watchlist, library_root = multi_volume(library)
     app = QApplication.instance() or QApplication([])
     owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args["catalog"],
@@ -289,12 +342,18 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     dialog = gui.BookWalkerPreparationDialog(owner, _Worker)
     wait(dialog)
     assert dialog.table.rowCount() == 3 and not dialog.prepare_button.isEnabled()
+    assert [count.value() for count in dialog.counts.values()] == [12, 12, 12]
 
     async def read_reference(*_args, **_kwargs):
         return reference()
 
     monkeypatch.setattr(gui, "read_mapping_reference", read_reference)
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    confirmations = []
+    decision = [QMessageBox.StandardButton.No]
+    def approve(*args):
+        confirmations.append(args[2])
+        return decision[0]
+    monkeypatch.setattr(QMessageBox, "question", approve)
     dialog.fetch_button.click()
     wait(dialog)
     assert dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
@@ -305,7 +364,14 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     dialog.counts[2].setValue(20)
     dialog.save_button.click()
     wait(dialog)
+    assert load_frontmatter_state(root, plan.inventory)[0] is None
+    assert '保存を取り消しました' in dialog.status.text()
+    decision[0] = QMessageBox.StandardButton.Yes
+    dialog.save_button.click()
+    wait(dialog)
     assert dialog.prepare_button.isEnabled()
+    assert '公開著者：Writer' in confirmations[-1]
+    assert ('注意：' in confirmations[-1]) == (work_author != 'Writer')
     dialog.series_url.setText("https://bookwalker.jp/series/999/list/")
     assert not dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
     dialog.series_url.setText(reference().url)
@@ -324,7 +390,7 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     monkeypatch.setattr(gui, "prepare_bookwalker_volumes", prepare)
     dialog.prepare_button.click()
     wait(dialog)
-    assert captured == [(1, 15), (2, 20), (3, 10)]
+    assert captured == [(1, 15), (2, 20), (3, 12)]
     assert "準備完了 1巻" in dialog.status.text() and "失敗 1巻" in dialog.status.text()
     assert "指定枚数に到達" in dialog.table.item(dialog.indexes[1], 6).text()
     dialog.reject()

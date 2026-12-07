@@ -631,11 +631,15 @@ def test_offscreen_work_completion_through_normal_batch_and_cleanup(library, mon
     finished, = Path(receipt["directory"]).iterdir()
     finished_bytes = finished.read_bytes()
 
-    final.preview_retire_button.click()
+    assert not final.cleanup_output.text()  # no folder selection is required
+    with monkeypatch.context() as patch:
+        patch.setattr(QMessageBox, 'question', lambda *_: QMessageBox.StandardButton.No)
+        final.retire_button.click()
+        wait(final)
+        assert not cleanup_history(final.completion)
+    final.retire_button.click()
     wait(final)
-    assert final.cleanup_plan and len(final.cleanup_plan.records) == 3
-    final.apply_cleanup_button.click()
-    wait(final)
+    assert len(cleanup_history(final.completion)) == 3
     final.cleanup_records.setCurrentIndex(1)
     final.preview_delete_button.click()
     wait(final)
@@ -1219,7 +1223,7 @@ def test_frontmatter_cli_prepares_a_mapped_volume_without_an_episode_zip(library
     assert "話ZIP" in review.issue
 
 
-def _frontmatter_fixture(library):
+def _frontmatter_fixture(library, *, second_merge=False):
     import io
 
     from PIL import Image
@@ -1247,9 +1251,12 @@ def _frontmatter_fixture(library):
             image.save(stream, "WEBP", lossless=True)
         body.append((f"page-{index:04d}.webp", stream.getvalue()))
     _, first, source = add(1, members=body)
-    _, _, book = add(2, kind="book", label="第4巻", members=(("page-0001.webp", b"fixture"),))
+    second = add(2, members=body)[1] if second_merge else None
+    _, _, book = add(3 if second_merge else 2, kind="book", label="第5巻" if second_merge else "第4巻",
+                     members=(("page-0001.webp", b"fixture"),))
     inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
-    mapping = MappingDraft((Boundary(first.id, 3),), last_episode=first.id)
+    boundaries = (Boundary(first.id, 3),) + ((Boundary(second.id, 4),) if second else ())
+    mapping = MappingDraft(boundaries, last_episode=second.id if second else first.id)
     plan = build_plan(inventory, mapping)
     management = root.parent / "management"
     save_draft(management, inventory, mapping, None)
@@ -1258,25 +1265,34 @@ def _frontmatter_fixture(library):
     ), None)
     prepare_volume(management, plan, 3, assets, authorization="synthetic owned images", files=files,
                    count=10, replace=False)
+    if second:
+        from screenshot_crawler.maintenance.volume_builder.frontmatter import load_frontmatter_state
+        _, token, _ = load_frontmatter_state(management, inventory)
+        update_mapping(management, plan, 4, confirm_local_mapping(
+            volume=4, source_label="Synthetic next volume", confirmation_note="manually verified",
+        ), token)
+        prepare_volume(management, plan, 4, assets, authorization="synthetic owned images", files=files,
+                       count=12, replace=False)
     args = {"catalog": catalog.path, "watchlist": watchlist, "library": root,
             "management": management, "root": root.parent / "final"}
     return plan, args, (source, book), files
 
 
-def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale(library, monkeypatch):
+@pytest.mark.parametrize('second_merge', [False, True])
+def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale(library, monkeypatch, second_merge):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from time import monotonic, sleep
 
-    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QToolButton
+    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QPushButton, QToolButton
 
     from screenshot_crawler.gui.bookwalker_frontmatter import BookWalkerPreparationDialog
-    from screenshot_crawler.gui.frontmatter import FrontmatterDialog
+    from screenshot_crawler.gui.frontmatter import FrontmatterDialog, _ImagePreviewDialog
     from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
     from screenshot_crawler.maintenance.volume_builder.frontmatter import prepare_volume
     from screenshot_crawler.maintenance.volume_builder.frontmatter_review import read_reviews
 
-    plan, args, _, files = _frontmatter_fixture(library)
+    plan, args, _, files = _frontmatter_fixture(library, second_merge=second_merge)
     app = QApplication.instance() or QApplication([])
     owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args["catalog"],
                                    watchlist_path=args["watchlist"], library_root=args["library"],
@@ -1285,8 +1301,12 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
 
     def wait(dialog):
         deadline = monotonic() + 20
-        while (dialog.worker is not None or getattr(dialog, "thumbnail_worker", None)) and monotonic() < deadline:
+        while monotonic() < deadline:
             app.processEvents()
+            if dialog.worker is None and getattr(dialog, "thumbnail_worker", None) is None:
+                app.processEvents()  # flush scheduled thumbnail work before declaring idle
+                if dialog.worker is None and getattr(dialog, "thumbnail_worker", None) is None:
+                    break
             sleep(0.01)
         app.processEvents()
         assert dialog.worker is None, dialog.status.text()
@@ -1315,19 +1335,46 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     dialog = FrontmatterDialog(owner, _Worker)
     dialog.show()
     wait(dialog)
-    assert dialog.table.rowCount() == 2
+    assert dialog.table.rowCount() == (3 if second_merge else 2)
     assert dialog.bookwalker_prepare_button.isEnabled()  # opens public mapping for local-only rows
     assert "紐付け" in dialog.bookwalker_prepare_button.toolTip()
-    assert [row.confirmed for row in dialog.rows] == [None, None]
-    dialog.reload(evaluate=True)
-    wait(dialog)
+    assert all(row.confirmed is None for row in dialog.rows)
     assert dialog.rows[0].suggestion.status == "high"
     assert dialog.rows[0].suggestion.count == 4 and dialog.rows[0].confirmed is None
     assert dialog.table.cellWidget(0, 2).findChildren(QToolButton)[3].icon().isNull() is False
+    previews = []
+    def show_comparison(preview):
+        preview.show()
+        app.processEvents()
+        assert len(preview.views) == 2
+        view = preview.views[0]
+        assert view.scene().itemsBoundingRect().width() == 220  # original pixels, not a thumbnail
+        buttons = {button.text(): button for button in preview.findChildren(QPushButton)}
+        buttons['原寸 100%'].click()
+        assert view.transform().m11() == 1
+        buttons['拡大 ＋'].click()
+        assert view.transform().m11() == pytest.approx(1.25)
+        buttons['縮小 −'].click()
+        assert view.transform().m11() == pytest.approx(1)
+        buttons['全体表示'].click()
+        preview.grab().save(str(args['management'].parent / 'zoom-preview.png'))
+        previews.append(True)
+        preview.reject()
+    with monkeypatch.context() as patch:
+        patch.setattr(_ImagePreviewDialog, 'exec', show_comparison)
+        dialog.compare_button.click()
+        wait(dialog)
+    assert previews == [True]
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
-    dialog._confirm_high()
+    if second_merge:
+        dialog._choose(4, 2)  # change only the incorrectly proposed volume
+        dialog.filter.setCurrentIndex(2)  # all high-confidence volumes are hidden
+    dialog.confirm_all_button.click()
     wait(dialog)
     assert read_reviews(args["management"], plan)[0].confirmed == 4
+    if second_merge:
+        assert read_reviews(args["management"], plan)[1].confirmed == 2
+        dialog.filter.setCurrentIndex(0)
     owner.use_frontmatter.setChecked(True)
     owner.generate_button.click()
     wait(owner)
@@ -1398,17 +1445,34 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     assert reopened.bookwalker_prepare_button.isEnabled()
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args, **_kwargs: (_args[3][0], True))
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Synthetic edition verified", True))
-    monkeypatch.setattr(QInputDialog, "getInt", lambda *_args: (10, True))
+    def default_count(*args):
+        assert args[3] == 12
+        return args[3], True
+    monkeypatch.setattr(QInputDialog, "getInt", default_count)
     reopened.bookwalker_prepare_button.click()
     wait(reopened)
     assert mapped == [(3, product_id)]
-    assert prepared == [(args["management"], 3, 10, args["catalog"])]
+    assert prepared == [(args["management"], 3, 12, args["catalog"])]
     assert "7 枚" in reopened.status.text() and "提供終了" in reopened.status.text()
-    reopened.table.selectRow(1)
+    reopened.table.selectRow(len(reopened.visible) - 1)
     assert not reopened.bookwalker_prepare_button.isEnabled()  # existing volume copy
     assert "既存巻ZIP" in reopened.bookwalker_prepare_button.toolTip()
     reopened.reject()
     owner.reject()
+
+
+def test_frontmatter_bulk_confirmation_does_not_partially_save_when_last_volume_changes(library):
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (
+        confirm_reviews,
+        read_reviews,
+    )
+
+    plan, args, _, files = _frontmatter_fixture(library, second_merge=True)
+    preview = read_reviews(args['management'], plan, evaluate=True)
+    preview[1].pages[0].write_bytes(files[-1].read_bytes())
+    with pytest.raises(FinalizationStale):
+        confirm_reviews(args['management'], plan, preview, {3: 4, 4: 2})
+    assert read_reviews(args['management'], plan)[0].confirmed is None
 
 
 @pytest.mark.parametrize("failure", [None, "capture", "cancel", "mapping"])
@@ -1465,7 +1529,8 @@ def test_bookwalker_frontmatter_preparation_publishes_only_valid_prefix(library,
         assert load_material(root, plan.inventory.work.work_key, 3, allow_stale=True)["generation"] == old["generation"]
     else:
         prepared = asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))
-        assert prepared["source"] == {"kind": "bookwalker_trial", "url": mapping["url"], "product_id": product_id}
+        assert prepared["source"] == {"kind": "bookwalker_trial", "url": mapping["url"],
+                                      "product_id": product_id, "capture_policy": "source-native-only-v1"}
         assert prepared["available_count"] == 3 and prepared["status"] == "limit_reached"
         assert prepared["authorization_basis"] == kwargs["authorization"]
         reused = asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))
