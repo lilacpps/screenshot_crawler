@@ -520,25 +520,32 @@ class FrontmatterDialog(QDialog):
         url = self.series_url.text().strip()
 
         def listed(reference):
-            products = reference.candidates(row.number)
+            products = reference.products
             if not products:
                 self.status.setText("対応する実巻の商品を公開一覧で確認できません。")
                 return
             labels = [f"{item.title}   ({item.external_id})" for item in products]
-            choice, ok = QInputDialog.getItem(self, f"第{row.number}巻の商品", "作品と版を確認", labels,
-                                             editable=False)
+            candidates = reference.candidates(row.number)
+            initial = products.index(candidates[0]) if len(candidates) == 1 else 0
+            choice, ok = QInputDialog.getItem(
+                self, f"実巻{row.number}の商品を手動指定",
+                "上下巻・別巻番号も選べます。作品・版と実巻の対応を確認", labels, initial, False,
+            )
             if not ok:
                 return
-            note, ok = QInputDialog.getText(self, "巻紐付けの確認", "作品・版・実巻が一致する根拠")
+            product = products[labels.index(choice)]
+            note, ok = QInputDialog.getText(
+                self, "巻紐付けの確認", f"実巻{row.number} → {product.title}\n作品・版と実巻の対応を確認した根拠",
+            )
             if not ok or not note.strip():
                 return
-            product = products[labels.index(choice)]
 
             def confirm(check, _progress):
                 plan = self._fresh_plan()
                 _, token, _ = load_frontmatter_state(self.root, plan.inventory)
                 entry = asyncio.run(select_product(plan.inventory, reference, owner.runtime_path,
-                                                   row.number, product.external_id, note))
+                                                   row.number, product.external_id, note,
+                                                   allow_volume_override=True))
                 current = self._fresh_plan()
                 if plan.inventory.layout_revision != current.inventory.layout_revision:
                     raise FinalizationStale("商品確認中に巻設定が変わりました")

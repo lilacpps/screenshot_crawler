@@ -71,7 +71,10 @@ class BookWalkerPreparationDialog(QDialog):
         self.setWindowTitle("BOOK☆WALKER 全巻の対応・巻頭素材準備")
         self.resize(1280, 660)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("公開巻を取得 → 対応を推定 → 商品を選び直して確定 → 選択巻を一括準備"))
+        layout.addWidget(QLabel(
+            "公開巻を取得 → 各実巻の商品を選んで確定 → 選択巻を一括準備\n"
+            "上下巻など番号を推定できない商品も手動で選べます（例：実巻1に上巻、実巻2に下巻）。"
+        ))
         source = QHBoxLayout()
         layout.addLayout(source)
         self.series_url = QLineEdit()
@@ -222,7 +225,7 @@ class BookWalkerPreparationDialog(QDialog):
             if not self.reference and proposal.saved and proposal.saved.get("status") == "confirmed":
                 combo.addItem(proposal.saved["title"], proposal.saved["product_id"])
             combo.setCurrentIndex(max(0, combo.findData(selected)))
-            combo.currentIndexChanged.connect(self._changed)
+            combo.currentIndexChanged.connect(lambda _index, number=number: self._product_changed(number))
             self.table.setCellWidget(index, 3, combo)
             self.combos[number] = combo
             self.initial[number] = proposal.product_id
@@ -250,6 +253,12 @@ class BookWalkerPreparationDialog(QDialog):
         return {number: (combo.currentData(), self.counts[number].value(), number in selections)
                 for number, combo in self.combos.items()}
 
+    def _product_changed(self, number):
+        if self.rendering:
+            return
+        self.table.item(self.indexes[number], 0).setCheckState(Qt.CheckState.Checked)
+        self._changed()
+
     def _changed(self, *_args):
         if self.rendering:
             return
@@ -266,7 +275,9 @@ class BookWalkerPreparationDialog(QDialog):
                 same_number = self.reference and any(product.external_id == product_id for product in self.reference.candidates(proposal.number))
                 text = "推定・変更（未確定）" if same_number else "別巻番号／版（未確定）"
             else:
-                text = {"ambiguous": "複数候補：手動選択", "missing": "保存商品が一覧にない"}.get(proposal.status, "未指定")
+                text = {"ambiguous": "複数候補：手動選択", "missing": "保存商品が一覧にない"}.get(
+                    proposal.status, "商品を手動選択" if self.reference else "未指定",
+                )
             self.table.item(self.indexes[proposal.number], 4).setText(text)
             self.table.item(self.indexes[proposal.number], 4).setToolTip(
                 "\n".join(proposal.saved.get("metadata_warnings", [])) if proposal.saved else "",

@@ -57,10 +57,25 @@ Workの同一性や取得順序が変わると古い境界は失効する。
 旧manifestは同じ入力snapshotで利用でき、現行manifestはlayout revisionを保持する。
 locatorだけの変更は内容・同一性・巻順・除外の再照合を通ったときに既存完成品を利用できる。
 `MappingDraft.output_naming`に公開作品名・著者・通常巻数・完結チェックとURL/digestを保存できる。
+公開巻の数値番号が不明・欠番・重複の場合は、保存済みの手動BOOK☆WALKER商品対応を使える。
+同じ最新のシリーズURL/digest、各巻の開始話binding、通常商品全件の一意な網羅、1から連続する実巻を必須とし、
+著者の読取後も対応を再検証する。上下巻の文字や掲載順は自動採番しない。素材の取得は不要。
+不完全・旧一覧・別シリーズ・読取中に変わった対応は使わず、全巻表で手動指定する案内を表示する。
 GUI「BOOK☆WALKERからフォルダー名を取得…」は既存公開一覧・先頭通常巻の著者読取を利用する。
 特殊版を除いた通常巻が一意な1〜N巻であること、生成対象も1〜N巻であることを確認し、
 `作品名_作者名_全NN巻(完結)`にする。完結は既定ONのチェックで省略可能、自動判定はしない。
 Windowsの名前・パス長検証は維持する。未設定の旧Workの名前と生成digest、ZIP名は維持する。
+
+2026-12-08の上下巻手動対応の変更は`gui/{frontmatter,bookwalker_frontmatter}.py`、
+`maintenance/volume_builder/output_naming.py`（`src/screenshot_crawler/`配下）、
+`tests/unit/{test_frontmatter_mapping,test_finalized_output_lifecycle,test_volume_builder}.py`。
+仕様の数値番号必須は自動取得の条件として維持し、明示承認済みの商品対応による全巻数の確認を追加した。
+`docs/SPEC.md`・`docs/ARCHITECTURE.md`・`docs/GUI_README.md`と本note・`01_bookwalker.md`を同期した。
+上記3テストと`test_frontmatter.py`・`test_frontmatter_matching.py`のUnit/Qt回帰は166 passed、skip 0。
+ログは`.tmp/gwind-final-tests.log`。変更PythonファイルのRuffとdiff checkはpass。
+全体Ruffには変更外の`mangapark/discovery.py`・`test_mangapark_policy.py`の既存DTZ001が各1件ある。
+Browser-backed Chromium/Research/full suiteは未実行。変更範囲はGUIの対応選択と終了処理の巻数確認であり、
+公開一覧DOM・reader・capture・共通Runner・Catalog schemaは変更していない。
 
 Books-finalizedから手動でバックアップへ移動した後も、旧生成記録の所有・digestを確認し、
 移動／不在を表示した一度の承認で再生成できる。前回manifestは`finalization_history/<Work digest>/`
@@ -151,8 +166,10 @@ BookWalker一覧は現行の`section.t-c-list-main`と旧tile形式に対応す�
 2026-12-07にseries 509999（隙間）で、画面が呼ぶ`read_series()`の全4巻取得・
 1〜4巻への一意な候補と公開著者の照合用読取、Discover Fullの全4商品読取を実サイト確認した。
 素材取得はこの確認では実行していない。
-全公開商品から別巻番号・版を選び直せる。選択巻の作品・版と対応を明示承認して保存し、
-著者を公開書誌で確認する。この対応付けはBOOK☆WALKERの作品名・著者を優先し、
+全公開商品から別巻番号・版を選び直せる。選択巻の作品・版と対応を明示承認して保存する。
+上下巻など数値番号のない商品も単巻GUIと全巻表で選べる。単巻GUIは全商品の選択後に確認理由を要求し、
+全巻表は商品を変更した行へ対象チェックを入れる。自動推定できない行には手動選択を案内する。
+著者は公開書誌で確認する。この対応付けはBOOK☆WALKERの作品名・著者を優先し、
 Workの未登録・不一致や公開著者未取得は保存確認で警告表示する。公開著者を確認前に取得し、
 保存時に再読取した値が確認画面から変わった場合は再確認を求める。
 `public_series_title/public_author/metadata_authority/metadata_warnings`を巻対応に保存し、

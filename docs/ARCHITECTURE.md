@@ -987,6 +987,9 @@ and execution controls retain their existing order and meaning.
 順とハッシュ、旧完成品の退避先、検証日時を保持する。
 `MappingDraft.output_naming`は公開作品名・著者・全巻数・完結チェック・書誌URL/digestを保持する。
 `volume_builder/output_naming.py`は既存BOOK☆WALKER公開一覧／著者読取を再利用し、readerは開かない。
+通常巻の数値番号が揃わない場合は、同じURL/digestの最新一覧を全件カバーする保存済みの手動商品対応を
+`current_mapping()`で開始話bindingとともに検証して利用する。実巻は1から連続、商品は重複なしを必須とし、
+著者読取後も再検証する。不足・旧一覧・別シリーズの対応から全巻数を推定しない。
 フォルダー名は`作品名_作者名_全NN巻(完結)`、完結チェックOFFでは接尾辞を省略する。
 旧巻設定の欠損fieldはNoneとして読み、旧生成計画digestも維持する。
 再生成は元出力先の不在やフォルダー名変更を明示確認で許可し、旧manifestを
@@ -1027,7 +1030,9 @@ BOOK☆WALKERの書誌および未登録・不一致警告を表示して保存�
 書誌のauthorityはBOOK☆WALKERとし、対応に`public_series_title`、`public_author`、
 `metadata_authority`、`metadata_warnings`を記録する。ローカルWork metadataの差分は
 ブロックせず、Catalog/WatchlistのWork metadataを自動変更しない。
-別巻番号への対応は明示承認と公開巻番号を記録する。既存の単巻CLIは同番号の
+単巻GUIも全公開商品を提示し、全巻表と同じ明示override経路で上下巻等を選択できる。
+全巻表での商品変更は当該行を保存対象にする。別巻番号への対応は明示承認と公開巻番号を記録し、
+番号不明は`public_volume=None`のまま保持する。既存の単巻CLIは同番号の
 候補選択を維持する。`update_mappings()` が各巻の開始入力bindingと全商品の一意性を検証し、
 全選択の対応を一つの管理JSON CASで保存する。素材世代・挿入承認は既存digestで失効する。
 一括準備は `prepare_bookwalker_volumes()` がCatalog job lockと素材準備ロックの下で直列化する。

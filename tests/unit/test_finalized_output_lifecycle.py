@@ -14,7 +14,7 @@ from screenshot_crawler.maintenance.volume_builder.planner import (
     build_plan,
 )
 from screenshot_crawler.maintenance.volume_builder.storage import load_draft, save_draft
-from tests.unit.test_frontmatter_mapping import product, reference
+from tests.unit.test_frontmatter_mapping import multi_volume, product, reference
 from tests.unit.test_volume_builder import library as volume_library
 
 library = volume_library
@@ -224,6 +224,64 @@ async def test_name_reads_public_numbered_main_volumes_only(monkeypatch, case):
     else:
         with pytest.raises(export.FinalizationError):
             await request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["normal", "incomplete", "stale", "foreign", "changed"])
+async def test_folder_count_accepts_only_complete_current_reviewed_upper_lower_mapping(
+    library, monkeypatch, case,
+):
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+        load_frontmatter_state,
+        update_mappings,
+    )
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import (
+        confirmed_product,
+    )
+
+    plan, root, args, _, _ = multi_volume(library)
+    plan = build_plan(plan.inventory, replace(plan.draft, boundaries=plan.draft.boundaries[:2]))
+    upper, lower = replace(product(1), title="Same Title 上"), replace(product(2), title="Same Title 下")
+    ref = reference(lower, upper, replace(product(9), special=True))
+    entries = {number: confirmed_product(plan.inventory, ref, number, item, "Public Writer", "Reviewed",
+                                         allow_volume_override=True)
+               for number, item in ((1, upper), (2, lower))}
+    if case == "incomplete":
+        del entries[2]
+    elif case == "stale":
+        entries[2]["series_digest"] = "old-listing"
+    elif case == "foreign":
+        entries[2]["series_url"] = "https://bookwalker.jp/series/999/list/"
+    update_mappings(root, plan, entries, load_frontmatter_state(root, plan.inventory)[1])
+    calls = []
+    async def read(*_args, **_kwargs):
+        return ref
+    async def authors(_root, _reference, selections, **_kwargs):
+        calls.append(selections)
+        if case == "changed":
+            swapped = {number: confirmed_product(plan.inventory, ref, number, item, "Public Writer", "Changed",
+                                                 allow_volume_override=True)
+                       for number, item in ((1, lower), (2, upper))}
+            update_mappings(root, plan, swapped, load_frontmatter_state(root, plan.inventory)[1])
+        return {upper.external_id: "Public Writer"}
+    monkeypatch.setattr(output_naming, "read_mapping_reference", read)
+    monkeypatch.setattr(output_naming, "read_mapping_authors", authors)
+    request = output_naming.read_output_naming(
+        root, plan, catalog=args["catalog"], watchlist=None, runtime=args["runtime"], url=ref.url,
+        check=lambda: None, progress=lambda _: None,
+    )
+    if case == "normal":
+        result = await request
+        assert result.volume_count == 2 and result.author == "Public Writer"
+        assert calls == [{1: upper.external_id}]  # Upper is not the first listing row.
+        draft = replace(plan.draft, output_naming=result)
+        save_draft(root, plan.inventory, draft, load_draft(root, plan.inventory)[2])
+        assert load_draft(root, plan.inventory)[0] == draft
+        assert "全02巻" in export.output_names(build_plan(plan.inventory, draft), root.parent / "final")[0].name
+    else:
+        with pytest.raises(export.FinalizationError, match="手動指定"):
+            await request
+        assert calls == ([{1: upper.external_id}] if case == "changed" else [])
 
 
 def test_folder_name_gui_uses_public_metadata_and_saves_checkbox(library, monkeypatch):

@@ -104,24 +104,86 @@ def test_all_volume_inference_is_number_based_and_preserves_manual_mapping(libra
 
 
 @pytest.mark.asyncio
-async def test_manual_number_override_and_atomic_swap_require_review(library, public_metadata):
+@pytest.mark.parametrize("unnumbered", [False, True])
+async def test_manual_number_override_and_atomic_swap_require_review(library, public_metadata, unnumbered):
     plan, root, args, _, _ = multi_volume(library)
+    ref = reference(replace(product(2), title="Same Title 下"),
+                    replace(product(1), title="Same Title 上")) if unnumbered else reference()
+    if unnumbered:
+        assert ref.candidates(1) == ref.candidates(2) == ()
     confirmed(plan, root, (1, 2))
     _, token, _ = load_frontmatter_state(root, plan.inventory)
     with pytest.raises(FinalizationError):
-        await reference_module.select_product(plan.inventory, reference(), args["runtime"], 1,
+        await reference_module.select_product(plan.inventory, ref, args["runtime"], 1,
                                               product(2).external_id, "reviewed")
     assert not public_metadata
     await mapping.confirm_mappings(
-        root, plan, reference(), {1: product(2).external_id, 2: product(1).external_id},
+        root, plan, ref, {1: product(2).external_id, 2: product(1).external_id},
         expected_token=token, note="Manually checked different volume numbering", **args,
     )
     state = load_frontmatter_state(root, plan.inventory)[0]
     assert state["mappings"]["1"]["product_id"] == product(2).external_id
-    assert state["mappings"]["1"]["volume_override"] and state["mappings"]["1"]["public_volume"] == "2"
+    assert state["mappings"]["1"]["volume_override"]
+    assert state["mappings"]["1"]["public_volume"] == (None if unnumbered else "2")
     assert state["mappings"]["2"]["product_id"] == product(1).external_id
     assert public_metadata == [product(2).external_id, product(1).external_id]
-    assert mapping.propose_mappings(plan, state, reference())[0].product_id == product(2).external_id
+    assert mapping.propose_mappings(plan, state, ref)[0].product_id == product(2).external_id
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_single_volume_gui_manually_assigns_an_unnumbered_public_product(
+    library, public_metadata, monkeypatch, approve,
+):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QInputDialog
+
+    from screenshot_crawler.gui import frontmatter as gui
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
+
+    plan, root, args, watchlist, library_root = multi_volume(library)
+    ref = reference(replace(product(2), title="Same Title 下"),
+                    replace(product(1), title="Same Title 上"))
+    async def read(*_args, **_kwargs):
+        return ref
+    monkeypatch.setattr(gui, "read_series", read)
+    choices = []
+    def choose(_parent, _title, _label, items, *_args, **_kwargs):
+        choices.extend(items)
+        return items[1], True
+    monkeypatch.setattr(QInputDialog, "getItem", choose)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("Reviewed upper volume", approve))
+    app = QApplication.instance() or QApplication([])
+    owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args["catalog"],
+                                   watchlist_path=watchlist, library_root=library_root,
+                                   management_root=root, runtime_path=args["runtime"])
+    def wait(dialog):
+        deadline = monotonic() + 20
+        while (dialog.worker is not None or getattr(dialog, "thumbnail_worker", None) is not None) and monotonic() < deadline:
+            app.processEvents()
+            sleep(.01)
+        app.processEvents()
+        assert dialog.worker is None, dialog.status.text()
+    wait(owner)
+    dialog = gui.FrontmatterDialog(owner, _Worker)
+    wait(dialog)
+    dialog.table.selectRow(0)
+    dialog._map_public()
+    wait(dialog)
+    assert len(choices) == 2 and "上" in choices[1]
+    state = load_frontmatter_state(root, plan.inventory)[0]
+    if approve:
+        saved = state["mappings"]["1"]
+        assert saved["product_id"] == product(1).external_id
+        assert saved["title"] == "Same Title 上"
+        assert saved["volume_override"] and saved["public_volume"] is None
+        assert public_metadata == [product(1).external_id]
+    else:
+        assert state is None and not public_metadata
+    dialog.reject()
+    owner.reject()
 
 
 @pytest.mark.asyncio
@@ -312,7 +374,8 @@ async def test_bulk_preflight_rejects_invalid_selection_before_capture(library, 
 
 
 @pytest.mark.parametrize('work_author', ['Writer', None, 'Different Writer'])
-def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library, public_metadata, monkeypatch, work_author):
+@pytest.mark.parametrize('unnumbered', [False, True])
+def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library, public_metadata, monkeypatch, work_author, unnumbered):
     from time import monotonic, sleep
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
@@ -325,6 +388,8 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     catalog, _, _, work, _, _ = library
     catalog.upsert_work(WorkInput(work.work_key, work.title, work_author, work.genre))
     plan, root, args, watchlist, library_root = multi_volume(library)
+    ref = reference(*(replace(product(n), title=f"Same Title {label}")
+                      for n, label in ((3, "下"), (2, "中"), (1, "上")))) if unnumbered else reference()
     app = QApplication.instance() or QApplication([])
     owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args["catalog"],
                                    watchlist_path=watchlist, library_root=library_root,
@@ -355,7 +420,7 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     dialog._render({})
 
     async def read_reference(*_args, **_kwargs):
-        return reference()
+        return ref
 
     monkeypatch.setattr(gui, "read_mapping_reference", read_reference)
     confirmations = []
@@ -366,6 +431,11 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     monkeypatch.setattr(QMessageBox, "question", approve)
     dialog.fetch_button.click()
     wait(dialog)
+    if unnumbered:
+        assert not dialog.save_button.isEnabled()
+        assert all(combo.currentData() is None for combo in dialog.combos.values())
+        for number, combo in dialog.combos.items():
+            combo.setCurrentIndex(combo.findData(product(number).external_id))
     assert dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
     dialog.combos[2].setCurrentIndex(dialog.combos[2].findData(product(3).external_id))
     assert not dialog.save_button.isEnabled()  # duplicate until the swap is complete

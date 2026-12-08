@@ -1416,9 +1416,10 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     mapped = []
 
     async def read_series(*_args):
-        return SimpleNamespace(candidates=lambda _number: (product,))
+        return SimpleNamespace(products=(product,), candidates=lambda _number: (product,))
 
-    async def select_product(_inventory, _reference, _runtime, number, selected_id, note):
+    async def select_product(_inventory, _reference, _runtime, number, selected_id, note, *, allow_volume_override):
+        assert allow_volume_override is True
         mapped.append((number, selected_id))
         return confirm_bookwalker_mapping(
             volume=number, product_id=selected_id, url=f"https://bookwalker.jp/de{selected_id}/",
