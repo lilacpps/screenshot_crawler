@@ -1198,7 +1198,7 @@ async def test_comicdays_single_front_with_first_body_requires_tail_before_end(
     assert await adapter.detect_state(browser_page) is not PageState.END
 
 
-async def _dummy_front_full_back_page(browser_page, monkeypatch) -> ComicDaysAdapter:
+async def _dummy_front_full_back_page(browser_page, monkeypatch, *, body_first=False) -> ComicDaysAdapter:
     adapter = await _single_front_body_page(browser_page, monkeypatch)
     await browser_page.evaluate("""() => {
       const root = document.querySelector('.js-viewer-content');
@@ -1230,15 +1230,22 @@ async def _dummy_front_full_back_page(browser_page, monkeypatch) -> ComicDaysAda
       backward.onclick = () => showSpread(positions[positions.indexOf(Number(now.textContent)) - 1]);
       showSpread(1);
     }""")
+    if body_first:
+        await browser_page.evaluate("""() => {
+          document.querySelector('#front-one').innerHTML = '<canvas class="page-image js-page-image"></canvas>';
+          showSpread(1);
+        }""")
+        await _paint_sources(browser_page, "#front-one canvas")
     adapter.page_change_timeout_ms = 2_000
     return adapter
 
 
 @pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("body_first", [False, True])
 async def test_comicdays_dummy_front_full_back_preserves_body_and_reaches_end(
-    browser_page, monkeypatch, resumed,
+    browser_page, monkeypatch, resumed, body_first,
 ) -> None:
-    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch)
+    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch, body_first=body_first)
     if resumed:
         await browser_page.evaluate("""() => {
           showSpread(10);
@@ -1264,12 +1271,15 @@ async def test_comicdays_dummy_front_full_back_preserves_body_and_reaches_end(
           };
         }""")
     await adapter.initialize(browser_page)
-    assert await browser_page.evaluate("window.forwardClicks") == 1
-    for slider, area_ids in [(2, "2,3"), (4, "4,5"), (6, "6")]:
+    assert await browser_page.evaluate("window.forwardClicks") == int(not body_first)
+    steps = ([(1, "1")] if body_first else []) + [(2, "2,3"), (4, "4,5"), (6, "6")]
+    for slider, area_ids in steps:
         assert await adapter.detect_state(browser_page) is PageState.CONTENT
         identity = await adapter.get_content_identity(browser_page)
         assert identity.page_number == slider
         assert identity.page_id == area_ids
+        captures = await adapter.capture_page(browser_page)
+        assert captures is not None and len(captures) == len(area_ids.split(","))
         await adapter.go_next(browser_page)
         await adapter.wait_for_change(browser_page, identity)
     assert await adapter.detect_state(browser_page) is PageState.AD
@@ -1277,6 +1287,35 @@ async def test_comicdays_dummy_front_full_back_preserves_body_and_reaches_end(
     await adapter.wait_for_change(browser_page, identity)
     assert await adapter.detect_state(browser_page) is PageState.END
     assert await browser_page.evaluate("[window.forwardClicks, window.frontLinkClicks]") == [5, 0]
+
+
+@pytest.mark.parametrize("startup", ["delayed", "missing", "skip"])
+async def test_comicdays_dummy_body_first_waits_for_first_canvas_and_rejects_skips(
+    browser_page, monkeypatch, startup,
+) -> None:
+    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch, body_first=True)
+    if startup != "skip":
+        await browser_page.evaluate("""delayed => {
+          const canvas = document.querySelector('#front-one canvas');
+          canvas.remove();
+          if (delayed) setTimeout(() => document.querySelector('#front-one').append(canvas), 150);
+        }""", startup == "delayed")
+    adapter.page_change_timeout_ms = 800 if startup == "delayed" else 250
+    if startup == "missing":
+        with pytest.raises(PageChangeTimeoutError):
+            await adapter.initialize(browser_page)
+    else:
+        await adapter.initialize(browser_page)
+        assert (await adapter.get_content_identity(browser_page)).page_id == "1"
+    assert await browser_page.evaluate("window.forwardClicks") == 0
+    if startup == "skip":
+        identity = await adapter.get_content_identity(browser_page)
+        await browser_page.evaluate("""() => {
+          document.querySelector('.js-slide-forward').onclick = () => showSpread(4);
+        }""")
+        await adapter.go_next(browser_page)
+        with pytest.raises(PageChangeTimeoutError, match="skipped a spread"):
+            await adapter.wait_for_change(browser_page, identity)
 
 
 @pytest.mark.parametrize("mutation", [
@@ -1288,10 +1327,11 @@ async def test_comicdays_dummy_front_full_back_preserves_body_and_reaches_end(
     "document.querySelector('#body-one').style.left = '320px'",
     "document.querySelector('.js-viewer-slider-pagenum-last').textContent = '9'",
 ])
+@pytest.mark.parametrize("body_first", [False, True])
 async def test_comicdays_dummy_front_full_back_rejects_malformed_layout(
-    browser_page, monkeypatch, mutation,
+    browser_page, monkeypatch, mutation, body_first,
 ) -> None:
-    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch)
+    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch, body_first=body_first)
     await browser_page.evaluate(mutation)
     adapter.page_change_timeout_ms = 350
     with pytest.raises(PageChangeTimeoutError):
@@ -1299,8 +1339,9 @@ async def test_comicdays_dummy_front_full_back_rejects_malformed_layout(
     assert await browser_page.evaluate("[window.forwardClicks, window.frontLinkClicks]") == [0, 0]
 
 
-async def test_comicdays_dummy_front_full_back_rejects_skipped_tail(browser_page, monkeypatch) -> None:
-    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch)
+@pytest.mark.parametrize("body_first", [False, True])
+async def test_comicdays_dummy_front_full_back_rejects_skipped_tail(browser_page, monkeypatch, body_first) -> None:
+    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch, body_first=body_first)
     await adapter.initialize(browser_page)
     await browser_page.evaluate("""() => {
       showSpread(6);

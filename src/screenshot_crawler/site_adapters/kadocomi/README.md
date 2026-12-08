@@ -692,6 +692,20 @@ PR n=2 と同居する末尾の本文1ページ、空の PR n=1/n=2、
 空の main END ペアが続く。全本文を保存後、各PR専用スライドの安定を確認して1回ずつ進み、
 空の main END ペアで終了する。5件の実サイト検証結果は [カドコミの実装ノート](../../../../note/12_kadocomi.md) に記録した。
 
+## Paired body followed by two empty PR pairs (2026-12-08)
+
+`paired_first_two_pr_pairs` recognizes the saved diagnostic layout of
+`KC_002676_S:KC_0026760012000011_E`: two wrapped body pairs, two empty PR
+n=1/n=2 slides, an empty paired main END and one secondary-END recommendation
+(`[2,2,0,0,0,0]`). It uses the existing two-bridge sequence: capture all four
+ordered native body WebPs, settle each PR slide and send one guarded ArrowLeft
+to the exact next slide. Completion is at the main END; the recommendation is
+not captured. Marker number, owner, geometry, source/pixel and async-change
+checks remain required. No beginning role or extra content is accepted.
+The CLI/access/output contracts are unchanged. Saved real-site diagnostics
+and synthetic Chromium tests provide evidence; a new live crawl is pending
+while another Batch owns the shared browser. See `note/12_kadocomi.md`.
+
 ## Operational validation
 
 Use only a dedicated Watchlist and Catalog beneath ignored `work/kadocomi/`; never point at the normal user Catalog/output. Real-site browser access uses the existing shared Crawler Chrome through CDP and Playwright. The adapter does not launch Chrome or select a profile. Do not log in, buy, consume tickets/coins/points, access rental/purchased content, or bypass gates.

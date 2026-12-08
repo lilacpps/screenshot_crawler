@@ -1,3 +1,30 @@
+## 本文見開きからPRペア2枚が続く構成（2026-12-08）
+
+前回Batch `6f098ffc-2391-4a2c-b2c2-868897515dca` のRun 37787
+（Item 62512 / Source 62819、ゲーセン少女と異文化交流）は、本文保存前に
+`UnknownPageStateError: reader spread shape is unsupported` で停止した。
+対象は `KC_002676_S:KC_0026760012000011_E`。
+保存DOMで本文見開き2枚、空のPR n=1/2が2枚、空のmain END n=1/2、
+番号なしsecondary ENDの推薦が確認できる（本文数 `[2,2,0,0,0,0]`）。
+現在進行中の別Batchでも同じ構成で停止していた。
+
+現行の `paired_first_two_pr_pairs` は既存のdirect-first版と同じPR列を使い、
+冒頭から本文がすべて見開きであることを検証する。beginning roleは認めない。
+本文を右→左の順に4ページ保存後、各PR専用スライドの安定を確認して
+通常ArrowLeftを1回ずつ送り、直後のmain ENDで完了する。推薦は保存しない。
+マーカーの番号・所有・geometry、本文枠の数・順序、native Blob/WebPと全画素の証拠、
+非同期変化と送り先の検証は維持する。不正なPR、余分な本文、停止した送りはfail-closed。
+
+CLI・設定・出力は既存のdirect crawl / BatchとWebP ZIPを使用し、Catalog schemaやCoreは変更しない。
+新構成のRunner/ZIP/Batch完了と不正構造・停止のChromium targeted testsは9 passed、skip 0。
+Adapter/native capture/policy Unitは28 passed、skip 0（`.tmp/batch-fix-kadocomi-unit.log`）。
+two-PR-pair構成と既存PR-pair bridgeのChromium回帰は98 passed、skip 0。
+結果は `.tmp/batch-fix-kadocomi-final-affected.log`。変更PythonのRuffとdiff checkはpass。
+最初に広く選択したbrowser suiteは中断し、変更契約に対応する上記範囲を完走した。
+Research/full suiteはsite-localなreader構成の修正のため未実行。
+構造は実サイト保存DOMに基づくが、変更後の実サイト取得は未確認。
+別Batchが共有Chromeを使用しているため、実サイトprobeと運用Catalogの再実行は行っていない。
+
 ## 1・2ページの告知と第2話（後編）の終了判定（2026-12-06）
 
 通常Batch `bb08d59fb299402f8ef9033c9aedd853` は113件完了、7件は既に完了済み、

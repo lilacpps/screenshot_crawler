@@ -79,6 +79,7 @@ _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT = "direct_first_pr_pair_recommendati
 _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT = "direct_first_pr_pair_bridge"
 _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT = "paired_first_pr_pair_bridge"
 _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT = "direct_first_two_pr_pairs"
+_PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT = "paired_first_two_pr_pairs"
 _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "direct_first_final_pr_two_bridges"
 _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "paired_first_final_pr_two_bridges"
 _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT = "content_first_pr_pair_end_bridge"
@@ -118,7 +119,7 @@ _SINGLE_PR_BRIDGE_LAYOUTS = {
 _TWO_PR_BRIDGE_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT,
     _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT,
-    _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
+    _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT,
     *_TWO_BRIDGE_FINAL_PR_LAYOUTS,
 }
 _PR_SEQUENCE_LAYOUTS = {
@@ -1296,13 +1297,19 @@ class KadocomiAdapter(SiteAdapter):
                 ("2", end_index - 3), ("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1),
             ]
         elif (
-            len(pr_markers) == 4 and direct_first
+            len(pr_markers) == 4
+            and (direct_first or (
+                isinstance(first_slots_for_profile, list) and len(first_slots_for_profile) == 2
+            ))
             and marker_count == 2 and marker_numbers == ["1", "2"]
             and marker_indexes[0] == marker_indexes[1] >= 3
             and len(rows) == marker_indexes[0] + 2
         ):
             # Both PR pairs are empty, including when the first canvas is the entire body.
-            layout = _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT
+            layout = (
+                _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT if direct_first
+                else _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT
+            )
             end_index = marker_indexes[0]
             expected_main_markers = [("1", end_index), ("2", end_index)]
             expected_secondary_indexes = [end_index + 1]
@@ -2249,7 +2256,7 @@ class KadocomiAdapter(SiteAdapter):
             _PAIRED_FIRST_FINAL_PR_LAYOUT,
             _DIRECT_FIRST_FINAL_PR_LAYOUT,
             *_NO_PR_PAIRED_LAYOUTS, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
-            _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT,
+            _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT,
         }:
             return indexes == [end_index, end_index] and numbers == ["1", "2"]
         return (

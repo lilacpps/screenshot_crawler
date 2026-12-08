@@ -1,3 +1,33 @@
+## 空の先頭枠から本文が始まる構成（2026-12-08）
+
+前回の通常Batch `6f098ffc-2391-4a2c-b2c2-868897515dca`（14:43〜17:56 JST）は、
+スキップとローファー Item/Source 21986・21987 の初期化でタイムアウトした。
+各2回の試行（Run 37702〜37705）は本文0枚のまま失敗している。
+保存DOMでは、空のdummy area 0、本文area 1〜14、full back 15、half back 16、
+ad 17、Colophon 18で、`sliderNow=1 / sliderLast=18`。front-linkは存在しない。
+従来の判定はこの構成を `unknown_body_layout` として待ち続けていた。
+
+現行の `dummy-body-full-back` は、空dummy、偶数個の連続した本文枠、
+full/half back・ad・Colophonの順とresource数、偶数の最終sliderとarea数の整合を必須とする。
+本文開始位置はcanvasのmount状態ではなくarea 1で固定する。
+初期化はslider 1の本文1ページがrender-readyになるまで待ち、forwardを押さない。
+最初の送りは1→2、その後は2ずつ進む。最後の本文はfull backと同居し、
+half back/ad（last-2）の安定を確認してからColophon単独（last）でENDとなる。
+欠けたcanvas、曖昧な構造、余分な表示、飛ばしたspreadは既存の上限内で停止する。
+native sourceの証拠、PNG/JPEGの選択、captureの安定性とaccess判定は維持する。
+
+設定・CLIは従来の `crawl --site comicdays --access-strategy direct` と通常Batchを使用する。
+出力は既存manifestとZIP。新しいflagやCatalog変更はない。
+外部通信を遮断したローカルChromiumで、両話の保存DOMをproduction hookへ渡し、
+`dummy-body-full-back`・slider 1/18・本文選択 `[1]` を確認した。
+構造だけの確認結果は `.tmp/batch-fix-saved-dom.json`。新構成と既存版の描画待ち・巻き戻し・
+capture・末尾・不正構造・skip停止のChromium targeted testsは23 passed、skip 0。
+Adapter browser Integration全件とBatch/native capture/live access Unitは265 passed、skip 0。
+結果は `.tmp/batch-fix-comicdays-final.log`。変更PythonのRuffとdiff checkはpass。
+Research/full suiteはsite-localなreader構成の修正のため未実行。
+構造の根拠は上記Runの保存済み実サイトDOM。変更後の実サイトでのページ遷移と全話取得は未確認。
+別の通常Batchが共有Chromeを使用中のため、実サイトprobeと運用Catalogの再実行は行っていない。
+
 ## Dummy and one front link with a full/half back-link tail (2026-11-26)
 
 Item/source 22000 (`3269754496662918445`, スキップとローファー

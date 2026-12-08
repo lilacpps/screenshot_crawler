@@ -51,6 +51,7 @@ SITE_SUFFIX = "\uFF5C\u30AB\u30C9\u30B3\u30DF (\u30B3\u30DF\u30C3\u30AF\u30A6\u3
 RIFF = b"RIFF"
 DECEMBER_SHORT_AND_PR_LAYOUTS = {
     "direct_first_two_pr_pairs": (1, 3, (1, 2)),
+    "paired_first_two_pr_pairs": (4, 4, (2, 3)),
     "direct_first_final_pr_two_bridges": (6, 6, (3, 4, 5)),
     "paired_first_final_pr_two_bridges": (5, 5, (2, 3, 4)),
     "paired_first_final_pr_two_bridges_with_recommendation": (5, 5, (2, 3, 4)),
@@ -168,7 +169,7 @@ def _reader_html(
         "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
     }
     two_pr_bridges = reader_layout in {
-        "direct_first_two_pr_pairs", "direct_first_final_pr_two_bridges",
+        "direct_first_two_pr_pairs", "paired_first_two_pr_pairs", "direct_first_final_pr_two_bridges",
         "paired_first_final_pr_two_bridges", "paired_first_final_pr_two_bridges_with_recommendation",
     }
     if reader_layout == "content_first_end_final_pr":
@@ -202,7 +203,7 @@ def _reader_html(
             pages[-1]["end_numbers"] = ["1"]
     elif two_pr_bridges:
         direct = reader_layout.startswith("direct_first_")
-        final_pr = reader_layout != "direct_first_two_pr_pairs"
+        final_pr = reader_layout not in {"direct_first_two_pr_pairs", "paired_first_two_pr_pairs"}
         pages = [{"images": [0]}] if direct else []
         pages.extend(
             {"images": [i, i + 1]} for i in range(int(direct), len(images) - int(final_pr), 2)
@@ -2617,6 +2618,9 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
         )],
         "sequence_direct_first_two_pr_pairs_wrong_number",
         "sequence_direct_first_two_pr_pairs_second_none",
+        *[f"sequence_paired_first_two_pr_pairs_{fault}" for fault in (
+            "wrong_number", "content_at_recommendation", "first_none", "second_none",
+        )],
         "sequence_direct_first_single_page_double_end_entry_skip",
         "sequence_direct_first_final_pr_two_bridges_second_skip",
         "sequence_paired_first_final_pr_two_bridges_with_recommendation_content_at_recommendation",
