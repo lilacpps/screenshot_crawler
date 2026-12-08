@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from screenshot_crawler.catalog.job_lock import CatalogJobLock
 from screenshot_crawler.catalog.service import CatalogService
-from screenshot_crawler.core.packaging import archive_stem
+from screenshot_crawler.core.packaging import archive_stem, safe_component
 from screenshot_crawler.maintenance.work_deletion_gate import (
     assert_work_deletion_gate_clear,
     work_deletion_admission_lock,
@@ -32,7 +32,7 @@ from .inventory import (
     read_inventory,
 )
 from .packaging import archive_hash, inspect_volume, write_verified_volume
-from .planner import VolumePlan, build_plan, row_label
+from .planner import VolumePlan, build_plan, row_label, valid_volume
 from .storage import input_identity, load_draft, load_reference, read_json, work_file, write_json
 
 
@@ -99,7 +99,20 @@ def output_names(plan: VolumePlan, root: Path) -> tuple[Path, tuple[str, ...]]:
         raise FinalizationError("完成品のフォルダ名またはZIP名がWindowsで使えません")
     if len(set(map(_key, names))) != len(names):
         raise FinalizationError("完成品のZIP名が衝突します")
-    destination = root / genre / title
+    folder = title
+    naming = plan.draft.output_naming
+    if naming is not None:
+        if (not valid_volume(naming.volume_count)
+                or type(naming.completed) is not bool or not naming.title.strip() or not naming.author.strip()):
+            raise FinalizationError("作品フォルダー名の書誌を確認してください")
+        if [volume.number for volume in plan.volumes] != list(range(1, naming.volume_count + 1)):
+            raise FinalizationError("BOOK☆WALKERの全巻数と生成対象の巻が一致しません")
+        folder = (f"{safe_component(naming.title, fallback='作品名不明')}_"
+                  f"{safe_component(naming.author, fallback='著者不明')}_"
+                  f"全{naming.volume_count:02d}巻" + ("(完結)" if naming.completed else ""))
+        if not _safe_name(folder):
+            raise FinalizationError("作品フォルダー名がWindowsで使えません")
+    destination = root / genre / folder
     for name in names:
         _check_length(destination / name)
     return destination, names
@@ -191,6 +204,9 @@ def _recover(path: Path, manifest: Path, root: Path, journal: dict) -> Path:
     destination = checked_path(Path(journal["output"]))
     if not destination.is_relative_to(root) or len(destination.relative_to(root).parts) != 2:
         raise FinalizationError("復旧記録と現在の出力先が一致しません")
+    old_output = checked_path(Path(journal.get("old_output", journal["output"])))
+    if not old_output.is_relative_to(root) or len(old_output.relative_to(root).parts) != 2:
+        raise FinalizationError("旧完成品の復旧先と出力ルートが一致しません")
     stage, backup = _operation_paths(destination, journal["operation"])
     stage_id, old_id = journal["stage_id"], journal["old_id"]
     names = set(journal["names"])
@@ -210,12 +226,12 @@ def _recover(path: Path, manifest: Path, root: Path, journal: dict) -> Path:
             _rename(destination, stage)
             published_id = None
         if backup_id is not None:
-            if (backup_id != old_id or published_id is not None
+            if (backup_id != old_id or _directory_id(old_output) is not None
                     or _fingerprint_directory(backup, set(journal["old_hashes"]), _no_op)
                     != journal["old_hashes"]):
                 raise FinalizationError("退避した完成品の所有を確認できません")
-            _rename(backup, destination)
-        elif old_id is not None and published_id != old_id:
+            _rename(backup, old_output)
+        elif old_id is not None and _directory_id(old_output) != old_id:
             raise FinalizationError("復旧すべき旧完成品がありません")
         elif old_id is None and published_id is not None:
             # The destination was created by another writer before publication.
@@ -247,6 +263,7 @@ def apply_export(
     approved: VolumePlan, *, catalog: Path, watchlist: Path, library: Path, management: Path,
     root: Path, replace_existing: bool = False, cancelled: Callable[[], bool] = lambda: False,
     progress: Callable[[str], None] = _no_op,
+    expected_generation: str | None = None,
 ) -> ExportResult:
     def check() -> None:
         if cancelled():
@@ -280,6 +297,7 @@ def apply_export(
                 plan, output, destination, names, pending, manifest, owner, replace_existing,
                 check, progress, lambda: read_inventory(catalog, watchlist, library, work_key, check=check),
                 records,
+                expected_generation,
             )
 
 
@@ -310,17 +328,36 @@ def generation_plan_digest(record: dict) -> str:
 
 def _publish(
     plan, root, destination, names, pending, manifest, owner, replace_existing, check, progress,
-    reread, records,
+    reread, records, expected_generation=None,
 ):
     _reject_alias(destination.parent)
     _reject_alias(destination)
-    old_id = _directory_id(destination)
     previous = read_json(manifest)
+    if expected_generation is not None and (not previous or previous.get("operation") != expected_generation):
+        raise FinalizationStale("確認後に完成品の生成記録が変わりました。再確認してください")
+    old_output = destination
+    if previous is not None:
+        try:
+            valid = (previous.get("verified") is True and previous.get("work") == owner
+                     and UUID(previous["operation"]).hex == previous["operation"]
+                     and generation_plan_digest(previous) == previous["plan_digest"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            valid = False
+        if not valid:
+            raise FinalizationError("このWorkの生成記録の所有または計画digestを確認できません")
+        old_output = checked_path(Path(previous["output"]))
+        if not old_output.is_relative_to(root) or len(old_output.relative_to(root).parts) != 2:
+            raise FinalizationError("このWorkの生成記録は別の出力先に属します")
+        if old_output != destination and _directory_id(destination) is not None:
+            raise FinalizationError("新しい作品フォルダー名の出力先が既に存在します")
+    old_id = _directory_id(old_output)
     binding = {"work": owner, "output": str(destination)}
     mapping = asdict(plan.draft)
     if not plan.draft.separate_sources:
         # Preserve the digest of plans saved before named supplements were tracked.
         mapping.pop("separate_sources")
+    if plan.draft.output_naming is None:
+        mapping.pop("output_naming")  # Keep legacy generation digests stable.
     materials = frontmatter_evidence(plan)
     plan_record = {**binding, "input_revision": plan.inventory.revision, "mapping": mapping,
                    "layout_revision": plan.inventory.layout_revision}
@@ -329,20 +366,22 @@ def _publish(
     legacy_digest = generation_plan_digest({key: val for key, val in plan_record.items() if key != "layout_revision"})
     plan_digest = generation_plan_digest(plan_record)
     old_hashes = {}
-    if previous is not None and any(previous.get(key) != value for key, value in binding.items()):
-        raise FinalizationError("このWorkの生成記録は別の完成品または出力先に属します")
     if old_id is not None:
-        if previous is None or previous.get("directory_id") != old_id:
+        if previous is None:
             raise FinalizationError("既存フォルダの所有を証明できません。出力先を確認してください")
         recorded = {record["file"]: record["sha256"] for record in previous["volumes"]}
-        old_hashes = _fingerprint_directory(destination, set(recorded), check)
+        old_hashes = _fingerprint_directory(old_output, set(recorded), check)
+        if recorded != old_hashes:
+            raise FinalizationError("既存完成品のSHA-256が生成記録と一致しません")
         previous_digest = plan_digest if "layout_revision" in previous else legacy_digest
-        if previous.get("plan_digest") == previous_digest and recorded == old_hashes:
+        if (previous.get("plan_digest") == previous_digest and previous.get("directory_id") == old_id
+                and old_output == destination):
             return ExportResult(destination, manifest, "already_generated")
         if not replace_existing:
             raise FinalizationError("既存品の再生成を承認してください")
     elif previous is not None:
-        raise FinalizationError("生成記録が示す完成品がありません。移動先を確認してください")
+        if not replace_existing:
+            raise FinalizationError("前回の完成品は移動済みまたは不在です。記録を保持して再生成する承認が必要です")
 
     required = 0
     selected = {row.number: row for row in (plan.frontmatter or ())}
@@ -362,9 +401,17 @@ def _publish(
         _check_length(stage / name)
         _check_length(backup / name)
     checked_path(destination.parent).mkdir(parents=True, exist_ok=True)
+    if previous is not None:
+        history = records / "finalization_history" / manifest.stem / f"{previous['operation']}.json"
+        stored = read_json(history)
+        if stored is not None and stored != previous:
+            raise FinalizationError("旧生成記録の履歴が一致しません")
+        if stored is None:
+            write_json(history, previous)
     journal = {
         "schema_version": 1, **binding, "operation": operation, "names": list(names),
         "stage_id": None, "old_id": old_id, "old_hashes": old_hashes, "new_hashes": {},
+        "old_output": str(old_output),
     }
     write_json(pending, journal)
     try:
@@ -390,14 +437,14 @@ def _publish(
         journal["new_hashes"] = {record["file"]: record["sha256"] for record in volumes}
         write_json(pending, journal)
         if old_id is not None and (
-            _directory_id(destination) != old_id
-            or _fingerprint_directory(destination, set(old_hashes), check) != old_hashes
+            _directory_id(old_output) != old_id
+            or _fingerprint_directory(old_output, set(old_hashes), check) != old_hashes
         ):
             raise FinalizationError("生成中に既存の完成品が変わりました")
         check()
         progress("検証済みの完成品を公開中…")
         if old_id is not None:
-            _rename(destination, backup)
+            _rename(old_output, backup)
         _rename(stage, destination)
         write_json(manifest, {
             "schema_version": 1, **plan_record, "operation": operation, "plan_digest": plan_digest,

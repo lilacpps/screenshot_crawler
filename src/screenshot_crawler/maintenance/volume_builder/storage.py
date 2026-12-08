@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 from screenshot_crawler.catalog.job_lock import CatalogJobLock
 
 from .inventory import FinalizationError, InputInventory, checked_path, digest, file_state
-from .planner import Boundary, Classification, MappingDraft, valid_volume
+from .planner import Boundary, Classification, MappingDraft, OutputNaming, valid_volume
 from .reference_sources import SITE_LABELS
 
 
@@ -86,6 +86,7 @@ def parse_draft(raw: dict) -> MappingDraft:
         tuple(raw.get("unresolved_volumes", ())),
         raw.get("reference_evidence"),
         tuple(raw.get("separate_sources", ())),
+        OutputNaming(**raw["output_naming"]) if raw.get("output_naming") is not None else None,
     )
     ids = [entry.source_id for entry in (*draft.boundaries, *draft.classifications)]
     ids.extend(draft.excluded)
@@ -107,6 +108,13 @@ def parse_draft(raw: dict) -> MappingDraft:
         for entry in draft.classifications
     ):
         raise ValueError("invalid classification")
+    naming = draft.output_naming
+    if naming is not None and (
+        not all(isinstance(value, str) and value.strip() for value in
+                (naming.title, naming.author, naming.source_url, naming.source_digest))
+        or not valid_volume(naming.volume_count) or type(naming.completed) is not bool
+    ):
+        raise ValueError("invalid output naming")
     return draft
 
 

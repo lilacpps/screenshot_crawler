@@ -1446,13 +1446,13 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args, **_kwargs: (_args[3][0], True))
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("Synthetic edition verified", True))
     def default_count(*args):
-        assert args[3] == 12
+        assert args[3] == 13
         return args[3], True
     monkeypatch.setattr(QInputDialog, "getInt", default_count)
     reopened.bookwalker_prepare_button.click()
     wait(reopened)
     assert mapped == [(3, product_id)]
-    assert prepared == [(args["management"], 3, 12, args["catalog"])]
+    assert prepared == [(args["management"], 3, 13, args["catalog"])]
     assert "7 枚" in reopened.status.text() and "提供終了" in reopened.status.text()
     reopened.table.selectRow(len(reopened.visible) - 1)
     assert not reopened.bookwalker_prepare_button.isEnabled()  # existing volume copy
@@ -1530,7 +1530,7 @@ def test_bookwalker_frontmatter_preparation_publishes_only_valid_prefix(library,
     else:
         prepared = asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))
         assert prepared["source"] == {"kind": "bookwalker_trial", "url": mapping["url"],
-                                      "product_id": product_id, "capture_policy": "source-native-only-v1"}
+                                      "product_id": product_id, "capture_policy": "source-native-full-pixel-v2"}
         assert prepared["available_count"] == 3 and prepared["status"] == "limit_reached"
         assert prepared["authorization_basis"] == kwargs["authorization"]
         reused = asyncio.run(service.prepare_bookwalker_volume(root, plan, 3, **kwargs))

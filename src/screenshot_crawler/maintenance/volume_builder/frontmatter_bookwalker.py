@@ -38,7 +38,7 @@ from .frontmatter import (
 )
 from .inventory import FinalizationCancelled, FinalizationError, FinalizationStale, checked_path
 
-SOURCE_NATIVE_CAPTURE_POLICY = "source-native-only-v1"
+SOURCE_NATIVE_CAPTURE_POLICY = "source-native-full-pixel-v2"
 
 
 class _PrefixComplete(Exception):

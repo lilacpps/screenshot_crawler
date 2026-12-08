@@ -56,6 +56,43 @@ Workの同一性や取得順序が変わると古い境界は失効する。
 未収録了承、巻設定、収録ZIPと実測SHA、完成品のページ対応を再検証する。
 旧manifestは同じ入力snapshotで利用でき、現行manifestはlayout revisionを保持する。
 locatorだけの変更は内容・同一性・巻順・除外の再照合を通ったときに既存完成品を利用できる。
+`MappingDraft.output_naming`に公開作品名・著者・通常巻数・完結チェックとURL/digestを保存できる。
+GUI「BOOK☆WALKERからフォルダー名を取得…」は既存公開一覧・先頭通常巻の著者読取を利用する。
+特殊版を除いた通常巻が一意な1〜N巻であること、生成対象も1〜N巻であることを確認し、
+`作品名_作者名_全NN巻(完結)`にする。完結は既定ONのチェックで省略可能、自動判定はしない。
+Windowsの名前・パス長検証は維持する。未設定の旧Workの名前と生成digest、ZIP名は維持する。
+
+Books-finalizedから手動でバックアップへ移動した後も、旧生成記録の所有・digestを確認し、
+移動／不在を表示した一度の承認で再生成できる。前回manifestは`finalization_history/<Work digest>/`
+の旧operation名で保存し、バックアップ先を探索・変更しない。元の場所に旧完成品がある場合は、
+ファイル一覧と全SHAが一致した現物を`.previous-<新operation>`へ退避する。
+手動復元によるdirectory IDの変更も内容完全一致＋承認で扱い、勝手に既存品として再利用しない。
+旧SHA不一致、別Work/Catalog/出力ルート、所有不明の新名称フォルダーは停止する。
+GUI確認時の旧operationをapply時に照合し、確認後の世代変更は再確認を要求する。
+名前変更のjournalは`old_output`を持ち、取消／失敗／中断復旧では旧名称と旧現物へ戻す。
+旧journalは従来のoutputを旧名称として読める。旧生成記録は履歴へ残るが、終了確定は独立操作のまま。
+原入力ZIPを別途退避していれば、再生成には入力の復元と再検証も必要である。
+
+2026-12-08に実Work「隙間」の公開書誌を読み、作品名「隙間」・著者「高妍」・全4巻を確認した。
+利用者指定の完結ONで`隙間_高妍_全04巻(完結)`を巻設定へ保存した。完成品はまだ再生成していない。
+復元された旧4ZIPは全SHAとdirectory IDが旧生成記録に一致した。
+証拠は`.tmp/finalized-naming-live-result.json`・`.tmp/finalized-restored-output-verify.json`。
+公開書誌取得は通常の共有CDP／公開GETだけで、readerの閲覧や取得権利消費は行っていない。
+この変更のproduction fileは`gui/work_finalization.py`と
+`maintenance/volume_builder/{planner,storage,export,output_naming}.py`（`src/screenshot_crawler/`配下）。
+テストは`tests/unit/test_finalized_output_lifecycle.py`を追加し、SPEC/ARCHITECTURE/DECISIONS/
+GUI_READMEとCore/BookWalker noteを同期した。
+影響範囲は`test_volume_builder.py`・`test_frontmatter_mapping.py`・`test_frontmatter_matching.py`・
+`test_frontmatter.py`・追加lifecycle・Chromiumの`test_bookwalker_frontmatter_browser.py`で173 passed。
+追加更新後のlifecycleは27 passed（重複あり、両実行ともskip 0、重複除外179ケース）。
+Ruffとdiff checkもpass。ログは`.tmp/finalized-output-affected.log`・`.tmp/finalized-lifecycle-checked.log`。
+移動、出力ルート丸ごとの移動、復元、削除、同名での再生成、旧名称から新名称への変更、旧記録履歴、
+manifest失敗・プロセス中断後のrollback、途中で無関係な新出力が現れる競合、SHA不一致、確認後の
+世代変更、生成巻不足、書誌の欠番/重複/番号不明/著者欠落、Qtでの取得・チェック保存・再起動・
+移動済み確認を検証した。巻数は固定値でなく公開実巻数を使い、1/4/12/100巻の01/04/12/100表記も検証。
+全巻数と名前の設定は書誌のsnapshotであり、更新する場合は公開情報取得ボタンで再取得する。
+今回のfull suite/Research/実際の完成品の再生成・移動は未実行。変更は終了処理内に限定し、
+Core/取得処理は変更せず、終了確定・元ZIP整理と巻頭補完を含む上記の回帰を選択した。
 終了確定の `finalization_receipts/` とCatalog namespaceのjournalは生成manifestと分ける。
 Watchlist側は `archived_work_receipts` に操作IDだけを保存し、解除で有効な関連を外す。
 
@@ -92,7 +129,7 @@ Catalog namespaceのjournalで復旧可。明示復元は退避時の有効な�
 
 巻統合で保存した話統合巻の実巻と開始話を使い、許諾済みローカル画像を
 `output/management/frontmatter/` に順序付き世代として保持する。画像の形式、容量、
-単ページ、SHA-256を確認して世代を公開する。準備の既定12枚は巻別に1〜20枚へ変更可。
+単ページ、SHA-256を確認して世代を公開する。準備の既定13枚は巻別に1〜20枚へ変更可。
 同じ素材は再利用し、先頭画像の変更は利用者が再準備を指定する。現行素材の明示削除で承認は失効する。
 
 本編先頭最大3枚と素材を比較し、256ビットpHashの全体・余白トリム・中央距離、候補差と
@@ -135,8 +172,19 @@ Workの未登録・不一致や公開著者未取得は保存確認で警告表�
 同じ巻の素材準備へ進む。公開巻の選択を取り消した場合は取得しない。
 処理中・選択なし・既存巻ZIPのコピー行では無効とし、tooltipに理由を示す。
 終了処理側の起動ボタンも、巻設定未保存・再読込必要・処理中等の無効理由をtooltipに表示する。
-`DEFAULT_MATERIAL_PAGES=12`をGUI単巻/全巻、CLI manifest省略時、素材サービスで共用する。
-保存済みの明示要求枚数は保持し、新規準備の初期値だけ12枚とする。最大20枚。
+`DEFAULT_MATERIAL_PAGES=13`をGUI単巻/全巻、CLI manifest省略時、素材サービスで共用する。
+全巻準備表の初期値は前回要求と13枚の大きい方とし、前回10枚/12枚でも13枚を表示する。
+画面内の手動編集は1〜20枚で保持する。保存済み素材の枚数や画像は初期表示では書き換えない。
+追加10枚＋本編3枚の連続一致に必要な13枚を既定とする。
+保存先は管理root配下`frontmatter/<Work keyのdigest先頭24桁>/volumes/volume-00001/generations/<世代ID>/`。
+各世代に`manifest.json`と`page-0001.jpg`等を持ち、作品直下`mapping.json`のmaterialsが現行世代を指す。
+2026-12-08の枚数修正は`maintenance/volume_builder/frontmatter.py`、`gui/bookwalker_frontmatter.py`
+（`src/screenshot_crawler/`配下）、`tests/unit/test_frontmatter_mapping.py`と`test_volume_builder.py`を変更。
+SPEC/ARCHITECTURE/DECISIONS/GUI_READMEとCore/BookWalker noteを同期した。
+`test_frontmatter_mapping.py`・`test_volume_builder.py`・`test_frontmatter.py`は121 passed、skip 0、
+変更PythonファイルRuffもpass。ログは`.tmp/frontmatter-default13-tests.log`。
+前回10/12/18枚からの初期値13/13/18枚と、画面内の手動8枚の保持をQt offscreenで検証した。
+初期値と表示だけの修正につきChromium Integration/Research/Live/full suiteは未実行。
 商品ID/URLと利用者の実行指示を素材manifestへ保持する。
 本編先頭を含む最大3枚で照合するため、追加10枚の3連続一致には素材13枚が必要。
 `frontmatter_bookwalker.py` は共有CDPの専用Page、Catalog job lockと管理ルート単位の
@@ -148,18 +196,25 @@ UNKNOWN、NEXT_CONTENTは素材準備成功にしない。アクセス停止と�
 先頭変更は既存の再承認契約に従う。通常Catalog/Watchlist/取得状態は書き換えない。
 巻頭専用Adapterはnativeモードと既存JPEG優先を維持し、JPEGが成立しない場合は検証済み
 ロスレスWebPを使う。codec検証不能ならnative PNGを保持するが、描画Canvas/screenshotへの
-fallbackは許可しない。出所に`capture_policy=source-native-only-v1`を保存し、旧policyの素材は
+fallbackは許可しない。出所に`capture_policy=source-native-full-pixel-v2`を保存し、旧policyの素材は
 再利用せず再取得する。「未準備巻を選択」は旧取得方式も対象とする。旧素材は自動変換しない。
 BookWalkerの寸法検証は正の.5を切り上げ、JS materializerと一致させる。
-2026-12-07の実試し読み再確認では表紙の複数矩形またはnative描画証拠不足でUNKNOWN停止し、
-新しい素材の保存は成立していない。これは取得成功とは扱わず、既存素材を保持する。
+巻頭専用の元JPEG候補は縮小signature選択後に原寸RGBAの全画素一致を必須とし、cache hitも
+再検証する。途中の読書位置からHomeで戻る直前に描画記録を切り替え、以前のページの矩形が
+表紙に混入することを防ぐ。ImageBitmap直接描画の見開きanchorは、存在しない中間canvasの
+明示nullと証拠欠落を区別する。Coreや通常BookWalker crawlのfallback契約は変更していない。
+2026-12-08の実試し読みでは「隙間」全4巻の先頭各12枚、計48枚を隔離取得し、すべて元JPEG
+1441×2048・全画素一致を確認した。既存素材とZIPは保持した。詳細と証拠は`01_bookwalker.md`。
+再取得は全巻準備表の「準備済みも再取得」をONにして「3. 選択巻を一括準備…」から行う。
 一括確定・手動修正・フィルタ非表示巻・再起動後復元・原寸ズーム・途中変更時の全巻無書込、
-既定12枚、フォルダ指定なし退避と取消を含む関連Unit/Qt/Chromiumは375 passed、skip 0。
+2026-12-08のBookWalker取得修正は関連Unit/Qt/Chromium 637 passed、skip 0。変更ファイルRuffもpass。
+対象と証拠・未実行範囲は`01_bookwalker.md`。今回はサイト内の限定変更のためfull suite/Researchは未実行。
+2026-12-07の既定12枚、フォルダ指定なし退避と取消を含む関連Unit/Qt/Chromiumは375 passed、skip 0。
 全体12243件の回帰は対象外サイトのブラウザ検証が長時間続くため途中停止し、完走扱いにはしない。
 初回のWindowsパス長による失敗7件は短いbasetempでの残り実行に含め、再通過した。
 変更ファイルのRuffはpass。全体Ruffは既存のmangapark DTZ001 2件が残る。
 公開書誌・人工画像とQt offscreen、人工Chromiumで検証。公開巻一覧・選択商品の
-公開著者は上記実サイトで確認済み。素材の実取得と実素材の照合精度は未検証。初期実装の検証範囲は
+公開著者と上記4巻の素材の実取得は確認済み。実素材の本文照合精度は未検証。初期実装の検証範囲は
 [巻頭補完の進捗](../runbooks/work-finalization-frontmatter/PROGRESS.md)。
 
 生成は補完OFFが既定。ONでは、保存された追加枚数と画像をロック下で再検証し、既存の作品単位

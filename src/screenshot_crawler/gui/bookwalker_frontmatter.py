@@ -202,7 +202,8 @@ class BookWalkerPreparationDialog(QDialog):
             number = proposal.number
             self.indexes[number] = index
             selected, count, checked = edits.get(number, (
-                proposal.product_id, material["requested_count"] if material else DEFAULT_MATERIAL_PAGES,
+                proposal.product_id, max(DEFAULT_MATERIAL_PAGES, material["requested_count"])
+                if material else DEFAULT_MATERIAL_PAGES,
                 proposal.product_id is not None,
             ))
             target = QTableWidgetItem()

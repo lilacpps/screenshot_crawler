@@ -119,8 +119,13 @@ async ({sourceId}) => {
 """
 
 _FULL_RESOLUTION_IMAGEBITMAP_MATCH_SCRIPT = """
-async ({encoded, mimeType, sourceId}) => {
-  const source = window.__bookwalkerNativeSourceObjects?.get(String(sourceId));
+async ({encoded, mimeType, sourceId, referenceEncoded}) => {
+  let reference = null;
+  if (referenceEncoded) {
+    const bytes = Uint8Array.from(atob(referenceEncoded), c => c.charCodeAt(0));
+    reference = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+  }
+  const source = reference || window.__bookwalkerNativeSourceObjects?.get(String(sourceId));
   if (!source || source.constructor?.name !== 'ImageBitmap') {
     return {available: false, exact: false, reason: 'ImageBitmap source unavailable'};
   }
@@ -171,6 +176,7 @@ async ({encoded, mimeType, sourceId}) => {
     };
   } finally {
     candidate?.close();
+    reference?.close();
   }
 }
 """
@@ -383,6 +389,25 @@ async def imagebitmap_pixel_exact_match(
         "exact": False,
         "reason": "browser comparison returned invalid data",
     }
+
+
+async def native_png_pixel_exact_match(
+    page: object, native_png: bytes, candidate: bytes, mime_type: str,
+) -> dict[str, object]:
+    """Compare every decoded RGBA pixel, without resizing either image."""
+
+    try:
+        result = await page.evaluate(  # type: ignore[attr-defined]
+            _FULL_RESOLUTION_IMAGEBITMAP_MATCH_SCRIPT,
+            {
+                "encoded": base64.b64encode(candidate).decode("ascii"),
+                "mimeType": mime_type,
+                "referenceEncoded": base64.b64encode(native_png).decode("ascii"),
+            },
+        )
+    except Exception:  # noqa: BLE001 - exact verification must fail closed
+        return {"available": False, "exact": False, "reason": "browser comparison failed"}
+    return result if isinstance(result, dict) else {"available": False, "exact": False}
 
 
 def candidate_capture(candidate: OriginalJpegCandidate) -> CaptureResult:

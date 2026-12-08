@@ -985,6 +985,16 @@ and execution controls retain their existing order and meaning.
 ハッシュ検証後に作品フォルダを公開する。処理途中の操作はjournalから検出・
 復旧できる。完了manifestはWork、入力IDとハッシュ、計画、明示除外、出力ページ
 順とハッシュ、旧完成品の退避先、検証日時を保持する。
+`MappingDraft.output_naming`は公開作品名・著者・全巻数・完結チェック・書誌URL/digestを保持する。
+`volume_builder/output_naming.py`は既存BOOK☆WALKER公開一覧／著者読取を再利用し、readerは開かない。
+フォルダー名は`作品名_作者名_全NN巻(完結)`、完結チェックOFFでは接尾辞を省略する。
+旧巻設定の欠損fieldはNoneとして読み、旧生成計画digestも維持する。
+再生成は元出力先の不在やフォルダー名変更を明示確認で許可し、旧manifestを
+`finalization_history/<Work digest>/<旧operation>.json`へ保持する。旧出力が存在する場合は
+ファイル一覧と全ZIPのSHAを再検証してから`.previous-<operation>`へ退避する。
+手動復元でdirectory IDが変わっていても、同じ記録先・完全一致の現物と明示承認で再生成できる。
+既存出力の変更、所有不明の新出力先、別Work/Catalog/出力ルート、確認後の世代変更は拒否する。
+journalの`old_output`で旧名称と新名称を区別し、失敗時は旧名称へ戻す。旧journalはoutputを旧名称とする。
 
 巻頭補完の素材準備・照合・承認は `maintenance/volume_builder/frontmatter*.py` が担当する。
 管理ルートの `frontmatter/` にWorkの紐付け、順序付き単ページ素材の世代、
@@ -994,12 +1004,13 @@ and execution controls retain their existing order and meaning.
 `gui/frontmatter.py`は表示時と素材準備後に自動照合し、手動指定・既存確定・候補の優先順で
 全話統合巻を一括承認する。候補不明はUIで明示し、`confirm_reviews()`の一括再検証・一度の書込を使う。
 拡大比較はWorkerで原寸PNGを用意し、`QGraphicsView`の変換とスクロールで表示する。
-通常の行サムネイルは引き続き可視範囲だけを縮小する。新規素材の既定枚数は共通定数12枚。
+通常の行サムネイルは引き続き可視範囲だけを縮小する。素材の既定枚数は共通定数13枚。
+全巻準備表は初期表示で前回要求と13枚の大きい方を使い、画面内の明示編集は保持する。
 GUIの素材準備は `frontmatter_bookwalker.py` が共有CDP接続と専用Pageを所有し、
 `site_adapters/bookwalker/frontmatter.py` の試し読み限定Adapterで既存の入口検証、
 巻き戻し、native capture proofを再利用する。素材AdapterはnativeモードとJPEG優先を維持し、
 native取得が返らない場合やCoreからfallback targetを要求された場合はUNKNOWNで止める。
-素材出所に`capture_policy=source-native-only-v1`を記録し、旧policyの素材を再利用しない。
+素材出所に`capture_policy=source-native-full-pixel-v2`を記録し、旧policyの素材を再利用しない。
 native画像の寸法検証ではJSの`Math.round()`と同じ正の半端切上げを使用する。
 専用Runnerは既存の保存確定後・ページ送り前の
 境界で指定枚数への到達を通知し、通常のENDやmax_pages例外を成功として扱わない。

@@ -57,6 +57,33 @@ JPEG_1X1 = (
 )
 
 
+@pytest.mark.parametrize("constructor", ["ImageBitmap", "HTMLCanvasElement", "HTMLImageElement", None])
+@pytest.mark.parametrize("mutation", [None, "missing_key", "source_id", "operation", "destination", "canvas_snapshot"])
+def test_batch_anchor_distinguishes_direct_bitmap_from_incomplete_canvas_proof(constructor, mutation):
+    call = {
+        "canvasId": "renderer", "traceOperationIndex": 12, "traceEpoch": 1,
+        "sourceId": "actual-object", "source": {"constructor": constructor},
+        "sourceCanvasId": None, "sourceContentVersion": None,
+        "fullSourceSnapshotId": None, "targetSnapshotId": None,
+        "targetContentVersionAfter": 7,
+        "sourceRect": {"x": 0, "y": 0, "width": 1441, "height": 2048},
+        "destination": {"x": 388, "y": 0, "width": 1041, "height": 1479},
+    }
+    selected = BookWalkerAdapter._p4b_selected_expected(call)
+    if mutation == "missing_key":
+        del selected["sourceCanvasId"]
+    elif mutation == "source_id":
+        selected["sourceId"] = "other-object"
+    elif mutation == "operation":
+        selected["operationIndex"] += 1
+    elif mutation == "destination":
+        selected["destination"] = {**selected["destination"], "x": 389}
+    elif mutation == "canvas_snapshot":
+        selected["fullSourceSnapshotId"] = "unexpected-snapshot"
+    mismatches = BookWalkerAdapter._p4b_selected_mismatches(call, selected)
+    assert bool(mismatches) is (constructor != "ImageBitmap" or mutation is not None)
+
+
 def _png_bytes(image: Image.Image, **save_kwargs: object) -> bytes:
     output = BytesIO()
     image.save(output, format="PNG", **save_kwargs)

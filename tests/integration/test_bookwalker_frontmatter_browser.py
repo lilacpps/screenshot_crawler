@@ -1,6 +1,7 @@
 """Artificial trial entry and post-commit prefix boundaries; no live content."""
 
 import asyncio
+import base64
 import io
 import json
 
@@ -23,14 +24,126 @@ from screenshot_crawler.maintenance.volume_builder.frontmatter_bookwalker import
 )
 from screenshot_crawler.maintenance.volume_builder.inventory import FinalizationCancelled
 from screenshot_crawler.site_adapters.base import SiteAdapter
+from screenshot_crawler.site_adapters.bookwalker import adapter as adapter_module
 from screenshot_crawler.site_adapters.bookwalker.access import bookwalker_access_profile
 from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerStrictEntryError
 from screenshot_crawler.site_adapters.bookwalker.frontmatter import BookWalkerFrontmatterAdapter
+from screenshot_crawler.site_adapters.bookwalker.original_capture import candidate_from_jpeg
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 PRODUCT_ID = "6de7534d-7022-481d-b2d3-05f03f384454"
 PRODUCT_URL = f"https://bookwalker.jp/de{PRODUCT_ID}/"
 VIEWER_URL = f"https://viewer.bookwalker.jp/viewer.html?cid={PRODUCT_ID}"
+
+
+@pytest.mark.parametrize("parts,armed,restored", [(1, False, False), (2, False, False),
+                                                 (2, True, False), (1, False, True)])
+async def test_trial_direct_imagebitmaps_preserve_original_jpegs(browser_page, parts, armed, restored):
+    adapter = BookWalkerFrontmatterAdapter()
+    adapter._initial_content_id = PRODUCT_ID
+    originals = []
+    for index in range(parts):
+        buffer = io.BytesIO()
+        Image.new("RGB", (600, 800), (20 + index * 70, 40, 60)).save(buffer, "JPEG")
+        jpeg = buffer.getvalue()
+        originals.append(jpeg)
+        candidate = candidate_from_jpeg(jpeg, url="https://viewer-epubs-trial.bookwalker.jp/test.jpg",
+                                        sequence=index)
+        assert candidate is not None
+        adapter._original_candidates.add(candidate)
+    await browser_page.route("**/*", lambda route: route.fulfill(body="<html><body></body></html>"))
+    await browser_page.add_init_script("window.__bookwalkerCaptureMode = 'native';")
+    await browser_page.add_init_script(adapter_module._DRAW_TRACE_SCRIPT)
+    await browser_page.goto(VIEWER_URL)
+    await browser_page.evaluate("""parts => {
+      document.body.innerHTML = `<div id="pageSliderCounter">${parts === 1 ? '1' : '3'}/53</div>
+        <div id="renderer"><div class="currentScreen">
+        <canvas width="1600" height="800" style="width:1600px;height:800px"></canvas>
+        </div></div>`;
+    }""", parts)
+    if armed:
+        await adapter._arm_native_capture(browser_page)
+    await browser_page.evaluate("""async ({images, restored}) => {
+      const canvas = document.querySelector('#renderer canvas');
+      canvas.width = 1600; canvas.height = 800;
+      const context = canvas.getContext('2d');
+      const sources = [];
+      for (const [index, encoded] of images.entries()) {
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+        const source = await createImageBitmap(new Blob([bytes], {type:'image/jpeg'}));
+        sources.push(source);
+      }
+      const draw = () => {
+        context.fillStyle = 'white'; context.fillRect(0, 0, canvas.width, canvas.height);
+        sources.forEach((source, index) =>
+          context.drawImage(source, 0, 0, 600, 800, 100 + index * 600, 0, 600, 800));
+      };
+      if (restored) {
+        document.querySelector('#pageSliderCounter').textContent = '11/53';
+        context.drawImage(sources[0], 0, 0, 600, 800, 800, 0, 600, 800);
+        window.addEventListener('keydown', event => {
+          if (event.key === 'Home') {
+            document.querySelector('#pageSliderCounter').textContent = '1/53'; draw();
+          }
+        });
+      } else draw();
+    }""", {"images": [base64.b64encode(jpeg).decode("ascii") for jpeg in originals], "restored": restored})
+    if restored:
+        await adapter._ensure_initial_page_before_capture(browser_page)
+
+    captures = await adapter.capture_page(browser_page)
+
+    # BookWalker reads the right-hand page first.
+    assert [capture.data for capture in captures] == (originals if parts == 1 else originals[::-1])
+    debug = adapter._capture_debug["bookwalker_capture"]
+    assert debug["returned_path"] == "original_jpeg"
+    assert len(debug["original_match"]["full_pixel_comparisons"]) == parts
+    assert all(proof["exact"] is True for proof in debug["original_match"]["full_pixel_comparisons"])
+    assert "batch_initial_anchor_failure" not in debug, json.dumps(debug.get("batch_initial_anchor_failure"))
+    if restored:
+        assert debug["native_selection"]["box_count"] == 1
+
+
+@pytest.mark.parametrize("failure", ["pixel", "unavailable", "cached_pixel"])
+async def test_trial_original_jpeg_requires_full_pixels_even_after_signature_match(
+    browser_page, monkeypatch, failure,
+):
+    buffer = io.BytesIO()
+    Image.new("RGB", (100, 100), (20, 40, 60)).save(buffer, "JPEG")
+    jpeg = buffer.getvalue()
+    await browser_page.goto("about:blank")
+    png_encoded = await browser_page.evaluate("""async encoded => {
+      const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], {type:'image/jpeg'}));
+      const canvas = document.createElement('canvas'); canvas.width = 100; canvas.height = 100;
+      canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close();
+      return canvas.toDataURL('image/png').split(',')[1];
+    }""", base64.b64encode(jpeg).decode("ascii"))
+    native = base64.b64decode(png_encoded)
+    adapter = BookWalkerFrontmatterAdapter()
+    candidate = candidate_from_jpeg(jpeg, url="https://viewer-epubs-trial.bookwalker.jp/test.jpg", sequence=1)
+    assert candidate is not None
+    adapter._original_candidates.add(candidate)
+    async def signature(*_args):
+        return "same-prefilter-signature"
+    monkeypatch.setattr(adapter_module, "image_signature", signature)
+    if failure == "cached_pixel":
+        assert await adapter._capture_original_jpegs(browser_page, (CaptureResult(native, 100, 100),))
+    if failure == "unavailable":
+        await browser_page.close()
+    else:
+        image = Image.open(io.BytesIO(native)).convert("RGBA")
+        pixel = image.getpixel((99, 99))
+        image.putpixel((99, 99), ((pixel[0] + 1) % 256, *pixel[1:]))
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG")
+        native = buffer.getvalue()
+
+    assert await adapter._capture_original_jpegs(browser_page, (CaptureResult(native, 100, 100),)) is None
+    proof = adapter._capture_debug["bookwalker_capture"]["original_match"]["full_pixel_comparisons"][0]
+    assert proof["exact"] is False
+    if failure != "unavailable":
+        assert proof["differing_pixel_count"] == 1
 
 
 @pytest.mark.parametrize("trial", [True, False])

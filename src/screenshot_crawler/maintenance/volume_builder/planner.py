@@ -28,6 +28,16 @@ class Classification:
 
 
 @dataclass(frozen=True, slots=True)
+class OutputNaming:
+    title: str
+    author: str
+    volume_count: int
+    completed: bool = True
+    source_url: str = ""
+    source_digest: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class MappingDraft:
     boundaries: tuple[Boundary, ...] = ()
     classifications: tuple[Classification, ...] = ()
@@ -37,6 +47,7 @@ class MappingDraft:
     unresolved_volumes: tuple[int, ...] = ()
     reference_evidence: str | None = None
     separate_sources: tuple[int, ...] = ()
+    output_naming: OutputNaming | None = None
 
 
 @dataclass(frozen=True, slots=True)

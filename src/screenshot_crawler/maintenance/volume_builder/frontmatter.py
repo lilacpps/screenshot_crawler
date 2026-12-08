@@ -38,7 +38,7 @@ from .inventory import (
 from .planner import VolumePlan, valid_volume
 from .storage import input_identity, read_json, write_json
 
-DEFAULT_MATERIAL_PAGES = 12
+DEFAULT_MATERIAL_PAGES = 13
 MAX_MATERIAL_PAGES = 20
 MAX_IMAGE_BYTES = 128 * 1024 * 1024
 MAX_IMAGE_PIXELS = 32_000_000

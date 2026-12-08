@@ -6590,7 +6590,7 @@ class BookWalkerAdapter(SiteAdapter):
                     )
                 try:
                     await asyncio.wait_for(
-                        page.keyboard.press("Home"),
+                        self._press_initial_home(page),
                         timeout=max(0.001, deadline - time.monotonic()),
                     )
                 except (PlaywrightError, PlaywrightTimeoutError, TimeoutError) as exc:
@@ -6698,6 +6698,9 @@ class BookWalkerAdapter(SiteAdapter):
         raise UnknownPageStateError(
             "BookWalker initial Home rewind did not produce a stable first page"
         )
+
+    async def _press_initial_home(self, page: Page) -> None:
+        await page.keyboard.press("Home")
 
     async def _has_viewer_shell(self, page: Page) -> bool:
         for selector in ("#viewer", "#renderer"):
@@ -8523,6 +8526,30 @@ class BookWalkerAdapter(SiteAdapter):
         }
 
     @staticmethod
+    def _p4b_selected_mismatches(
+        selected_call: dict[str, Any], selected: dict[str, Any],
+    ) -> list[str]:
+        expected = BookWalkerAdapter._p4b_selected_expected(selected_call)
+        # Immutable ImageBitmap -> renderer draws have no intermediate canvas
+        # or canvas snapshots. Null is evidence of that shape, not a missing
+        # canvas proof. Still require every anchor key and every other value.
+        nullable = set()
+        source = selected_call.get("source")
+        if (isinstance(source, dict) and source.get("constructor") == "ImageBitmap"
+                and expected["sourceCanvasId"] is None
+                and selected_call.get("sourceCanvasId") is None
+                and expected["sourceContentVersion"] is None):
+            nullable = {
+                "sourceCanvasId", "sourceContentVersion",
+                "fullSourceSnapshotId", "targetSnapshotId",
+            }
+        return [
+            field for field, value in expected.items()
+            if field not in selected or selected[field] != value
+            or (selected[field] is None and field not in nullable)
+        ]
+
+    @staticmethod
     def _p4b_exact_two_nonoverlap(selected_calls: list[dict[str, Any]]) -> bool:
         if len(selected_calls) != 2:
             return False
@@ -8609,11 +8636,7 @@ class BookWalkerAdapter(SiteAdapter):
             selected = anchor.get("selected")
             if not isinstance(selected, dict):
                 return rejected("initial batch selected tuple unavailable")
-            expected = self._p4b_selected_expected(call)
-            if any(
-                selected.get(field) is None or selected.get(field) != value
-                for field, value in expected.items()
-            ):
+            if self._p4b_selected_mismatches(call, selected):
                 return rejected("selected renderer B anchor mismatch")
             if selected.get("traceEpoch") != common.get("traceEpoch"):
                 return rejected("selected renderer epoch mismatch")
@@ -8674,10 +8697,8 @@ class BookWalkerAdapter(SiteAdapter):
                     "observed_selected": {
                         field: actual.get(field) for field in expected
                     } if isinstance(actual, dict) else None,
-                    "selected_mismatches": [
-                        field for field, value in expected.items()
-                        if actual.get(field) is None or actual.get(field) != value
-                    ] if isinstance(actual, dict) else list(expected),
+                    "selected_mismatches": self._p4b_selected_mismatches(call, actual)
+                    if isinstance(actual, dict) else list(expected),
                 })
             detail = self._safe_diagnostic_value({
                 "stage": stage,

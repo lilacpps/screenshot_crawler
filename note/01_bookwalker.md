@@ -4873,23 +4873,74 @@ GUIの準備ボタンは、未紐付けの話統合巻でも公開巻選択か�
 codec検証に失敗したnative PNGは保持できるが、描画Canvas/Locator screenshotへは切り替えない。
 `capture_page()`がNoneならUNKNOWNとし、Coreの例外処理から`get_capture_targets()`を要求されても
 UNKNOWNで止める。通常のBookWalker crawlのfallbackは変更していない。
-素材出所に`capture_policy=source-native-only-v1`を追加し、旧policy素材の黙示再利用を防ぐ。
+素材出所は`capture_policy=source-native-full-pixel-v2`とし、旧policy素材の黙示再利用を防ぐ。
 旧方式は準備表に表示し、「未準備巻を選択」に含める。画像や要求枚数の変更は既存の再承認契約を使う。
-取得枚数の新規既定12枚は`DEFAULT_MATERIAL_PAGES`から共用し、既存の要求枚数は保持する。
+取得枚数の既定13枚は`DEFAULT_MATERIAL_PAGES`から共用する。全巻準備表は前回要求と13枚の
+大きい方を初期値とし、以前の10枚/12枚には戻さない。画面内の明示編集は1〜20枚で保持する。
+既存素材は表示だけでは書き換えず、再準備の承認時に指定枚数で新世代を作成する。
+13枚の初期値修正とQt回帰（121 passed、skip 0）、保存先構造の詳細は`00_core.md`に記録する。
+この初期値修正では新たな実サイト取得はしていない。
+作品フォルダー名用の公開書誌取得は`maintenance/volume_builder/output_naming.py`に追加した。
+通常巻の一意な連続番号から全巻数、先頭通常巻の商品ページから公開著者を読み、公開作品名と
+出所URL/digestを巻設定へ保存する。特殊版は巻数に含めず、不明・欠番・重複・著者未取得は拒否する。
+完結は利用者のチェックであり公開巻数から推定しない。2026-12-08にseries 509999で
+「隙間」「高妍」「全4巻」を確認し、利用者指定の`隙間_高妍_全04巻(完結)`を保存した。
+readerは開かず、試し読み素材やCatalog/Watchlistの作品書誌は変更していない。
+出力・バックアップ移動後の再生成・検証記録は`00_core.md`を参照する。
 
 2026-12-07の旧ログでは`sourceRect.width=720.5`に対し、JS materializerは721px、Pythonの
 `round()`は720pxとなりnative画像が不一致扱いになっていた。通常nativeと再描画の検証3箇所を
 `math.floor(value + 0.5)`へそろえ、.5を含む幅・高さの回帰テストでnative WebP取得を確認した。
 描画・元画像のprovenance条件やJPEGの証明は緩和していない。
-実series 509999の第1巻で先頭3枚を隔離取得し直すlive probeも実行したが、通常viewportでは
-`cover_spread_requires_union`、縦長viewportの調査では描画矩形なしでnative取得が停止した。
-素材画像は保存成立せず、新規JPEG/WebPのlive成功は未確認。portrait化は本番採用していない。
-表紙のnative証拠を追加調査する余地があり、スクリーンショットへ戻す回避はしない。
-今回の関連Unit/Qt/Chromiumは375 passed、skip 0（BookWalker native/JPEG/元画像、素材専用経路、
+2026-12-08のseries 509999の再調査では、試し読みの表紙・本文は1441×2048のImageBitmapを
+rendererへ直接描画していた。元JPEG応答も取得でき、中間canvasを必要としなかった。
+停止要因は二つあった。一つは見開きの初期anchor照合がcanvas source用のID/version/snapshotを
+全drawに必須としていたこと。直接ImageBitmapでcanvas ID/versionがない場合だけ、それらと
+snapshotの明示nullを認める。key欠落、source ID/op/epoch/矩形/renderer stampの不一致は拒否し、
+canvas sourceの証拠不足は従来どおり拒否する。診断のmismatch判定も同じ基準にそろえる。
+もう一つは、途中の保存読書位置からHomeで戻った後も以前のdraw履歴が残り、表紙を複数矩形と
+誤判定すること。巻頭専用AdapterのHome操作直前で既存のgeometry cleanup/native armを行い、
+表紙用direct証拠収集を有効にする。通常のCID/カウンター/描画変化/安定フレーム検証と
+Home上限・deadlineは維持する。任意のfillRectをfull-clear証拠に昇格させてはいない。
+通常crawlのHome操作は同じキーボード操作のまま。portrait化やunionガードの解除はしていない。
+
+巻頭専用の元JPEG選択では既存64×64 signatureを前処理として残し、選択した全候補とnative
+source PNGをブラウザで原寸decodeし、全RGBA画素の差が0であることを追加で必須にする。
+cache hitでも再比較する。1画素差、比較不能では元JPEGとして返さず、検証済みnative経路へ進む。
+`original_match.full_pixel_comparisons`に寸法・差分数・最大差と成否を残す。
+通常Adapterの従来のsignature-only元JPEG判定はこの変更では置き換えていない。
+直接ImageBitmapのnullはその描画方式の証拠形であり、canvas lineageの欠落を許す一般例外ではない。
+
+実サイトでは共有CDPの専用Pageと通常viewportで各巻先頭12枚を直列取得し、全4巻計48枚が
+1441×2048の`original_jpeg`、全画素完全一致、`limit_reached`で成立した。
+最後の見開きによる余分な1枚は一時manifestにあっても公開対象の12枚には含めない。
+記録は1巻`.tmp/bw-trial-prefix-control-97505db352ed42ce9d2cb1cc75f689c5/result.json`と
+2〜4巻`.tmp/bw-trial-volumes-b0883570627d4837b31b2b43fa7525e3/result.json`、各capture manifest。
+初期の描画方式観測は`.tmp/bw-trial-cover-probe-aa262d4759454726a48f356cd2843eb7/observations.json`。
+Catalog/Watchlist/既存素材/巻ZIPは変更せず、取得出力は隔離した。読書位置は通常viewerが保存する。
+他作品・別viewer構造・購入済み表紙への一般化や、実素材での本文照合精度の保証はしない。
+再取得はGUI「BOOK☆WALKER 全巻の対応・巻頭素材準備」で「全巻を選択」し、
+「準備済みも再取得（先頭画像の変更を承認）」をONにして「3. 選択巻を一括準備…」を実行する。
+紐付けが保存済みなら再設定は不要。旧policyは「未準備巻を選択」でも対象になる。
+2026-12-08の変更ファイルは`site_adapters/bookwalker/{adapter,frontmatter,original_capture}.py`、
+`maintenance/volume_builder/frontmatter_bookwalker.py`（いずれも`src/screenshot_crawler/`配下）、
+`tests/unit/test_bookwalker_native_capture.py`、`tests/unit/test_volume_builder.py`、
+`tests/integration/test_bookwalker_frontmatter_browser.py`。対応READMEと`note/00_core.md`・本noteも更新した。
+関連Unit/Qt/Chromiumは637 passed、skip 0。実行対象は上記3テストと
+`test_bookwalker_adapter.py`・`test_bookwalker_native_source.py`・`test_bookwalker_original_capture.py`
+（Unit）、`test_bookwalker_original_capture_browser.py`・`test_bookwalker_adapter_browser.py`
+（Integration）。ログは`.tmp/bw-trial-affected-final.log`。変更PythonファイルのRuffとdiff checkもpass。
+人工fixtureではHome巻き戻しの同一canvas再利用、直接ImageBitmapの単ページ/見開き・arm後の取得、
+明示nullと欠落の区別、元JPEG全画素比較の1画素差・比較不能・cache hit後の差分拒否を検証した。
+Live集計と保存JPEGのmagic/寸法/SHA再検証は`.tmp/bw-trial-validation.json`（4巻48枚）。
+今回のfull suite/Research/他作品や購入済みreaderのliveは未実行。BookWalker内の限定修正につき、
+既存の厳密なcanvas proof・retained redraw・native/JPEG・初期巻き戻しを含む上記の影響範囲を選んだ。
+実素材と取得済み本文の照合、完成ZIPの再生成はこの取得検証には含めない。
+2026-12-07の関連Unit/Qt/Chromiumは375 passed、skip 0（BookWalker native/JPEG/元画像、素材専用経路、
 終了処理全体を含む）。Full suiteは対象外サイトのブラウザ検証の長時間実行のため途中停止した。
 Windowsの長いテスト保存先で発生した7件は短いbasetempで再通過した。
 接続と専用Pageは素材サービスが共有BrowserSessionで所有し、既存Chromeや他タブは閉じない。
-既定12枚（1〜20枚）の保存後に次ページへ進む前に停止し、`limit_reached` と実ENDによる
+既定13枚（1〜20枚）の保存後に次ページへ進む前に停止し、`limit_reached` と実ENDによる
 `source_exhausted` を区別する。manifestは商品ID/URL、利用者の実行指示、画像SHA/形式/順序を持つ。
 公式の保存・再利用許諾を独立確認したとの扱いにはしない。
 人工Chromium fixtureで公開一覧と選択商品のGET、reader遷移や先読みの抑止を確認した。
@@ -4900,5 +4951,5 @@ Windowsの長いテスト保存先で発生した7件は短いbasetempで再通�
 同じ対象でDiscover Fullの全4商品の読み取りも確認した。隔離結果は
 `.tmp/bw-frontmatter-listing-result.json`（公開商品ID/巻番号/著者のみ、画像なし）。
 新旧一覧の完全性・不正URL・重複拒否、作品名の未確認括弧の保持を人工Chromiumで検証した。
-strict native経路での素材取得成功と実素材の照合精度は未検証。実サイトでは上記の停止を確認した。
+strict native経路での素材取得成功は上記4巻で確認済み。実素材と取得済み本文の照合精度は未検証。
 通常crawl、取得権限、Batch、quotaの既存経路は従来どおり。

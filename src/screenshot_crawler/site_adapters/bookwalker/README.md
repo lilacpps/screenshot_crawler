@@ -5,10 +5,21 @@
 Frontmatter preparation always uses native capture, retaining the existing
 original/reconstructed JPEG priority and verified lossless WebP fallback. It
 rejects rendered-canvas and screenshot fallback. New material provenance records
-`capture_policy=source-native-only-v1`; old unproven material is not reused.
+`capture_policy=source-native-full-pixel-v2`; old material is not silently reused.
+The ordinary 64x64 signature matcher is only a prefilter in this frontmatter
+path: every original JPEG must also match the native source PNG at full RGBA
+resolution, including cached candidates. Comparison failure keeps the native
+fallback policy; it cannot authorize a JPEG. Direct ImageBitmap spreads join
+actual source/draw/renderer stamps without requiring intermediate-canvas IDs or
+snapshots that do not exist. Canvas-source proofs still require those fields.
+Before a frontmatter Home rewind, tracing is armed afresh at the navigation
+boundary, retaining the normal CID/counter/paint/stability checks. This prevents
+restored-position draws from being mistaken for part of the cover.
 Native crop dimensions use the browser materializer's positive half-up rounding.
-The 2026-12-07 trial-prefix live probe stopped safely at unsupported cover/native
-geometry; a new successful strict-native prefix is not yet verified.
+On 2026-12-08, all four volumes of series 509999 yielded twelve original JPEGs
+each (1441x2048), with full-pixel equality. Output was isolated; existing managed
+material and archives were preserved. This observation does not generalize to
+other viewer formats. See `note/01_bookwalker.md` for evidence and limitations.
 
 Discovery Full and the frontmatter reference reader support the current
 `section.t-c-list-main` containing `#js-list-main-content` and product articles,

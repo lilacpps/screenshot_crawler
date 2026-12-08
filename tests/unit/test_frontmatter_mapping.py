@@ -236,7 +236,7 @@ async def test_bulk_preparation_is_serial_and_stops_on_global_failure(library, m
     expected = ("cancelled" if failure == "cancel" else "stopped") if failure in {"access", "cancel", "unexpected", "mapping"} else "failed" if failure == "local" else "prepared"
     assert [row.status for row in results] == ["skipped", expected,
                                               "not_attempted" if expected in {"stopped", "cancelled"} else "prepared"]
-    assert calls[0] == (1, 12)
+    assert calls[0] == (1, 13)
     assert len(calls) == (1 if failure == "mapping" else 2 if expected in {"stopped", "cancelled"} else 3)
 
 
@@ -342,7 +342,17 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     dialog = gui.BookWalkerPreparationDialog(owner, _Worker)
     wait(dialog)
     assert dialog.table.rowCount() == 3 and not dialog.prepare_button.isEnabled()
-    assert [count.value() for count in dialog.counts.values()] == [12, 12, 12]
+    assert [count.value() for count in dialog.counts.values()] == [13, 13, 13]
+    records = dialog.records
+    dialog.records = tuple((proposal, {"requested_count": count, "available_count": count})
+                           for (proposal, _material), count in zip(records, (10, 12, 18), strict=True))
+    dialog._render({})
+    assert [count.value() for count in dialog.counts.values()] == [13, 13, 18]
+    dialog.counts[1].setValue(8)
+    dialog._render(dialog._edits())
+    assert dialog.counts[1].value() == 8  # Explicit edits in this dialog are retained.
+    dialog.records = records
+    dialog._render({})
 
     async def read_reference(*_args, **_kwargs):
         return reference()
@@ -390,7 +400,7 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     monkeypatch.setattr(gui, "prepare_bookwalker_volumes", prepare)
     dialog.prepare_button.click()
     wait(dialog)
-    assert captured == [(1, 15), (2, 20), (3, 12)]
+    assert captured == [(1, 15), (2, 20), (3, 13)]
     assert "準備完了 1巻" in dialog.status.text() and "失敗 1巻" in dialog.status.text()
     assert "指定枚数に到達" in dialog.table.item(dialog.indexes[1], 6).text()
     dialog.reject()

@@ -78,6 +78,7 @@ from screenshot_crawler.maintenance.volume_builder.matching import (
     reference_from_data,
     registered_reference,
 )
+from screenshot_crawler.maintenance.volume_builder.output_naming import read_output_naming
 from screenshot_crawler.maintenance.volume_builder.planner import (
     MAX_VOLUME,
     Boundary,
@@ -94,8 +95,10 @@ from screenshot_crawler.maintenance.volume_builder.reference_sources import SITE
 from screenshot_crawler.maintenance.volume_builder.storage import (
     load_draft,
     load_reference,
+    read_json,
     save_draft,
     save_reference,
+    work_file,
 )
 from screenshot_crawler.maintenance.work_completion import WorkCompletion
 from screenshot_crawler.maintenance.work_finalize import (
@@ -250,6 +253,17 @@ class WorkFinalizationDialog(QDialog):
         self.output_root = QLineEdit(str(output_root.absolute()))
         destination.addWidget(self.output_root, 1)
         self.browse_button = self._button(destination, "参照…", self._choose_output)
+        naming = QHBoxLayout()
+        body.addLayout(naming)
+        self.naming_button = self._button(naming, "BOOK☆WALKERからフォルダー名を取得…", self._fetch_output_name)
+        self.naming_completed = QCheckBox("フォルダー名に「完結」を付ける")
+        self.naming_completed.setChecked(True)
+        self.naming_completed.toggled.connect(self._toggle_output_completed)
+        naming.addWidget(self.naming_completed)
+        self.naming_preview = QLabel()
+        self.naming_preview.setTextFormat(Qt.TextFormat.PlainText)
+        self.naming_preview.setWordWrap(True)
+        naming.addWidget(self.naming_preview, 1)
         reference_controls = QHBoxLayout()
         body.insertLayout(0, reference_controls)
         self.reference_url = QLineEdit()
@@ -1323,6 +1337,8 @@ class WorkFinalizationDialog(QDialog):
         self.reload_button.setEnabled(active)
         self.output_root.setEnabled(active)
         self.browse_button.setEnabled(active)
+        self.naming_button.setEnabled(active and self.inventory is not None)
+        self.naming_completed.setEnabled(active and self.draft.output_naming is not None)
         try:
             pending = export_pending(self.management_root, self.work_key)
         except (ValueError, OSError):
@@ -1424,7 +1440,46 @@ class WorkFinalizationDialog(QDialog):
         preview.extend(f"除外　{row_label(row)} ({row.issue or '手動指定'})" for row in self.plan.omissions)
         preview.extend(self.plan.blockers)
         self.preview.setPlainText("\n".join(preview))
+        self.naming_completed.blockSignals(True)
+        self.naming_completed.setChecked(self.draft.output_naming.completed if self.draft.output_naming else True)
+        self.naming_completed.blockSignals(False)
+        try:
+            named, _ = output_names(self.plan, Path("output/Books-finalized"))
+            self.naming_preview.setText(f"作品フォルダー名：{named.name}")
+        except ValueError as exc:
+            self.naming_preview.setText(str(exc))
         self._refresh_actions()
+
+    def _toggle_output_completed(self, checked):
+        if self.draft.output_naming is not None:
+            self.draft = replace(self.draft, output_naming=replace(self.draft.output_naming, completed=checked))
+            self._render_plan()
+
+    def _fetch_output_name(self):
+        if self.busy or self.plan is None:
+            return
+        from screenshot_crawler.maintenance.volume_builder.frontmatter import load_frontmatter_state
+        state, _, _ = load_frontmatter_state(self.management_root, self.inventory)
+        urls = {entry.get("series_url") for entry in (state or {}).get("mappings", {}).values()
+                if entry.get("status") == "confirmed" and entry.get("series_url")}
+        default = self.draft.output_naming.source_url if self.draft.output_naming else (
+            next(iter(urls)) if len(urls) == 1 else ""
+        )
+        url, ok = QInputDialog.getText(self, "作品フォルダーの公開書誌", "BOOK☆WALKERのシリーズ一覧URL", text=default)
+        if not ok:
+            return
+        plan = self.plan
+        check = self._cancellable_check()
+        def read(progress):
+            return asyncio.run(read_output_naming(
+                self.management_root, plan, catalog=self.catalog_path, watchlist=self.watchlist_path,
+                runtime=self.runtime_path, url=url.strip(), check=check, progress=progress,
+            ))
+        def loaded(naming):
+            self.draft = replace(self.draft, output_naming=replace(naming, completed=self.naming_completed.isChecked()))
+            self._render_plan()
+            self.status.setText("BOOK☆WALKERの作品名・著者・巻数を反映しました。「巻設定を保存」で保存できます。")
+        self._start(read, loaded, "BOOK☆WALKERの公開書誌を取得中…")
 
     def _save(self):
         inventory, draft, token = self.inventory, self.draft, self.token
@@ -1633,6 +1688,7 @@ class WorkFinalizationDialog(QDialog):
             args = self._export_args()
             destination, _ = output_names(plan, args["root"])
             exists = destination.exists()
+            previous = read_json(work_file(self.management_root, "finalization", self.work_key))
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
@@ -1644,6 +1700,13 @@ class WorkFinalizationDialog(QDialog):
             text += f"\nプレビューで確認した {len(plan.omissions)} 件を除外します。"
         if exists:
             text += "\n同一の完成品は再利用し、変更がある場合は現在の完成品を退避します。"
+        elif previous:
+            old = Path(previous["output"])
+            text += (f"\n前回の出力先：{old}\n"
+                     + ("前回の完成品は退避し、新しい名前で生成します。" if old.exists() else
+                        "前回の完成品は移動済みまたは不在です。バックアップ先には触れず、新たに生成します。"))
+        if previous:
+            text += "\n前回の生成記録は履歴として保持します。"
         if QMessageBox.question(
             self, "完成品生成の確認", text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1653,8 +1716,9 @@ class WorkFinalizationDialog(QDialog):
         cancellation = self.cancel_event = Event()
         self._start(
             lambda progress: apply_export(
-                plan, **args, replace_existing=exists, cancelled=cancellation.is_set,
+                plan, **args, replace_existing=bool(exists or previous), cancelled=cancellation.is_set,
                 progress=progress,
+                expected_generation=previous["operation"] if previous else None,
             ),
             self._exported, "完成品生成を開始中…",
         )
