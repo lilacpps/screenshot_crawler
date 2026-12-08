@@ -442,12 +442,14 @@ clicking `読む`. It compares the complete title with the Reader, then pins the
 Reader's own title to check for drift. Missing, ambiguous or conflicting
 evidence prevents entry. Discovery keeps using the visible caption.
 
-The short caption `作品名（2）` also supports the observed cover title form
-`作品名 2 副題`. The unique cover inside the exact product link must supply
-the same normalized work name and volume number. The full alternate title
+The short caption `作品名（2）` also supports the observed cover title forms
+`作品名 2` and `作品名 2 副題`, with whitespace before the number. The unique
+cover inside the exact product link must supply the same normalized work name
+and volume number (1–999, no leading zeroes). The full alternate title
 participates in owned-card stabilization and the pre-click recheck. The Reader
 must exactly match the normalized full title to use this alias. The adapter
 retains the listing caption as its content-context title in this case.
+There is no general parenthesized-to-bare-number alias without cover evidence.
 Shared-CDP Chrome verified this on 『偽聖女クソオブザイヤー』5巻
 (`A005963249`). The previous entry stopped before capture on the short caption
 versus full Reader title. The corrected direct entry reached 1/143.
@@ -474,6 +476,29 @@ Reader used `（7）`, which matched the established `7巻` title alias.
 This live check covered Reader entry and frame readiness, with zero captures
 or Catalog writes. The regression check passed 238 ebookjapan unit tests
 and 18 local Chromium entry, identity, and Runner tests with zero skips.
+
+On 2026-12-08, the failed normal Batch for 『ゴゴゴゴーゴーゴースト』5巻
+(Item 60664 / Source 60971 / product `A004286493`) was reproduced through
+shared-CDP Chrome. Its owned caption was `ゴゴゴゴーゴーゴースト（5）`,
+but its exact card's cover alt and the Reader both used
+`ゴゴゴゴーゴーゴースト　5`. The cover resolver previously required a subtitle
+after a bare volume number, so entry failed before capture. The resolver now
+accepts the observed bare-number form through the same exact-card, stable
+cover-title proof described above. Normal production `direct` initialization
+then reached `CONTENT` at `1/185` on `/viewer/purchased/B00164286493/`.
+Both probes closed their own Page; neither captured pages nor wrote Catalog.
+Sanitized title/counter evidence is in
+`output/verification/ebookjapan-gogogoghost-title-before-20261208.json` and
+`output/verification/ebookjapan-gogogoghost-title-after-20261208.json`.
+CLI/configuration and output metadata remain unchanged. Live full-volume
+capture/END/ZIP was not run; generated Chromium fixtures cover the new title
+form through Runner capture, END and ZIP, and reject wrong-volume and
+unproven-cover Reader titles. The title-focused selection passed 53 tests;
+the affected ebookjapan Unit and local Chromium Viewer selection passed all
+456 tests with zero skips. Changed-file Ruff and diff checks passed. Whole-tree
+`ruff check src tests` reported two unrelated existing DTZ001 findings in
+`site_adapters/mangapark/discovery.py` and `tests/unit/test_mangapark_policy.py`.
+Research/Probe and the full suite were not run for this site-local title fix.
 
 ## Final single pages and scoped terminal recommendations
 

@@ -43,12 +43,14 @@ def resolve_owned_card_title(caption: str, cover_alt: object) -> str | None:
 
 
 def resolve_owned_subtitled_title(caption: str, cover_alt: object) -> str | None:
-    """Bind a subtitle to the exact card's base and parenthesized volume."""
+    """Bind a cover's bare-number/subtitled title to the exact card's volume."""
     short_title = _READER_VOLUME_SUFFIX.fullmatch(normalize_title(caption))
     if short_title is None or not isinstance(cover_alt, str):
         return None
     full_title = unicodedata.normalize("NFKC", cover_alt).strip()
-    match = re.fullmatch(r"(?P<base>.+?)\s+(?P<number>[1-9][0-9]{0,2})\s+\S.*", full_title)
+    match = re.fullmatch(
+        r"(?P<base>.+?)\s+(?P<number>[1-9][0-9]{0,2})(?:\s+\S.*)?", full_title
+    )
     if (
         match is None
         or normalize_title(match["base"]) != short_title["base"]

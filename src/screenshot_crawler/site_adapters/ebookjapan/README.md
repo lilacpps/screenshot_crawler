@@ -106,10 +106,13 @@ entry. The resolved title participates in owned-card stabilization and the
 pre-click recheck. Discovery continues to use the visible listing caption.
 
 For a caption of the form `作品名（2）`, the same product link's unique cover
-can also prove a subtitle. Its title must have the exact normalized work
-name and the same volume in the form `作品名 2 副題`. The full cover title
+can also prove a bare-number title or a subtitle. Its title must have the exact
+normalized work name and the same volume in the form `作品名 2` or
+`作品名 2 副題`, with whitespace separating the name and number. The full cover title
 must stabilize with the owned card, survive the pre-click recheck and match
-the complete normalized Reader title. The Reader title is then pinned.
+the complete normalized Reader title. This is not a general conversion from
+parentheses to bare digits: missing or inconsistent cover evidence is rejected.
+The Reader title is then pinned.
 
 The entry slice accepts only the same-page HTTPS purchased Viewer route
 `/viewer/purchased/B<digits>/`, normalized equality with the resolved owned

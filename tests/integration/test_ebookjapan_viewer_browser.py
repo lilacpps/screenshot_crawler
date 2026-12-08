@@ -356,6 +356,11 @@ def _runner_listing_html(*, account_mode: str = "present", mode: str = "normal")
     elif mode in {"subtitled-title", "subtitled-wrong-title"}:
         title = "Neutral Fixture (2)"
         cover = '<img class="lazy-img" alt="Neutral Fixture 2 Exact subtitle">'
+    elif mode in {"bare-volume-title", "bare-volume-wrong-title", "bare-volume-unproven-wrong-title"}:
+        title = "Neutral Fixture (2)"
+        cover = '<img class="lazy-img" alt="Neutral Fixture　２">'
+        if mode == "bare-volume-unproven-wrong-title":
+            cover = '<img class="lazy-img" alt="Other Fixture　２">'
     account_markup = (
         '<div class="account__user"><a href="/mypage/">signed-in</a></div>'
         if account_mode == "present"
@@ -549,6 +554,9 @@ async def _run_neutral_core_flow(
                 "abbreviated-wrong-title": "Neutral Fixture Other Volume(2)",
                 "subtitled-title": "Neutral Fixture 2 Exact subtitle",
                 "subtitled-wrong-title": "Neutral Fixture 2 Other subtitle",
+                "bare-volume-title": "Neutral Fixture　2",
+                "bare-volume-wrong-title": "Neutral Fixture　3",
+                "bare-volume-unproven-wrong-title": "Neutral Fixture　2",
             }.get(mode, TITLE)
             reader_body = (
                 _runner_multi_slot_reader_html(mode=mode, total=total_slots)
@@ -582,7 +590,7 @@ async def _run_neutral_core_flow(
 
 @pytest.mark.parametrize(
     ("mode", "total"),
-    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8)],
+    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7)],
 )
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
     browser_page: Page, tmp_path, mode: str, total: int,
@@ -597,6 +605,9 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
         assert adapter._reader_title == "Neutral Fixture Volume(2)"
     if mode == "subtitled-title":
         assert adapter._reader_title == "Neutral Fixture 2 Exact subtitle"
+    if mode == "bare-volume-title":
+        assert adapter._reader_title == "Neutral Fixture　2"
+        assert adapter._reader_title_matches("Neutral Fixture (2)") is False
     output = tmp_path / "catalog-isolated" / "run"
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert [page["sequence"] for page in manifest["pages"]] == list(range(1, total + 1))
@@ -867,6 +878,8 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("abbreviated-wrong-title", 5, UnknownPageStateError),
         ("abbreviated-kan-wrong-title", 5, UnknownPageStateError),
         ("subtitled-wrong-title", 5, UnknownPageStateError),
+        ("bare-volume-wrong-title", 5, UnknownPageStateError),
+        ("bare-volume-unproven-wrong-title", 5, UnknownPageStateError),
         ("half-spread", 5, UnknownPageStateError),
     ],
 )
