@@ -1318,6 +1318,72 @@ async def test_comicdays_dummy_body_first_waits_for_first_canvas_and_rejects_ski
             await adapter.wait_for_change(browser_page, identity)
 
 
+@pytest.mark.parametrize("mutation", [None, "missing_body", "skip_tail", "hidden_ad", "wrong_last"])
+async def test_comicdays_dummy_body_odd_count_preserves_body_and_tail(
+    browser_page, monkeypatch, mutation,
+) -> None:
+    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch, body_first=True)
+    await browser_page.evaluate("""() => {
+      document.querySelector('#body-five').remove();
+      document.querySelector('.js-viewer-slider-pagenum-last').textContent = '9';
+      const root = document.querySelector('.js-viewer-content');
+      const now = document.querySelector('.js-viewer-slider-pagenum-now');
+      const positions = [1, 2, 4, 6, 8];
+      const spreads = {1: ['dummy', 'front-one'], 2: ['body-one', 'body-two'],
+        4: ['body-three', 'body-four'], 6: ['back-full', 'back-half'],
+        8: ['tail-ad', 'viewer-colophon']};
+      window.showSpread = slider => {
+        now.textContent = String(slider);
+        document.querySelector('.js-slide-backward').disabled = slider === 1;
+        for (const area of root.children) {
+          const i = spreads[slider].indexOf(area.id);
+          area.style.cssText = i >= 0 ? `position:absolute;top:0;width:300px;height:300px;left:${320-i*310}px` : 'display:none';
+        }
+      };
+      document.querySelector('.js-slide-forward').onclick = () => {
+        window.forwardClicks++; showSpread(positions[positions.indexOf(Number(now.textContent)) + 1]);
+      };
+      showSpread(1);
+    }""")
+    if mutation == "wrong_last":
+        await browser_page.locator('.js-viewer-slider-pagenum-last').evaluate("n => n.textContent = '11'")
+        adapter.page_change_timeout_ms = 250
+        with pytest.raises(PageChangeTimeoutError):
+            await adapter.initialize(browser_page)
+        return
+    await adapter.initialize(browser_page)
+    assert await browser_page.evaluate('window.forwardClicks') == 0
+    for slider, ids in [(1, "1"), (2, "2,3"), (4, "4,5")]:
+        identity = await adapter.get_content_identity(browser_page)
+        assert (identity.page_number, identity.page_id) == (slider, ids)
+        assert await adapter.detect_state(browser_page) is PageState.CONTENT
+        captures = await adapter.capture_page(browser_page)
+        assert captures is not None and len(captures) == len(ids.split(','))
+        if slider == 4 and mutation == "skip_tail":
+            await browser_page.locator('.js-slide-forward').evaluate('n => n.onclick = () => showSpread(8)')
+        if slider == 1 and mutation == "missing_body":
+            await browser_page.locator('#body-two canvas').evaluate('n => n.remove()')
+        await adapter.go_next(browser_page)
+        adapter.page_change_timeout_ms = 350
+        if (slider == 1 and mutation == "missing_body") or (slider == 4 and mutation == "skip_tail"):
+            with pytest.raises(PageChangeTimeoutError):
+                await adapter.wait_for_change(browser_page, identity)
+            assert await adapter.detect_state(browser_page) is not PageState.END
+            return
+        await adapter.wait_for_change(browser_page, identity)
+    assert await adapter.detect_state(browser_page) is PageState.AD
+    await adapter.go_next(browser_page)
+    if mutation == "hidden_ad":
+        await browser_page.locator('#tail-ad').evaluate("n => n.style.display = 'none'")
+        with pytest.raises(PageChangeTimeoutError):
+            await adapter.wait_for_change(browser_page, identity)
+        assert await adapter.detect_state(browser_page) is not PageState.END
+        return
+    await adapter.wait_for_change(browser_page, identity)
+    assert await adapter.detect_state(browser_page) is PageState.END
+    assert await browser_page.evaluate('[window.forwardClicks, window.frontLinkClicks]') == [4, 0]
+
+
 @pytest.mark.parametrize("mutation", [
     "document.querySelector('#dummy .page-dummy').appendChild(document.createElement('button'))",
     "document.querySelector('#front-one').appendChild(document.createElement('iframe'))",

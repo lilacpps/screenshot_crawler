@@ -1,5 +1,18 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## 12月9日通常Batchの最終ページ取得停止の確認
+
+14:06開始の通常Batchでは、妹は知っている第30話（Item 50748 / Source 51055）が
+本文15枚の保存後、16/16のcapture前後のsnapshot不一致で停止した。
+`Yanmaga reader changed while page pixels were captured` は画素取得中の状態変化を
+検出する既存の安全停止で、grant失敗ではない。診断は `first_free_release_state=not_attempted`。
+同じ話をshared-CDPの専用Pageと隔離出力でproduction Runnerに2回通し、どちらも
+本文16枚とENDを確認した。既存の15枚は両回とも元の失敗runとSHA-256が一致し、
+全保存ファイルのSHA-256も各manifestと一致した。Pageのnon-GETは遮断し、通常Catalogと
+Archiveは変更していない。証拠は `.tmp/batch-latest/yanmaga-before2/` と `yanmaga-before3/`。
+現時点でcapture停止は再現せず、変化した項目を特定できていないため、snapshot比較や
+UNKNOWN停止を弱める修正は行わない。通常Batch全体は再実行していない。
+
 ## quota候補が公開無料へ変わった場合の入場（2026-12-09）
 
 `quota/work_ticket` のSource GETが、モーダルを経由せず要求した同一話のViewerへ

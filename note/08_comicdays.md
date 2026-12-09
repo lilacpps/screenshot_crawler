@@ -16,7 +16,7 @@ Policy/cooldown/stock resolver/消費確認は既存の経路で再評価する�
 変更は人工Unit/Integrationで確認し、この共通復旧のための新たな実サイト権利消費は行わない。
 既存の通常閲覧や既存grantの非消費captureは維持する。
 
-## 空の先頭枠から本文が始まる構成（2026-12-08）
+## 空の先頭枠から本文が始まる構成（2026-12-09更新）
 
 前回の通常Batch `6f098ffc-2391-4a2c-b2c2-868897515dca`（14:43〜17:56 JST）は、
 スキップとローファー Item/Source 21986・21987 の初期化でタイムアウトした。
@@ -25,12 +25,19 @@ Policy/cooldown/stock resolver/消費確認は既存の経路で再評価する�
 ad 17、Colophon 18で、`sliderNow=1 / sliderLast=18`。front-linkは存在しない。
 従来の判定はこの構成を `unknown_body_layout` として待ち続けていた。
 
-現行の `dummy-body-full-back` は、空dummy、偶数個の連続した本文枠、
-full/half back・ad・Colophonの順とresource数、偶数の最終sliderとarea数の整合を必須とする。
+12月9日12:38/12:49開始の通常Batchでは、同作品Item/Source 21985が各2回の初期化で
+失敗した。保存DOMはdummy 0、本文1〜17、full back 18、half back 19、ad 20、
+Colophon 21、`sliderLast=21`。従来の偶数最終slider条件では認識できなかった。
+共有CDPの専用Pageで、slider 1→2→4…16→18→20、最後がad/Colophonの構成を確認した。
+
+現行の `dummy-body-full-back` は、空dummy、連続した本文枠、
+full/half back・ad・Colophonの順とresource数、最終sliderとarea数の整合を必須とする。
 本文開始位置はcanvasのmount状態ではなくarea 1で固定する。
 初期化はslider 1の本文1ページがrender-readyになるまで待ち、forwardを押さない。
-最初の送りは1→2、その後は2ずつ進む。最後の本文はfull backと同居し、
+最初の送りは1→2、その後は2ずつ進む。本文が偶数個なら最後の本文はfull backと同居し、
 half back/ad（last-2）の安定を確認してからColophon単独（last）でENDとなる。
+本文が奇数個なら最後の本文2枚に続くfull/half back（last-3）の安定を確認し、
+ad/Colophon（last-1）でENDとなる。Colophonのarea indexはどちらもlastである。
 欠けたcanvas、曖昧な構造、余分な表示、飛ばしたspreadは既存の上限内で停止する。
 native sourceの証拠、PNG/JPEGの選択、captureの安定性とaccess判定は維持する。
 
@@ -43,8 +50,17 @@ capture・末尾・不正構造・skip停止のChromium targeted testsは23 pass
 Adapter browser Integration全件とBatch/native capture/live access Unitは265 passed、skip 0。
 結果は `.tmp/batch-fix-comicdays-final.log`。変更PythonのRuffとdiff checkはpass。
 Research/full suiteはsite-localなreader構成の修正のため未実行。
-構造の根拠は上記Runの保存済み実サイトDOM。変更後の実サイトでのページ遷移と全話取得は未確認。
-別の通常Batchが共有Chromeを使用中のため、実サイトprobeと運用Catalogの再実行は行っていない。
+12月9日の修正後、Item 21985の実サイト公開無料話をshared-CDPの専用Pageと隔離出力で
+production Runnerに通し、本文17枚の保存とENDを確認した。全保存ファイルのSHA-256を
+manifestと照合し、`resource_consumed=false`。Page上のnon-GETは遮断し、read-onlyな
+GraphQL ticket状態照会だけは既存Adapter経路を利用した。通常Catalog/Archiveは変更せず、
+Batch全体の再実行や21986/21987の新たな実サイト取得は行っていない。
+証拠は `.tmp/batch-latest/comicdays-layout.json`、`comicdays-verified.json`、`comicdays-after2/`。
+奇数本文・本文欠落・末尾飛ばし・ad非表示・slider不整合を含むtargeted Chromium testsは
+28 passed、skip 0（183 deselected）。Adapter browser Integration全件とnative capture・
+live access・Batch・Policy Unitは279 passed、skip 0。結果は
+`.tmp/batch-latest-comic-affected.log`。変更PythonのRuffとdiff checkはpass。
+Research、他サイトIntegration、full suiteはsite-localな構成認識と末尾判定の修正のため未実行。
 
 ## Dummy and one front link with a full/half back-link tail (2026-11-26)
 

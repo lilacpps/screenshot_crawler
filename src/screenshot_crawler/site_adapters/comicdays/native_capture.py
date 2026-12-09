@@ -218,7 +218,7 @@ COMICDAYS_CAPTURE_HOOK = r"""
       isDummyArea(areas[0])&&areas[0].children[0].children.length===0&&areas[1].children.length===1&&isFrontArea(areas[1])&&
       areas.slice(2,last-3).every(isBodyAreaShell)&&areas.slice(last-3,last).every(area=>area.children.length===1)&&
       pageChild(areas[last-3],isBackFullPage)&&pageChild(areas[last-2],isBackHalfPage)&&pageChild(areas[last-1],isSpreadAdPage);
-    const dummyBodyFullBack=Number.isInteger(last)&&last>=8&&last%2===0&&last===colophon&&areas.length===last+1&&
+    const dummyBodyFullBack=Number.isInteger(last)&&last>=8&&last===colophon&&areas.length===last+1&&
       isDummyArea(areas[0])&&areas[0].children[0].children.length===0&&
       areas.slice(1,last-3).every(isBodyAreaShell)&&areas.slice(last-3,last).every(area=>area.children.length===1)&&
       pageChild(areas[last-3],isBackFullPage)&&pageChild(areas[last-2],isBackHalfPage)&&pageChild(areas[last-1],isSpreadAdPage);

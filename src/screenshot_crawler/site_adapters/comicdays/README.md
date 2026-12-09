@@ -174,15 +174,19 @@ body spread advances by two slider positions and selects the exact pair at
 pair must each be visible on their expected spread before the Colophon can
 produce END. Both non-body spreads use the normal forward control.
 The `dummy-body-full-back` form has an empty dummy at area 0, then a contiguous
-even body run, full/half back links, ad and Colophon. The final slider is even,
-equals the Colophon index, and is one less than the area count. Initialization
+body run of either parity, full/half back links, ad and Colophon. The final slider
+equals the Colophon index and is one less than the area count. Initialization
 waits for body area 1 at slider 1 without advancing. The first turn reaches
-slider 2; later turns advance by two. The final body singleton shares its spread
-with the full back link. The half-back/ad spread at `last-2` must settle before
-the Colophon alone completes at `last`. Exact resource counts, clipped visibility,
-source proof and skipped-spread guards remain required. Saved Batch diagnostics
-for items 21986/21987 establish this structure; new live verification is pending
-while the shared browser is running another Batch. See `note/08_comicdays.md`.
+slider 2; later turns advance by two. With an even body count, the final body
+singleton shares its spread with the full back link. The half-back/ad spread at
+`last-2` must settle before the Colophon alone completes at `last`. With an odd
+body count, the final two body pages share a spread; the full/half back links at
+`last-3` must settle before the ad/Colophon spread at `last-1` completes. Exact
+resource counts, clipped visibility, source proof and skipped-spread guards remain
+required. Saved Batch diagnostics for items 21985/21986/21987 establish these
+structures. Shared-CDP production verification of item 21985 captured all 17 body
+pages through END without resource consumption or normal Catalog writes.
+See `note/08_comicdays.md`.
 
 In the `single-front-body` form, one full front-link area shares slider 1 with
 the first body canvas at area 1. Initialization waits for that canvas at slider
