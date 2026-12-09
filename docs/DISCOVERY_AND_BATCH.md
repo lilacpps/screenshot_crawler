@@ -1,5 +1,26 @@
 # Discovery / Catalog / Batch Design
 
+## quota対象の公開無料化からの復旧（2026-12-09）
+
+- `AccessResourceUnavailableError(refresh_discovery=True)` はAdapterが要求話の
+  既存アクセスを肯定確認し、resource操作を一度もしていない場合だけ使用する。
+  未知状態・timeout・identity不一致・残数切れ・消費不明には付けない。
+- 通常Batchとgrant-onlyの共通CLI/GUI orchestrationが要求を記録する。
+  対象Page、借用resolver guardが終了してから復旧し、失敗した話へのentry replayはしない。
+- 登録済みの同じkey・site・Work・Source identity、選択key、enabled/archiveと取得範囲を
+  検証し、既存DiscoveryServiceでそのkeyだけをFull同期する。Catalogへの直接writeは禁止。
+- 同じsiteの1 Batch run全体で自動Fullは最大3回、同一Workは最大1回。
+  resource passをまたいで共有し、開始前に回数を記録し、失敗・中止で返却しない。
+- Fullがcompleteで、元の同一Sourceがavailable/freeへ変わった場合だけ、同じkey・Work・
+  requested resourceの別quota候補を再計画する。元話と既存の失敗除外話を再選択しない。
+  既存Policy/stock resolver/cooldown/AccessGuard/消費確認を再適用する。
+- 復旧は元のスキップ枠に最大1候補を割り当て、`--limit`による枠数を増やさない。
+  grant-onlyで公開無料話を取得せず、normalのdeferred経路はgrant後に同じ新候補だけを取得する。
+- Full後も元話の公開無料化が確認できなければ、そのrunの同site自動Discoveryを打ち切る。
+  不完全Discovery、access拒否、所有不一致、消費や記録の異常は停止し、通常失敗規則を維持する。
+- 自動Discoveryの操作期限は180秒。サイト固有の有界走査制約と通常のDiscovery pacingも守る。
+  共通CoreやBatchへsite selector/resource名を追加しない。
+
 ## Championcross manually acquired rentals (2026-12-06)
 
 When the public row has the exact waiting/instant-ticket icon pair, the

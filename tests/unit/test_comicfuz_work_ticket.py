@@ -10,6 +10,8 @@ from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
     API_HOST,
     API_PATH,
     MAX_VIEWER_RESPONSE_BYTES,
+    ComicFuzTicketEntry,
+    ComicFuzTicketNotAttemptedError,
     decode_viewer_request,
     decode_viewer_response,
     is_canonical_viewer_api_request,
@@ -22,6 +24,25 @@ from screenshot_crawler.site_adapters.comicfuz.work_ticket import (
     parse_rental_expiry,
     read_bounded_viewer_response_body,
 )
+
+
+@pytest.mark.parametrize("mode", ("free", "paid", "unknown"))
+async def test_no_action_requests_discovery_only_for_public_free_row(mode):
+    controller = ComicFuzTicketEntry(work_id="111", chapter_id="222", external_id="111:222")
+    observations = []
+
+    async def never_click():
+        pytest.fail("A non-quota row must not click")
+
+    with pytest.raises(ComicFuzTicketNotAttemptedError) as error:
+        await controller.enter(
+            None, chapter_label="Synthetic", native_state=None, row_access_mode=mode,
+            attempt_reporter=observations.append, grant_reporter=lambda _grant: pytest.fail("no grant"),
+            click=never_click,
+        )
+    assert error.value.refresh_discovery is (mode == "free")
+    assert [observation.status for observation in observations] == ["not_attempted"]
+    assert controller.consumption.consumed is False
 
 
 def _varint(value: int) -> bytes:

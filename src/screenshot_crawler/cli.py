@@ -33,11 +33,16 @@ from screenshot_crawler.batch import (
 from screenshot_crawler.batch.executor import PreparedAccessResource
 from screenshot_crawler.batch.grants import GrantOnlyReport, group_grant_candidates
 from screenshot_crawler.batch.metrics import BatchMetricsWriter
+from screenshot_crawler.batch.quota_refresh import (
+    FULL_DISCOVERY_TIMEOUT_SECONDS,
+    QuotaDiscoveryRefresh,
+)
 from screenshot_crawler.catalog import CatalogError, CatalogService
 from screenshot_crawler.catalog.backup import backup_catalog, default_backup_path
 from screenshot_crawler.catalog.export import export_catalog_csv
 from screenshot_crawler.catalog.job_lock import CatalogJobLockError
 from screenshot_crawler.catalog.migrations import migrate_catalog
+from screenshot_crawler.core.access_guard import AccessGuard
 from screenshot_crawler.core.browser import (
     DEFAULT_CDP_ENDPOINT,
     BrowserSession,
@@ -1854,6 +1859,9 @@ async def _resolve_access_resource_candidates(
         if selected:
             raise BatchPlanningError("Exhausted resource resolution selected candidates")
         reasons = [reason for _source_id, reason in resolution.skipped_source_reasons]
+        refresh = getattr(executor, "quota_discovery_refresh", None)
+        if refresh is not None:
+            refresh.stop_resource(site, resource)
         raise AccessResourceUnavailableError(
             reasons[0] if reasons else "access_resource_exhausted", stop_resource_pass=True,
         )
@@ -2158,6 +2166,9 @@ async def _execute_work_resource_grants(
                 break
             if getattr(resolutions[resource], "stop_resource_pass", False):
                 exhausted.add(resource)
+                refresh = getattr(executor, "quota_discovery_refresh", None)
+                if refresh is not None:
+                    refresh.stop_resource(getattr(original_pool[0], "site", args.site), resource)
                 _apply_access_resolution(
                     original_pool, resolutions[resource], metrics=metrics, execution_args=args,
                 )
@@ -2500,6 +2511,8 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
             executor.runtime_settings = runtime_settings
         if hasattr(executor, "access_event_sink"):
             executor.access_event_sink = metrics.record_access_event
+        quota_refresh = QuotaDiscoveryRefresh(catalog, watchlist, selected_keys=selected_keys)
+        executor.quota_discovery_refresh = quota_refresh
         if work_first_all:
             attempts = await _execute_work_resource_grants(
                 args, session, executor, planner, grant_only_all_preflight,
@@ -2770,6 +2783,10 @@ async def _run_batch_run_locked(args: argparse.Namespace, catalog: CatalogServic
                     remaining_limit -= pass_processed
                 if not should_continue or len(resource_candidates) < len(resource_plan.candidates):
                     break
+        await _execute_quota_discovery_refreshes(
+            args, session, executor, planner, quota_refresh, policy=policy,
+            metrics=metrics, grant_report=grant_report,
+        )
         if not grant_only_all and args.keep_open:
             print("Browser is open. Press Enter here to disconnect.")
             await asyncio.to_thread(input)
@@ -3246,6 +3263,9 @@ async def _execute_batch_candidates(
                     ),
                 )
             if getattr(result, "stop_resource_pass", False):
+                refresh = getattr(executor, "quota_discovery_refresh", None)
+                if refresh is not None:
+                    refresh.stop_resource(getattr(candidate, "site", args.site), candidate.quota_resource)
                 # Keep this candidate successful; exhaustion only prevents the next attempt.
                 continue_after_candidate = False
                 print("  Stopping this resource pass after successful completion.")
@@ -3317,6 +3337,9 @@ async def _execute_batch_candidates(
             raise interruption from exc
         except AccessResourceUnavailableError as exc:
             reason = exc.reason
+            refresh = getattr(executor, "quota_discovery_refresh", None)
+            if refresh is not None:
+                refresh.request(candidate, exc)
             if grant_report is not None:
                 grant_report.record(
                     candidate, status="NG", reason=reason, resource_consumed=False
@@ -3331,6 +3354,8 @@ async def _execute_batch_candidates(
             if metrics is not None:
                 metrics.finish_candidate(result="skipped", stop_reason=reason)
             if exc.stop_resource_pass:
+                if refresh is not None:
+                    refresh.stop_resource(getattr(candidate, "site", args.site), candidate.quota_resource)
                 print("  Stopping this resource pass.")
                 return attempts, False
             if stop_work_on_unavailable and getattr(exc, "stop_work", True):
@@ -3479,6 +3504,169 @@ async def _execute_batch_candidates(
                     print("  Batch interrupted by user.", file=sys.stderr)
                     raise interruption from exc
     return attempts, True
+
+
+async def _execute_quota_discovery_refreshes(
+    args, session, executor, planner, refresh, *, policy, metrics, grant_report=None,
+) -> None:
+    """Recover skipped quota slots after all original Pages/borrowed guards close."""
+
+    pending = tuple(refresh.pending.values())
+    refresh.pending.clear()
+    if not pending:
+        return
+    settings = executor.runtime_settings
+
+    async def discover(target):
+        _execution_checkpoint(args)
+        await asyncio.sleep(settings.discovery_inter_target_delay_ms / 1000)
+        _execution_checkpoint(args)
+        print(f"Quota access changed: Full Discovery key={target.key} (once per Work)")
+        _execution_event(args, "quota_discovery_refresh_started", key=target.key, phase="discovery")
+        page = await session.new_page()
+        guard = None
+        stop = monitor = None
+        owner = asyncio.current_task()
+        assert owner is not None
+        monitor_errors: list[BaseException] = []
+        monitor_cancelled_owner = False
+
+        async def watch_access_and_cancel():
+            nonlocal monitor_cancelled_owner
+            while True:
+                try:
+                    _execution_checkpoint(args)
+                    guard.raise_if_stopped()
+                except BaseException as exc:  # noqa: BLE001 - forward to the Catalog-owning Task
+                    monitor_errors.append(exc)
+                    monitor_cancelled_owner = True
+                    owner.cancel()
+                    return
+                await asyncio.wait({stop}, timeout=0.25)
+
+        try:
+            adapter = executor.adapters.create(target.site)
+            guard = AccessGuard.from_profile(
+                site=target.site, profile=adapter.get_access_profile(),
+                stop_on_http_403=settings.stop_on_http_403,
+                stop_on_http_429=settings.stop_on_http_429,
+                stop_on_challenge=settings.stop_on_challenge,
+                stop_on_captcha=settings.stop_on_captcha,
+                event_sink=metrics.record_access_event,
+            )
+            guard.start(page)
+            stop = asyncio.create_task(guard.wait_for_stop())
+            monitor = asyncio.create_task(watch_access_and_cancel())
+            try:
+                # DiscoveryService re-enters the caller's task-owned Catalog
+                # lock. Keep its Catalog writes in this Task, and monitor only
+                # access/cancellation in background Tasks.
+                async with asyncio.timeout(FULL_DISCOVERY_TIMEOUT_SECONDS) as deadline:
+                    result = await DiscoveryService(
+                        executor.catalog, _discovery_registry(), watchlist=executor.watchlist
+                    ).discover(page, target, "full")
+                    guard.raise_if_stopped()
+                    if monitor_errors:
+                        raise monitor_errors[0]
+                    await guard.check_page(page)
+                    _execution_checkpoint(args)
+                if deadline.expired():
+                    raise DiscoveryIncompleteError("Quota recovery Full Discovery timed out")
+            except TimeoutError as exc:
+                guard.raise_if_stopped()
+                raise DiscoveryIncompleteError("Quota recovery Full Discovery timed out") from exc
+            except asyncio.CancelledError:
+                guard.raise_if_stopped()
+                if monitor_errors:
+                    raise monitor_errors[0]
+                raise
+            _execution_event(
+                args, "quota_discovery_refresh_finished", key=target.key, phase="discovery",
+                payload={"complete": result.complete, "observed": result.observed_count},
+            )
+            return result
+        finally:
+            if monitor_cancelled_owner:
+                owner.uncancel()
+            for task in (monitor, stop):
+                if task is not None and not task.done():
+                    task.cancel()
+            try:
+                tasks = [task for task in (monitor, stop) if task is not None]
+                if tasks:
+                    _done, unfinished = await asyncio.wait(tasks, timeout=5)
+                    if unfinished:
+                        raise BatchExecutionError("Quota Discovery operation did not stop during cleanup")
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                try:
+                    if guard is not None and not await _best_effort_cleanup(guard.close()):
+                        raise BatchExecutionError("Quota Discovery guard cleanup failed")
+                finally:
+                    if not await _best_effort_cleanup(session.close_page(page)):
+                        raise BatchExecutionError("Quota Discovery Page cleanup failed")
+
+    for original in pending:
+        _execution_checkpoint(args)
+        target = await refresh.refresh(original, discover)
+        if target is None:
+            print(f"  Quota recovery skipped work={original.work_id}: {refresh.last_skip_reason}")
+            _execution_event(
+                args, "quota_discovery_refresh_skipped", key=original.discovery_key,
+                reason=refresh.last_skip_reason, phase="discovery",
+            )
+            continue
+        grant_only = getattr(args, "grant_only", None) is not None
+        options = {"quota_resource": original.quota_resource}
+        if grant_only:
+            options["output_mode"] = "grant_only"
+        plan = planner.plan(
+            site=original.site, selected_keys=(target.key,),
+            excluded_item_ids=getattr(args, "failed_item_ids", ()) if not grant_only else (),
+            allow_quota_access=getattr(args, "allow_quota_access", False),
+            **options,
+        )
+        candidates = [
+            candidate for candidate in plan.candidates
+            if candidate.work_id == original.work_id and candidate.discovery_key == target.key
+            and candidate.source_id != original.source_id and candidate.item_id != original.item_id
+            and candidate.access_strategy == "quota" and candidate.consumes_quota
+            and candidate.quota_resource == original.quota_resource
+        ]
+        if not candidates:
+            print(f"  No remaining quota candidate for key={target.key}")
+            continue
+        phase = f"quota-refresh:{original.quota_resource}"
+        confirmed = []
+        if _policy_defers_quota_access(policy):
+            await _execute_deferred_grants(
+                args, session, executor, candidates, resource=original.quota_resource,
+                inter_candidate_delay_ms=settings.inter_candidate_delay_ms,
+                metrics=metrics, report=grant_report, attempt_limit=1,
+                confirmed_grants=confirmed, phase=phase,
+                selected_keys=frozenset((target.key,)),
+            )
+            if not grant_only and confirmed:
+                ids = {candidate.source_id for candidate in confirmed}
+                direct = [candidate for candidate in _planner_plan(planner, args).candidates
+                          if candidate.source_id in ids and candidate.access_strategy == "direct"]
+                await _execute_batch_candidates(
+                    args, session, executor, direct, phase=phase + ":capture", metrics=metrics,
+                    inter_candidate_delay_ms=settings.inter_candidate_delay_ms,
+                )
+        else:
+            resolve = getattr(
+                policy, "resolve_grant_only_per_work" if grant_only else "resolve_batch_quota_per_work",
+                lambda resource=None: False,
+            )(original.quota_resource)
+            execute = _execute_work_grants if grant_only and resolve else _execute_batch_candidates
+            options = {} if execute is _execute_work_grants else {"resolve_quota_per_work": resolve}
+            await execute(
+                args, session, executor, candidates, phase=phase, metrics=metrics,
+                grant_only=grant_only, attempt_limit=1,
+                inter_candidate_delay_ms=settings.inter_candidate_delay_ms,
+                delay_before_first_ms=settings.inter_candidate_delay_ms, **options,
+            )
 
 
 def main() -> None:

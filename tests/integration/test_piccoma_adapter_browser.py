@@ -26,6 +26,7 @@ from screenshot_crawler.batch import (
     BatchPlanner,
     CandidateExecutionError,
 )
+from screenshot_crawler.batch.quota_refresh import QuotaDiscoveryRefresh
 from screenshot_crawler.catalog import (
     CatalogService,
     ItemInput,
@@ -4334,6 +4335,8 @@ async def test_piccoma_grant_only_skips_if_target_became_directly_readable(
     args.max_pages = 3
     args.max_same_content = 1
     args.keep_open = False
+    refresh = QuotaDiscoveryRefresh(catalog, executor.watchlist)
+    executor.quota_discovery_refresh = refresh
     attempted, should_continue = await cli._execute_batch_candidates(
         args,
         OnePageSession(),  # type: ignore[arg-type]
@@ -4345,6 +4348,7 @@ async def test_piccoma_grant_only_skips_if_target_became_directly_readable(
     )
 
     assert attempted == 1 and should_continue is True
+    assert bool(refresh.pending) == (live_status == "free")
     assert route_counts["viewer"] == 0
     assert await browser_page.evaluate("window.confirmationClicks || 0") == 0
     assert browser_page.url.endswith(f"/web/product/{PRODUCT_ID}/episodes")

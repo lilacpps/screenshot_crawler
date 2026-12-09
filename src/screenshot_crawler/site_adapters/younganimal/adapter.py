@@ -1156,7 +1156,9 @@ class YounganimalAdapter(SiteAdapter):
         if state is None:
             raise UnknownPageStateError("Younganimal exact current ticket state is unknown")
         if state.access_type != "waitAndFree":
-            raise AccessResourceUnavailableError("work_ticket_unavailable")
+            raise AccessResourceUnavailableError(
+                "work_ticket_unavailable", refresh_discovery=state.has_access is True
+            )
         if state.has_access is True:
             if (
                 state.remaining_state != "valid"

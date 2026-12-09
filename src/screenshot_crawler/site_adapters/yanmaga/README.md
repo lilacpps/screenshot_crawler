@@ -54,6 +54,34 @@ allowed. The distinct work-ticket notice, fresh active history, consumption
 recording and grant-only no-capture contracts remain unchanged. `direct` never
 clicks a wait-ticket or paid form.
 
+If that one quota Source GET instead redirects directly to the exact requested
+Viewer, entry performs a bounded two-second read-only check for visible body and
+absence of an access gate. A readable target without a first-free or work-ticket
+completion notice raises `AccessResourceUnavailableError` with reason
+`yanmaga_work_ticket_not_required_for_readable_target`, allowing normal Batch or
+grant-only to skip the candidate. A wrong episode, rental notice, or unproven body
+fails closed with UNKNOWN. There is no Source GET replay, ticket submission,
+direct-capture fallback, or inferred grant/Catalog classification. Full Discovery
+remains the way to refresh the saved access mode.
+
+This pre-action skip opts into shared Batch Discovery recovery. After Page/guard
+cleanup, a complete Full scan of the original key must confirm the same Source is
+now public free before a different same-Work/key/resource quota target replaces
+that skipped slot. Automatic Full scans are capped at three per site per Batch
+run and one per Work across all resource passes; no-change disables further site
+refreshes. The recovery never repeats the original Source GET or changes resources.
+
+The 2026-12-09 user failure was Source 51056 (妹は知っている chapter 29): its saved
+quota mode was stale while the site redirected to its public Viewer. Shared-CDP
+listing inspection confirmed campaign-free classification. The updated production
+entry-only path skipped the readable episode with one Source GET and zero
+first-party non-GET attempts, with consumption false and no content capture.
+After a SQLite backup, ordinary scoped Full Discovery refreshed 101 episodes
+(complete/exhausted, one new; free 29 / quota 70 / paid 2), including quota → free
+for this Source. Existing Item states, consumption timestamps, resource state,
+Runs and Artifacts were preserved. Evidence: `.tmp/yanmaga-grant-20261209/`.
+No additional consuming grant-only run was performed.
+
 Completion requires every body index to be captured, the same requested
 reader route, the known final counter or exact terminal-only layout, a hidden
 menu, and the existing stable viewport/ownership/geometry and exact CTA checks.

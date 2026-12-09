@@ -1,5 +1,18 @@
 # Architecture
 
+Batch's `QuotaDiscoveryRefresh` queues only adapter opt-in, pre-action positive
+access observations. CLI drains the queue after original candidate Pages and
+borrowed resolver guards close. A guarded, bounded Full Discovery of the original
+Watchlist key must confirm the same Source is now public free before the planner
+can replace that skipped slot with a different same-Work/key/resource quota target.
+Existing resource resolvers, deferred prepared entry, consumption persistence and
+normal post-grant capture remain authoritative. One invocation shares a maximum
+of three automatic Full scans per site and one per Work across all resource passes;
+an unchanged/non-free target disables further automatic scans for that site.
+No Core Runner/Catalog dependency or site-name branch is added.
+Discovery itself runs in the existing Catalog-lock owner Task; only access/cancel
+monitoring uses background Tasks. The task-owned Catalog exclusion is preserved.
+
 `patterns/forward_click.py` supplies a small bounded click/observation helper to
 Magapoke, Comic DAYS and Jump+. Adapters own selectors and body/progress evidence;
 the helper owns the 3s actionability cap, read-only timeout deadline and structural

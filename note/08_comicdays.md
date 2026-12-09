@@ -1,3 +1,21 @@
+## quota候補の公開無料化からの自動復旧（2026-12-09）
+
+Adapterの既存の肯定的な「対象話が操作前から読める」判定は、共通Batchへ
+`refresh_discovery=True` を通知する。通常のunavailable、identity不一致、timeout、
+UNKNOWN、残数切れでは通知しない。元Page/borrowed guardが終了してから同じ登録keyを
+Full Discoveryし、元の同一Sourceがavailable/freeへ変わった場合だけ、同じWork・key・
+requested resourceの別quota候補を再計画する。元のスキップ枠に最大1候補を使い、
+元話のentry replay、他resourceへの切替、grant-onlyでの公開無料話captureは行わない。
+Policy/cooldown/stock resolver/消費確認は既存の経路で再評価する。
+
+自動Fullは1 site・1 Batch run全体で最大3回、同一Workは最大1回。
+全resource passで予算を共有し、失敗・中止でも返却しない。完全な同期でもfree化を
+確認できなければ、そのrunでは同じsiteの追加自動Discoveryを止める。
+不完全同期、access拒否、所有不一致、消費不明は停止する。CLI flagは追加せず、
+ログにFull開始・結果・上限/無変化によるskipを記録する。詳細は [Core note](00_core.md)。
+変更は人工Unit/Integrationで確認し、この共通復旧のための新たな実サイト権利消費は行わない。
+既存の通常閲覧や既存grantの非消費captureは維持する。
+
 ## 空の先頭枠から本文が始まる構成（2026-12-08）
 
 前回の通常Batch `6f098ffc-2391-4a2c-b2c2-868897515dca`（14:43〜17:56 JST）は、

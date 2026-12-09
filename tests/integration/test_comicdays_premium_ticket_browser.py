@@ -117,6 +117,7 @@ async def test_preexisting_readable_premium_target_never_spends_again(browser_pa
         with pytest.raises(AccessResourceUnavailableError, match="already_accessible") as caught:
             await adapter.initialize_entry_only(browser_page)
         assert caught.value.stop_work is False
+        assert caught.value.refresh_discovery is True
     else:
         monkeypatch.setattr(adapter, "_read_metadata", AsyncMock(return_value=("Synthetic", "Author")))
         monkeypatch.setattr(adapter, "_normalize_viewer", AsyncMock())

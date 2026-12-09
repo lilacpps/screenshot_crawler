@@ -858,6 +858,31 @@ class YanmagaAdapter(SiteAdapter):
             account_link = None
 
         if quota_attempt:
+            if parse_yanmaga_viewer_url(page.url) is not None:
+                self._validate_viewer_route(page)
+                # A formerly quota-only episode may now redirect straight to
+                # its public reader. No ticket was submitted; do not wait for
+                # a modal or turn this resource pass into a direct crawl.
+                deadline = monotonic() + FIRST_FREE_ACCESS_PROOF_TIMEOUT_MS / 1_000
+                while True:
+                    for notice in (_FIRST_FREE_COMPLETION_NOTICE, _WAIT_TICKET_COMPLETION_NOTICE):
+                        if await page.get_by_text(notice, exact=True).is_visible():
+                            raise UnknownPageStateError(
+                                "Yanmaga quota entry redirected with an unexpected rental notice"
+                            )
+                    if await self.has_readable_current_episode(page, source_url=self._source_url):
+                        raise AccessResourceUnavailableError(
+                            "yanmaga_work_ticket_not_required_for_readable_target",
+                            refresh_discovery=True,
+                        )
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise UnknownPageStateError(
+                            "Yanmaga quota entry redirected without readable target proof"
+                        )
+                    await page.wait_for_timeout(
+                        min(RENDER_POLL_MS, max(1, int(remaining * 1_000)))
+                    )
             # The exact same-target source modal is the live resource proof.
             # Its form, charge/auth state and submitter are revalidated at click.
             await page.locator(

@@ -1,5 +1,15 @@
 # Magapoke Batch Access / Resource Specification
 
+## Public-free change recovery (2026-12-09)
+
+When grant-only positively sees the requested episode's already-accessible reader
+before any ticket action, it opts into the shared bounded Discovery recovery.
+The shared three-Full/site/Batch-run and one-Full/Work limits apply across Work
+and Premium passes. Only complete same-Source public-free reclassification can
+authorize a different same-Work/key/requested-resource quota candidate. Existing
+normal readable-viewer capture, cooldown, ticket confirmation and grant persistence
+are unchanged. No timeout/unknown state or empty balance triggers Full Discovery.
+
 ## 1. Status and authority
 
 This document defines the adopted **Magapoke-specific** Batch access-resource behavior.

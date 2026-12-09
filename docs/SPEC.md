@@ -1,5 +1,19 @@
 # Screenshot Crawler 仕様書 v1.4
 
+## quota候補の公開無料化による再計画（2026-12-09）
+
+Adapterがresource操作前に対象話の既存アクセスを肯定確認した場合、通常Batch/grant-onlyは
+明示的な復旧要求を受け取ってよい。元のPageとguardを終了した後、登録済みの同じWatchlist keyを
+Full Discoveryし、同じSourceの公開無料化を確認できた場合だけ、同じ作品・key・resourceの
+別quota候補を再計画する。timeout、UNKNOWN、identity不一致、消費不明、access拒否を
+復旧要求へ推測変換しない。Core RunnerはDiscovery/Catalogに依存しない。
+
+自動Full Discoveryは1 Batch run・siteにつき最大3回、同じ作品は最大1回。
+失敗・中止も回数を消費する。完全なDiscovery後も対象話のfree化が確認できなければ、
+そのrunでは同じsiteの追加自動Discoveryを止める。復旧で行うquota操作は元のスキップ枠に
+対して最大1候補、resource切替や元話の再入場は行わない。詳細は
+`docs/DISCOVERY_AND_BATCH.md` と `docs/ACCESS_CONTROL_AND_PACING.md`。
+
 ## Normal Batch retry (2026-11-22)
 
 Normal Batch may retry an eligible acquisition timeout once, on a fresh Page,

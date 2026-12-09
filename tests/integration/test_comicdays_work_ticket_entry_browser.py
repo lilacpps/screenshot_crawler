@@ -1206,8 +1206,9 @@ async def test_comicdays_ticket_entry_free_state_does_not_click(
     adapter = ComicDaysAdapter()
     await adapter.configure_run(page, "quota")
     await adapter.configure_quota_resource(page, "work_ticket")
-    with pytest.raises(AccessResourceUnavailableError, match="discovery_refresh_required"):
+    with pytest.raises(AccessResourceUnavailableError, match="discovery_refresh_required") as error:
         await adapter.initialize_entry_only(page)
+    assert error.value.refresh_discovery is True
     assert await page.evaluate("() => window.ticketClicked === true") is False
     assert adapter.get_access_consumption().consumed is False
 

@@ -81,9 +81,9 @@ TICKET_BUTTON_LABEL: Mapping[PiccomaTicketKind, str] = {
 class PiccomaTicketNoActionError(AccessResourceUnavailableError):
     """A recognized ticket option is unavailable before any affirmative click."""
 
-    def __init__(self, *, stop_work: bool = True) -> None:
+    def __init__(self, *, stop_work: bool = True, refresh_discovery: bool = False) -> None:
         self.stop_work = stop_work
-        super().__init__(PICCOMA_TICKET_NO_ACTION_REASON)
+        super().__init__(PICCOMA_TICKET_NO_ACTION_REASON, refresh_discovery=refresh_discovery)
 
 
 def piccoma_access_request_matches(

@@ -1,5 +1,14 @@
 # Design Decisions
 
+## 公開無料へ変わったquota候補は作品を再Discoveryして別候補を選ぶ（2026-12-09）
+
+ユーザー指定により、Adapterがresource操作前の既存アクセスを肯定確認した場合は、
+元話を再操作せず登録済みの同じkeyだけをFull Discoveryする。完全な同期で元Sourceの
+公開無料化を確認したら、同じ作品・resourceの別quota候補に元のスキップ枠を使う。
+自動Fullは同じsiteの1 Batch run全体で最大3回、同じWorkは最大1回とし、resource pass間で
+予算を共有する。失敗・中止で予算を返却しない。公開無料化が確認できなければ以後そのsiteの
+自動Discoveryを打ち切る。timeoutや未知状態を理由にこの復旧を開始しない。
+
 ## 本文を閲覧中のUNKNOWN後は通常Batchを続行できる（2026-11-28）
 
 非消費direct取得で `UnknownPageStateError` が発生した場合、Adapterが同じPageで現在話と本文、

@@ -1310,6 +1310,78 @@ async def test_yanmaga_wait_ticket_entry_only_confirms_without_pixel_initializat
     assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1
 
 
+@pytest.mark.parametrize("entry_only", (False, True), ids=("normal", "grant-only"))
+@pytest.mark.parametrize(
+    "scenario", ("readable", "delayed-body", "gate", "wrong-route", "first-free", "ticket-notice")
+)
+async def test_yanmaga_quota_redirect_requires_same_readable_target_without_rental_notice(
+    browser_page, monkeypatch, entry_only, scenario
+) -> None:
+    monkeypatch.setattr(adapter_module, "FIRST_FREE_ACCESS_PROOF_TIMEOUT_MS", 200)
+    requested, adapter = await _adapter_at_work(
+        browser_page,
+        monkeypatch,
+        access_mode="unknown" if scenario == "gate" else "free",
+        access_strategy="quota",
+        wrong_route=scenario == "wrong-route",
+        first_free_completion_notice=scenario == "first-free",
+        quota_completion_notice=scenario == "ticket-notice",
+        access_proof_delay_ms=50 if scenario == "delayed-body" else 0,
+    )
+    history_calls = _install_wait_history_observations(monkeypatch)
+    if entry_only:
+        await adapter.prepare_entry_only_page(browser_page)
+    error = (
+        AccessResourceUnavailableError
+        if scenario in {"readable", "delayed-body"}
+        else UnknownPageStateError
+    )
+    with pytest.raises(error) as caught:
+        if entry_only:
+            await adapter.initialize_entry_only(browser_page)
+        else:
+            await adapter.initialize(browser_page)
+    if error is AccessResourceUnavailableError:
+        assert str(caught.value) == "yanmaga_work_ticket_not_required_for_readable_target"
+        assert caught.value.refresh_discovery is True
+    assert adapter.get_access_consumption().consumed is False
+    assert adapter.quota_release_state == "not_attempted"
+    assert adapter._total_pages is None
+    assert adapter._first_free_grant is None
+    assert len(history_calls) == 1
+    assert not any("/by_free_waits" in url for url in requested)
+    assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1
+
+
+async def test_yanmaga_grant_only_readable_redirect_preserves_catalog_without_capture(
+    browser_page, tmp_path, monkeypatch
+) -> None:
+    requested = await _set_routes(browser_page, monkeypatch, access_mode="free")
+    history_calls = _install_wait_history_observations(monkeypatch)
+    catalog, policies, adapters, candidate, item, source, _target, watchlist = (
+        _seed_batch_candidate(tmp_path, access_mode="quota", output_mode="grant_only")
+    )
+    executor = BatchExecutor(
+        catalog, policies, adapters, watchlist=watchlist, library_dir=tmp_path / "library"
+    )
+    with pytest.raises(
+        AccessResourceUnavailableError, match="yanmaga_work_ticket_not_required_for_readable_target"
+    ):
+        await executor.execute_grant_only_candidate(
+            browser_page, candidate, output_root=tmp_path / "batch-output", max_pages=8, now=NOW
+        )
+    saved_source = catalog.get_source(source.id)
+    assert saved_source.access_mode == "quota"
+    assert saved_source.quota_started_at is None
+    assert saved_source.access_granted_until is None
+    assert catalog.get_item(item.id).status == "pending"
+    assert catalog.list_artifacts(item_id=item.id) == []
+    assert not list((tmp_path / "library").rglob("*.zip"))
+    assert not list((tmp_path / "batch-output").rglob("pages/*"))
+    assert len(history_calls) == 1
+    assert not any("/by_free_waits" in url for url in requested)
+
+
 async def test_yanmaga_wait_ticket_batch_grant_only_persists_use_without_capture(
     browser_page, tmp_path, monkeypatch
 ) -> None:

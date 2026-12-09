@@ -44,9 +44,15 @@ class UnsupportedAccessStrategyError(CrawlerError):
 class AccessResourceUnavailableError(CrawlerError):
     """Expected skip when a requested resource is clearly unavailable."""
 
-    def __init__(self, reason: str, *, stop_resource_pass: bool = False) -> None:
+    def __init__(
+        self, reason: str, *, stop_resource_pass: bool = False,
+        refresh_discovery: bool = False,
+    ) -> None:
         self.reason = reason
         self.stop_resource_pass = stop_resource_pass
+        # Adapter opt-in: positive target access was observed before any
+        # resource action. This is never inferred from an error message.
+        self.refresh_discovery = refresh_discovery
         super().__init__(reason)
 
 

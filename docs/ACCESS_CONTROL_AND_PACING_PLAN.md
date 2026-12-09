@@ -1,5 +1,17 @@
 # Access Control / Pacing Implementation Plan
 
+## Accessible quota target recovery (2026-12-09)
+
+Use adapter pre-action positive access opt-in, then complete scoped Full Discovery
+and same-resource replanning after original entry cleanup. Acceptance covers the
+three-Full/site/run cap, one-Full/Work across passes, no budget refund on failures
+or cancellation, site disable after unchanged/non-free results, incomplete/fatal
+stops, current Watchlist ownership, different-target selection, limit preservation,
+normal/deferred/grant-only paths, and absence of retry after any possible debit.
+The actual task-owned Catalog lock must remain reentrant through DiscoveryService;
+access/cancel monitoring must not move Catalog writes into a different Task.
+This is a new-target resource pass, not the normal acquisition timeout retry.
+
 ## Normal Batch single retry (2026-11-22)
 
 Original retry verification (2026-11-22): TARGETED AND LOCAL-BROWSER VERIFIED. Full collection

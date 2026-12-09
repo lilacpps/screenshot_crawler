@@ -2312,7 +2312,9 @@ class HanayumeAdapter(SiteAdapter):
                     raise AccessResourceUnavailableError("work_ticket_already_granted")
                 return
             if prestate == "unavailable":
-                raise AccessResourceUnavailableError("work_ticket_unavailable")
+                raise AccessResourceUnavailableError(
+                    "work_ticket_unavailable", refresh_discovery=native.has_access is True
+                )
             if prestate != "ungranted":
                 raise UnknownPageStateError("Hanayume native and account ticket states disagree")
 

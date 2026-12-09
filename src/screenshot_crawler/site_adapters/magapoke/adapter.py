@@ -277,6 +277,7 @@ class MagapokeAdapter(SiteAdapter):
         self._quota_resource: str | None = None
         self._access_consumption = AccessConsumption()
         self._premium_target_url: str | None = None
+        self._requested_source_url: str | None = None
         self._premium_preflight_count: int | None = None
         self._initial_url: str | None = None
         self._initial_parts: MagapokeUrlParts | None = None
@@ -321,6 +322,7 @@ class MagapokeAdapter(SiteAdapter):
         self._forward_click = ForwardClick()
         self._access_consumption = AccessConsumption()
         self._premium_target_url = None
+        self._requested_source_url = None
         self._premium_preflight_count = None
         self._confirmation_trace = []
         self._confirmation_poll_count = 0
@@ -358,6 +360,7 @@ class MagapokeAdapter(SiteAdapter):
         return self._access_consumption
 
     def resolve_initial_navigation_url(self, source_url: str) -> str:
+        self._requested_source_url = source_url
         # An episode may hide both the Premium button and balance at zero.
         # Read the account's semantic balance before opening any episode.
         if self._access_strategy == "quota" and self._quota_resource == "premium_ticket":
@@ -1232,7 +1235,11 @@ class MagapokeAdapter(SiteAdapter):
         self._initialization_mode = "entry_only"
         await self._initialize_access_entry(page)
         if self._preexisting_accessible and not self._ticket_click_attempted:
-            raise AccessResourceUnavailableError("already_accessible")
+            raise AccessResourceUnavailableError(
+                "already_accessible",
+                refresh_discovery=self._requested_source_url is not None
+                and page.url == self._requested_source_url,
+            )
 
     async def initialize(self, page: Page) -> None:
         self._initialization_mode = "full"

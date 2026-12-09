@@ -470,7 +470,8 @@ class ComicDaysAdapter(SiteAdapter):
         if state.access_mode != "quota":
             self._record_pre_click_decision(page, state, "identity_mismatch")
             raise AccessResourceUnavailableError(
-                "comicdays_discovery_refresh_required"
+                "comicdays_discovery_refresh_required",
+                refresh_discovery=state.access_mode == "free",
             )
         if state.ticket.is_charged and state.ticket.charged_at is None:
             self._record_pre_click_decision(page, state, "unknown")

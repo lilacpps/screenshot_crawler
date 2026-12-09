@@ -1061,7 +1061,10 @@ class ZeblackAdapter(SiteAdapter):
             int(ConsumptionStatus.RENTAL),
         }:
             if entry_only:
-                raise AccessResourceUnavailableError("work_ticket_not_needed")
+                raise AccessResourceUnavailableError(
+                    "work_ticket_not_needed",
+                    refresh_discovery=self._live_access.status_value == int(ConsumptionStatus.FREE),
+                )
             await self._goto_target_viewer(page)
             return
         if self._live_access.status_value in _TICKET_STATUS_VALUES:

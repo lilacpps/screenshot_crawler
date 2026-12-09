@@ -26,7 +26,7 @@ class ComicDaysAlreadyAccessibleError(AccessResourceUnavailableError):
     """A selected Premium target became readable without any resource use."""
 
     def __init__(self) -> None:
-        super().__init__("already_accessible")
+        super().__init__("already_accessible", refresh_discovery=True)
         self.stop_work = False
 
 

@@ -196,6 +196,7 @@ async def test_preexisting_grant_does_not_spend_or_invent_consumption(browser_pa
         with pytest.raises(premium.AlreadyAccessible) as error:
             await adapter.initialize_entry_only(browser_page)
         assert error.value.stop_work is False
+        assert error.value.refresh_discovery is True
     else:
         await adapter.initialize(browser_page)
     assert state["checkouts"] == 0 and not adapter.get_access_consumption().consumed

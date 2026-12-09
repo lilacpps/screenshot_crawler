@@ -63,8 +63,8 @@ class ComicFuzTicketNotAttemptedError(AccessResourceUnavailableError):
 
     stop_reason = NO_ATTEMPT_STOP_REASON
 
-    def __init__(self, reason: str) -> None:
-        super().__init__(reason, stop_resource_pass=False)
+    def __init__(self, reason: str, *, refresh_discovery: bool = False) -> None:
+        super().__init__(reason, stop_resource_pass=False, refresh_discovery=refresh_discovery)
 
 
 def is_canonical_viewer_api_request(url: str, method: str) -> bool:
@@ -1790,6 +1790,7 @@ class ComicFuzTicketEntry:
         self,
         reporter: Callable[[AccessAttemptObservation], None],
         reason: str,
+        *, refresh_discovery: bool = False,
     ) -> None:
         reporter(
             AccessAttemptObservation(
@@ -1803,7 +1804,7 @@ class ComicFuzTicketEntry:
             )
         )
         self._terminal_attempt_reported = True
-        raise ComicFuzTicketNotAttemptedError(reason)
+        raise ComicFuzTicketNotAttemptedError(reason, refresh_discovery=refresh_discovery)
 
     async def _mark_unknown(
         self,
@@ -1856,7 +1857,10 @@ class ComicFuzTicketEntry:
                 "ComicFUZ Work Ticket action is already latched; re-entry is prohibited"
             )
         if row_access_mode != "quota":
-            await self._mark_no_action(attempt_reporter, f"target_access_{row_access_mode}")
+            await self._mark_no_action(
+                attempt_reporter, f"target_access_{row_access_mode}",
+                refresh_discovery=row_access_mode == "free",
+            )
         if not (
             native_state.work_id == self.work_id
             and native_state.chapter_id == self.chapter_id

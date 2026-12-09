@@ -1,5 +1,47 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## quota候補が公開無料へ変わった場合の入場（2026-12-09）
+
+`quota/work_ticket` のSource GETが、モーダルを経由せず要求した同一話のViewerへ
+直接遷移した場合は、最大2秒の読み取り確認で本文表示とアクセスゲート不在を確認する。
+確認できれば `yanmaga_work_ticket_not_required_for_readable_target` として当該候補を
+スキップし、共通Batchへ `refresh_discovery=True` を通知する。通常quota入場とgrant-onlyで
+共通の処理を使う。元Page/guardの終了後に同じkeyのFull Discoveryを行い、元Sourceがfreeへ
+変わった場合だけ別の同作品・同key・同resourceのquota候補を選び直す。自動Fullは
+1 site・1 Batch runにつき最大3回、同一Workは最大1回。変化がなければ同siteの以後の
+自動Discoveryを止める。回数はresource pass間で共有し、失敗や中止で返却しない。
+初回無料・チケットの完了通知がある場合、別話への遷移、本文やアクセス状態が不明な
+場合はUNKNOWNで停止する。Source GETの再実行、チケットPOST、別resourceへの切替、
+本文capture、grantの推測保存は行わない。通常のチケットモーダル経路は変更していない。
+Viewerの表示だけでCatalogをfreeへ変更せず、分類更新は既存のFull Discoveryに任せる。
+CLI flagと出力形式、Core Runner/Policyの変更はない。復旧の共通制御は
+`batch/quota_refresh.py` とCLI orchestrationに置き、詳細は [Core note](00_core.md) を参照する。
+
+12月9日02:53/05:19 JSTのgrant-onlyは、妹は知っている第29話
+（Item 50749 / Source 51056）のCatalogがquotaのまま、実際にはViewerへ302で
+遷移していたため、存在しないモーダルを15秒待って失敗した。共有CDPの専用Pageで
+作品一覧を非消費で確認し、同話のキャンペーン無料表示と既存Discoveryのfree分類を
+確認した。修正後のproduction Adapterのentry-only経路でも同一話の本文を確認し、
+上記理由でスキップした。Source GETは1回、first-party non-GET試行は0、
+`resource_consumed=false`、`quota_release_state=not_attempted`。本文・ZIPの保存はない。
+
+通常CatalogはSQLite backup後、`discover --key imouto-ha-shitte-iru-yanmaga --mode full`
+で更新した。101話をcomplete/exhaustedで観測し、同話はquotaからfreeとなった。
+free 29 / quota 70 / paid 2、新規話1件。既存Itemのstatus/completed_at、quota消費時刻、
+Work resource state、Run/Artifactは不変。証拠・backupは
+`.tmp/yanmaga-grant-20261209/`（`listing.json`、`entry-live.json`、`discovery.log`、
+`catalog-audit.json`、`catalog-before.sqlite`）。新しいチケット消費を伴うBatch全体の
+再実行は行っていない。
+
+追加の自動復旧確認は隔離Catalog/Watchlistで行い、実際のCatalog lockを保持したまま
+DiscoveryServiceのFullを1回実行した。Source 51056はfreeとなり、同じWork/key/resourceの
+Source 51081（quota/work_ticket）が再選択された。入場枠は最大1で、入場処理を始める前に
+明示停止した。Source/Viewer GET・first-party non-GET試行は0、既存Item状態とresource stateは
+不変。通常Catalog・Archiveへの書込みやticket消費はない。`.tmp/qar-live/report.json` が結果。
+
+entry skipの変更時点ではAdapter/Policy UnitとAdapter browser Integrationが319 passed、
+skip 0。自動Fullとquota再選択の経路は人工テストで検証し、追加の実サイト消費は行わない。
+
 ## 終端の待ち時間表示（2026-12-05）
 
 「パラレルパラダイス」第113話（Item 49901 / Source 50208）は、本文18枚を
@@ -83,7 +125,10 @@ This account check never expands a work's episode listing or extends the grant.
 `quota/work_ticket`, including grant-only, also starts with the safe account
 document and complete bounded Rental History. An active target rental without
 a trusted saved grant stops and requires Discovery. After proven absence or an
-expired rental, one Source GET displays the native modal. Its exact same-target
+expired rental, one Source GET normally displays the native modal. A direct
+same-target readable Viewer redirect without a rental completion notice skips
+the resource candidate as described above; it never starts capture or infers a grant.
+The modal's exact same-target
 POST form, authentication, charge, period and enabled submitter are the live
 resource authority; no listing-row marker is needed. Only one normal click is
 allowed. The distinct work-ticket notice, fresh active history, consumption
@@ -127,7 +172,7 @@ cards, access gates and incomplete body sequences cannot prove END.
 
 CLIとCatalog schema、Policy、Core、capture形式の変更はない。
 失敗後の状態更新は既存の `discover --site yanmaga --mode full` のオプション体系を使う。
-通常Catalogへの自動Discoveryや、失敗した話への自動再入場は行わない。
+direct取得の失敗では通常Catalogへの自動Discoveryや、失敗した話への自動再入場は行わない。
 実サイト確認は共有CDPの専用Pageと隔離出力で行った。パラレルパラダイス345話の
 `output/yp345/direct-entry7/` は、Source GET 1回、作品一覧の展開なし、全19ページの
 1127×1600 native pre-JPEG lossless WebPと正常ENDを確認した。全19枚のidentity・順序・hash・

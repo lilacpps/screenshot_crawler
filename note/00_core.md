@@ -1,3 +1,70 @@
+## quota対象が公開無料になった場合の再Discovery・再選択（2026-12-09）
+
+共通Batch/CLI（GUI workerも同経路）がAdapterの明示的な
+`AccessResourceUnavailableError(refresh_discovery=True)` を受け付ける。
+このflagは、操作前の同一対象の既存アクセスを肯定確認した場合に限る。
+通常unavailable、identity不一致、timeout、UNKNOWN、空残数、消費不明に推測で付けない。
+既存の通常captureが非消費で成功する経路は維持し、現在はYanmaga、Magapoke、Zeblack、
+Comic DAYS、Piccoma、ComicFUZ、Hanayume、Younganimalの対応する入口が通知する。
+MagapokeではRunnerが保存した元Source URLと現在URLの完全一致も要求する。
+
+`batch/quota_refresh.py` はrun内の要求・回数を保持する。元のPageとborrowed resolver guardを
+終えた後、CLIが元の登録済みkeyだけを既存DiscoveryServiceでFull同期する。
+Source/Item/Work/site/key/Target locator、現在のWatchlist、selected keys、enabled/archiveを
+前後で検証し、completeかつ同じSourceがavailable/freeへ変わった場合に限り、同じWork・
+key・resourceの別quota候補をPlannerで選び直す。元話と失敗除外話を再操作しない。
+復旧は元のスキップ枠につき最大1候補で、`--limit`の枠を増やさない。
+quota操作は既存のPolicy、live stock resolver、cooldownと消費確認を使う。
+deferredはfresh prepared entry、normal deferredは今回確定した新grantだけをdirect取得する。
+Core RunnerへDiscovery/Catalog依存やsite/resource名分岐は追加しない。
+DiscoveryServiceはCatalog lockを保持する元のTaskで実行し、別Taskはaccess/cancel監視だけを
+行う。別TaskへのCatalog lock ownerの移し替えや、排他ルールの緩和は行わない。
+
+ユーザー指定の上限は、同一siteの1 Batch run全体で自動Full最大3回、同一Work最大1回。
+全resource passで共有し、失敗・中止でも返却しない。同じWorkの別resource要求では一度の
+完全同期を共用する。再選択先でも再び読める状態になった場合に再Fullしない。
+Full後に元話の公開無料化を確認できなければ、そのrunでは同siteの追加自動Fullを止める。
+元の枠が既に完了した場合やresource passが停止済みの場合も、復旧で再開しない。
+不完全同期やaccess拒否は停止する。明示的な手動Discoveryの回数はこの予算の対象外。
+
+自動FullはsiteのAccessGuard、通常のdiscovery pacing、180秒の全体期限で実行する。
+中止・fatalは操作をcancelしてguard/Pageを閉じ、quota再選択へ進めない。
+開始/完了/上限・無変化skipはCLIログとjob eventsへ記録する。本文/ZIP/秘密情報は記録しない。
+新しい設定flag、Catalog schema、出力形式の変更はない。
+
+実サイトはYanmagaの非消費entry skipと通常の対象key Full同期を確認済み。
+隔離Catalog/Watchlistと実際のCatalog lock・DiscoveryServiceで自動Fullを確認した。
+Source 51056はfreeへ更新され、同じWork/key/work_ticketのSource 51081がquotaとして
+再選択された。Full回数は1、再入場上限は1で、quota入場前に明示停止した。
+Source/Viewer GETとfirst-party non-GET試行は0、既存Item状態・resource stateは不変。
+`.tmp/qar-live/report.json` が結果。全site/3回上限と消費を伴う再選択の確認は人工テストで
+代替し、通常Catalogで新たなチケットを消費する再実行は行っていない。
+検証ログは `.tmp/yanmaga-grant-20261209/`。
+CLI/Job events/Batch Planner・Executor/selected keysの6ファイルは最終434 passed、skip 0
+（`shared-latest.log`）。新規の復旧・予算・所有・中止・guard/Page cleanup・Catalog lockは36 passed、skip 0
+（`refresh-tests-latest.log`）。resource停止との接続を含むCLI再選択は45 passed、skip 0
+（`resource-stop-final.log`、後続のprofile/timeout/cancel/lock追加は上記36件で検証）。
+Zeblack/ComicFUZのUnitは90 passed、skip 0（`site-unit.log`）、7サイトの入口選択は
+31 passed / 1015 deselected / skip 0（`site-integration.log`）。Magapokeの元URL bindingを
+追加後の同familyは12 passed / 76 deselected / skip 0（`magapoke-binding-tests.log`）。
+Yanmagaの当初のAdapter/Policy/Adapter browser affectedは319 passed、skip 0
+（`affected.log`）。全体Ruffには変更外の既存DTZ001がMangapark DiscoveryとそのPolicy testに
+各1件あり、変更箇所のRuffとdiff checkはpass。
+Full pytestは分割fail-fastで実行したが、後半が633 passed / 1 failed / skip 0で停止した。
+失敗は `test_younganimal_drains_offscreen_prefetch_before_selecting_capture[rendered]` の
+direct画像取得で、`Younganimal generic locator and screenshot fallback is unsupported`。
+同一ケースの単独再実行と、HEADのYounganimal Adapter/Core例外/CLIを一時overlayした
+再実行でも同じ失敗を確認した。quota/Discovery変更を通らない既存のcaptureケースであり、
+本変更では修正していない。`full-tail-tests.log`、`unrelated-capture-rerun.log`、
+`unrelated-capture-baseline.log` が結果。前半は少なくとも2304 passed時点で全体fail-fastにより
+中断した（`full-tests.log`）。全件passとは扱わず、残りのIntegration/Research/Unitは未実行。
+関連する上記のUnit/browser契約は別途完走した。実消費Liveは追加していない。
+
+主な変更は `core/errors.py`、`batch/quota_refresh.py`、`cli.py`（`src/screenshot_crawler/`）、
+上記8サイトのAdapter/Work・Premium helper、`tests/unit/test_quota_discovery_refresh.py` と
+各サイトの対応Unit/browser tests。SPEC/ARCHITECTURE/DISCOVERY_AND_BATCH、ACCESS_CONTROL_AND_PACING/
+PLAN、MAGAPOKE_BATCH_ACCESS、DECISIONSと各site noteを同期した。Watchlistの既存編集は変更していない。
+
 ## 作品の終了処理と入力ZIPの確認（2026-12-01）
 
 巻統合の入力確認は Catalog と Watchlist を読み取り専用で開き、選択した

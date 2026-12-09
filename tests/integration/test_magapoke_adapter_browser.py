@@ -1250,10 +1250,14 @@ async def test_point_only_panel_skips_requested_ticket_without_click(
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("resource", ["work_ticket", "premium_ticket"])
 @pytest.mark.parametrize("delayed", [False, True])
+@pytest.mark.parametrize("target_binding", ["same", "different", "unbound"])
 async def test_grant_only_preexisting_viewer_skips_without_consumption(
-    browser_page: Page, resource: str, delayed: bool,
+    browser_page: Page, resource: str, delayed: bool, target_binding: str,
 ) -> None:
     page = browser_page
+    source_url = "https://pocket.shonenmagazine.com/title/695/episode/244815"
+    await page.route(source_url, lambda route: route.fulfill(body="<html></html>"))
+    await page.goto(source_url)
     await page.set_content('''
       <div class="c-viewer__comic"></div>
       <script>
@@ -1269,12 +1273,18 @@ async def test_grant_only_preexisting_viewer_skips_without_consumption(
     adapter.page_change_timeout_ms = 1000
     await adapter.configure_run(page, "quota")
     await adapter.configure_quota_resource(page, resource)
+    adapter._requested_source_url = (
+        source_url if target_binding == "same"
+        else source_url.replace("244815", "244816") if target_binding == "different"
+        else None
+    )
     if delayed:
         await page.evaluate("setTimeout(window.showViewer, 100)")
     else:
         await page.evaluate("window.showViewer()")
-    with pytest.raises(AccessResourceUnavailableError, match="^already_accessible$"):
+    with pytest.raises(AccessResourceUnavailableError, match="^already_accessible$") as error:
         await adapter.initialize_entry_only(page)
+    assert error.value.refresh_discovery is (target_binding == "same")
     assert await page.evaluate("window.clicks") == 0
     assert adapter.get_access_consumption().consumed is False
     debug = await adapter.collect_debug_metadata(page)

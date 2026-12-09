@@ -1,5 +1,20 @@
 # Shared Access Control, Pacing, Resource Selection, and Batch Observability
 
+## Pre-action accessible quota target recovery (2026-12-09)
+
+An adapter may opt into scoped Discovery recovery only after positively observing
+the selected target is accessible before any resource action. The shared Batch
+contract in `docs/DISCOVERY_AND_BATCH.md` permits at most three automatic Full
+scans per site per Batch run, one per Work across resource passes. A no-change or
+non-free observation disables further automatic scans for that site. Timeout,
+UNKNOWN, identity mismatch, access rejection and uncertain consumption never opt in.
+After original Page/guard cleanup, the fresh Discovery runs under the site's
+AccessGuard and discovery pacing, with a 180-second bound. Complete same-source
+public-free classification is required before a different same-key/Work/requested
+resource quota target can replace the skipped slot (at most one target).
+Deferred entry and fresh stock resolution retain their existing guard lifecycle.
+The original source is never replayed and no other resource is silently selected.
+
 ## Normal Batch retry / access-stop interaction (2026-11-22)
 
 The normal Batch contract in docs/DISCOVERY_AND_BATCH.md permits one acquisition

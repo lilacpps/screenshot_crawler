@@ -408,12 +408,14 @@ def _live_state(status_value: int, ticket_available_ids: tuple[str, ...]) -> Zeb
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("status", "ticket_ids", "reason", "stop"),
+    ("status", "ticket_ids", "reason", "stop", "entry_only"),
     [
-        (4, ("9265714",), "work_ticket_not_available_for_chapter", False),
-        (4, (), "work_ticket_unavailable", True),
-        (3, ("9265714",), "work_ticket_not_available_for_chapter", False),
-        (5, (), "work_ticket_unavailable", True),
+        (4, ("9265714",), "work_ticket_not_available_for_chapter", False, False),
+        (4, (), "work_ticket_unavailable", True, False),
+        (3, ("9265714",), "work_ticket_not_available_for_chapter", False, False),
+        (5, (), "work_ticket_unavailable", True, False),
+        (0, (), "work_ticket_not_needed", False, True),
+        (1, (), "work_ticket_not_needed", False, True),
     ],
 )
 async def test_quota_live_state_skips_unavailable_without_click(
@@ -422,6 +424,7 @@ async def test_quota_live_state_skips_unavailable_without_click(
     ticket_ids: tuple[str, ...],
     reason: str,
     stop: bool,
+    entry_only: bool,
 ) -> None:
     page = _TicketPage({})
     adapter = ZeblackAdapter()
@@ -444,9 +447,10 @@ async def test_quota_live_state_skips_unavailable_without_click(
         observe,
     )
     with pytest.raises(AccessResourceUnavailableError) as error:
-        await adapter._initialize_quota_entry(page, entry_only=False)  # type: ignore[arg-type]
+        await adapter._initialize_quota_entry(page, entry_only=entry_only)  # type: ignore[arg-type]
     assert error.value.reason == reason
     assert error.value.stop_resource_pass is stop
+    assert error.value.refresh_discovery is (status == 0)
     assert page.clicks == 0
     assert adapter.get_access_consumption().consumed is False
 

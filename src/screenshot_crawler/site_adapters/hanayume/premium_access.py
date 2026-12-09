@@ -366,7 +366,7 @@ def _selection(candidates: tuple[object, ...], count: int, *, reason: str | None
 
 class AlreadyAccessible(AccessResourceUnavailableError):
     def __init__(self) -> None:
-        super().__init__("already_accessible")
+        super().__init__("already_accessible", refresh_discovery=True)
         self.stop_work = False
 
 

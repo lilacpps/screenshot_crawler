@@ -957,7 +957,9 @@ class PiccomaAdapter(SiteAdapter):
         if self._quota_resource in _GRANT_ONLY_TICKET_RESOURCES:
             # A stale grant-only plan must not turn an already-accessible target
             # into a new grant or enter the content reader.
-            raise PiccomaTicketNoActionError(stop_work=False)
+            raise PiccomaTicketNoActionError(
+                stop_work=False, refresh_discovery=access_mode == "free"
+            )
 
         response = await page.goto(
             canonical_piccoma_viewer_url(
