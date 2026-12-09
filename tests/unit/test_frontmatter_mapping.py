@@ -126,8 +126,20 @@ async def test_manual_number_override_and_atomic_swap_require_review(library, pu
     assert state["mappings"]["1"]["volume_override"]
     assert state["mappings"]["1"]["public_volume"] == (None if unnumbered else "2")
     assert state["mappings"]["2"]["product_id"] == product(1).external_id
-    assert public_metadata == [product(2).external_id, product(1).external_id]
+    assert public_metadata == [product(2).external_id]
+    assert state["mappings"]["2"]["public_author_scope"] == "representative_first_volume"
+    assert state["mappings"]["2"]["public_author_source_url"] == product(2).url
     assert mapping.propose_mappings(plan, state, ref)[0].product_id == product(2).external_id
+
+    # A later partial save can still use the confirmed first volume, including an unnumbered one.
+    selections = {2: product(1).external_id}
+    authors = await mapping.read_mapping_authors(root, ref, selections, plan=plan, **args)
+    assert authors == {product(2).external_id: "Writer"}
+    await mapping.confirm_mappings(
+        root, plan, ref, selections, expected_token=load_frontmatter_state(root, plan.inventory)[1],
+        expected_authors=authors, note="Reviewed partial selection", **args,
+    )
+    assert public_metadata == [product(2).external_id, product(2).external_id]
 
 
 @pytest.mark.parametrize("approve", [False, True])
@@ -187,7 +199,7 @@ def test_single_volume_gui_manually_assigns_an_unnumbered_public_product(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["duplicate", "foreign", "author_changed", "cas", "layout"])
+@pytest.mark.parametrize("failure", ["duplicate", "foreign", "review_product_changed", "cas", "layout"])
 async def test_mapping_failure_never_partially_publishes(library, public_metadata, monkeypatch, failure):
     plan, root, args, _, _ = multi_volume(library)
     confirmed(plan, root)
@@ -197,11 +209,6 @@ async def test_mapping_failure_never_partially_publishes(library, public_metadat
         selections = {1: product(2).external_id}
     elif failure == "foreign":
         selections[1] = product(99).external_id
-    elif failure == "author_changed":
-        async def wrong_author(_self, _page, item):
-            public_metadata.append(item.external_id)
-            return "Other Author" if item.external_id == product(1).external_id else "Writer"
-        monkeypatch.setattr(mapping.BookWalkerDiscoveryAdapter, "preview_frontmatter_author", wrong_author)
     if failure == "cas":
         update_mappings(root, plan, {3: None}, token)
         before = load_frontmatter_state(root, plan.inventory)[0]
@@ -210,13 +217,10 @@ async def test_mapping_failure_never_partially_publishes(library, public_metadat
         await mapping.confirm_mappings(
             root, plan, reference(), selections, expected_token=token, note="reviewed", **args,
             fresh_plan=lambda: changed if failure == "layout" else plan,
-            expected_authors={product(1).external_id: "Writer", product(2).external_id: "Writer"},
+            expected_authors={product(1 if failure == "review_product_changed" else 2).external_id: "Writer"},
         )
     assert load_frontmatter_state(root, plan.inventory)[0] == before
-    if failure in {"duplicate", "foreign", "cas"}:
-        assert not public_metadata
-    elif failure == "author_changed":
-        assert public_metadata == [product(2).external_id, product(1).external_id]
+    assert not public_metadata  # Approval reuses the displayed evidence without another GET.
 
 
 @pytest.mark.asyncio
@@ -236,18 +240,22 @@ async def test_public_metadata_is_saved_with_warnings_without_changing_catalog(
     before_catalog, before_watchlist = args['catalog'].read_bytes(), watchlist.read_bytes()
 
     async def author(_self, _page, item):
+        public_metadata.append(item.external_id)
         return public_author
 
     monkeypatch.setattr(mapping.BookWalkerDiscoveryAdapter, 'preview_frontmatter_author', author)
-    authors = await mapping.read_mapping_authors(root, reference(), {1: product(1).external_id}, **args)
+    selections = {1: product(1).external_id, 2: product(2).external_id, 3: product(3).external_id}
+    authors = await mapping.read_mapping_authors(root, reference(), selections, **args)
     assert authors == {product(1).external_id: public_author}
     assert load_frontmatter_state(root, plan.inventory)[0] is None  # review never publishes
-    await mapping.confirm_mappings(root, plan, reference(), {1: product(1).external_id},
+    await mapping.confirm_mappings(root, plan, reference(), selections,
                                    expected_token=None, expected_authors=authors, note='Reviewed public metadata', **args)
+    assert public_metadata == [product(1).external_id]
     saved = load_frontmatter_state(root, plan.inventory)[0]['mappings']['1']
     assert saved['status'] == 'confirmed' and saved['public_author'] == public_author
     assert saved['public_series_title'] == 'Same Title' and saved['metadata_authority'] == 'bookwalker_public'
     assert len(saved['metadata_warnings']) == warning_count
+    assert saved['public_author_source_url'] == product(1).url
     assert args['catalog'].read_bytes() == before_catalog and watchlist.read_bytes() == before_watchlist
 
 
@@ -450,7 +458,8 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
     dialog.save_button.click()
     wait(dialog)
     assert dialog.prepare_button.isEnabled()
-    assert '公開著者：Writer' in confirmations[-1]
+    assert '先頭巻で確認した作品の公開著者：Writer' in confirmations[-1]
+    assert public_metadata == [product(1).external_id, product(1).external_id]  # cancelled review, then approved review
     assert ('注意：' in confirmations[-1]) == (work_author != 'Writer')
     dialog.series_url.setText("https://bookwalker.jp/series/999/list/")
     assert not dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()

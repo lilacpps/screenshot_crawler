@@ -96,7 +96,8 @@ def metadata_warnings(work, reference, author):
     return tuple(warnings)
 
 
-def confirmed_product(inventory, reference, number, product, author, note, *, allow_volume_override=False):
+def confirmed_product(inventory, reference, number, product, author, note, *, allow_volume_override=False,
+                      author_source_url=None):
     """Keep reviewed public metadata; local metadata differences are warnings."""
     entry = {
         **confirm_bookwalker_mapping(
@@ -107,6 +108,8 @@ def confirmed_product(inventory, reference, number, product, author, note, *, al
         "public_series_title": reference.title, "metadata_authority": "bookwalker_public",
         "metadata_warnings": list(metadata_warnings(inventory.work, reference, author)),
     }
+    if author_source_url is not None:
+        entry.update(public_author_scope="representative_first_volume", public_author_source_url=author_source_url)
     if allow_volume_override and product not in reference.candidates(number):
         entry.update(volume_override=True, public_volume=parse_bookwalker_order(product.title)[0])
     return entry

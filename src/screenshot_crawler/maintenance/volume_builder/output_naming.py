@@ -1,4 +1,4 @@
-"""Read public bibliographic evidence for an explicitly requested folder name."""
+"""Read or reuse public bibliographic evidence for the default folder name."""
 
 from screenshot_crawler.site_adapters.bookwalker.discovery import parse_bookwalker_order
 
@@ -30,10 +30,15 @@ def _reviewed_numbering(root, plan, reference):
     return numbered
 
 
-async def read_output_naming(root, plan, *, catalog, watchlist, runtime, url, check, progress):
-    reference = await read_mapping_reference(
-        root, plan, catalog=catalog, watchlist=watchlist, runtime=runtime, url=url, check=check,
-    )
+async def read_output_naming(root, plan, *, catalog, watchlist, runtime, url, check, progress,
+                             reference=None, authors=None):
+    check()
+    if reference is None:
+        reference = await read_mapping_reference(
+            root, plan, catalog=catalog, watchlist=watchlist, runtime=runtime, url=url, check=check,
+        )
+    elif reference.url != url:
+        raise FinalizationStale("確認済みのシリーズとフォルダー名の取得元が異なります")
     numbered = {}
     automatic = True
     for product in reference.products:
@@ -49,10 +54,12 @@ async def read_output_naming(root, plan, *, catalog, watchlist, runtime, url, ch
         if root is None or plan is None:
             raise FinalizationError("公開巻の連続した一覧を確認できません。手動の巻対応が必要です")
         numbered = _reviewed_numbering(root, plan, reference)
-    authors = await read_mapping_authors(
-        root, reference, {1: numbered[1].external_id}, catalog=catalog, runtime=runtime,
-        check=check, progress=progress,
-    )
+    if authors is None or numbered[1].external_id not in authors:
+        authors = await read_mapping_authors(
+            root, reference, {1: numbered[1].external_id}, catalog=catalog, runtime=runtime,
+            check=check, progress=progress,
+        )
+    check()
     if reviewed and _reviewed_numbering(root, plan, reference) != numbered:
         raise FinalizationStale("手動指定した巻対応が公開著者の取得中に変わりました。再取得してください")
     author = authors.get(numbered[1].external_id)

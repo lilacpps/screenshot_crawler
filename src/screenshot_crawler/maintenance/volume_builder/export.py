@@ -304,7 +304,10 @@ def apply_export(
 def _recheck_frontmatter(records, plan, expected, check):
     saved, _, token = load_draft(records, plan.inventory)
     if token is not None and saved != plan.draft:
-        raise FinalizationStale("保存済みの巻設定が変わりました。再確認してください")
+        raise FinalizationStale(
+            "生成計画と保存済みの巻設定が一致しません。終了処理の「入力を再読込」で最新設定を読み、"
+            "開始話・最終収録話・フォルダー名を確認してから、もう一度生成してください"
+        )
     try:
         prepared = plan_frontmatter(records, plan, check=check)
     except FinalizationCancelled:

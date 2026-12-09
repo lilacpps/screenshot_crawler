@@ -342,3 +342,115 @@ def test_folder_name_gui_uses_public_metadata_and_saves_checkbox(library, monkey
     assert calls[0]["replace_existing"] is True
     assert calls[0]["expected_generation"] == json.loads(first.manifest.read_text(encoding="utf-8"))["operation"]
     reopened.reject()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("conflict", [False, True])
+def test_folder_name_default_and_generation_save_without_false_stale(library, monkeypatch, automatic, conflict):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+
+    from screenshot_crawler.gui import work_finalization as gui
+
+    plan, args = prepared(library)
+    save_draft(args["management"], plan.inventory, plan.draft, None)
+    calls = []
+    async def public(*_args, **kwargs):
+        calls.append(kwargs["url"])
+        return naming()
+    monkeypatch.setattr(gui, "read_output_naming", public)
+    if automatic:
+        monkeypatch.setattr(gui.WorkFinalizationDialog, "_output_name_url", lambda _self: naming().source_url)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: (naming().source_url, True))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    app = QApplication.instance() or QApplication([])
+    dialog = gui.WorkFinalizationDialog(
+        plan.inventory.work.work_key, catalog_path=args["catalog"], watchlist_path=args["watchlist"],
+        library_root=args["library"], management_root=args["management"], output_root=args["root"],
+    )
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(.01)
+        app.processEvents()
+        assert not dialog.busy, dialog.status.text()
+    wait()
+    if automatic:
+        assert dialog.draft.output_naming == naming() and not dialog.dirty
+        assert load_draft(args["management"], plan.inventory)[0].output_naming == naming()
+    else:
+        assert not calls
+        dialog.naming_button.click()
+        wait()
+    assert calls == [naming().source_url]
+    dialog.naming_completed.setChecked(False)
+    dialog.use_frontmatter.setChecked(True)
+    if conflict:
+        stored, _, token = load_draft(args["management"], plan.inventory)
+        save_draft(args["management"], plan.inventory, replace(stored, last_episode_is_auto=True), token)
+    dialog.generate_button.click()
+    wait()
+    record = export.work_file(args["management"], "finalization", plan.inventory.work.work_key)
+    if conflict:
+        assert not record.exists()
+        assert "別の画面" in dialog.status.text()
+        assert load_draft(args["management"], plan.inventory)[0].last_episode_is_auto
+        dialog.draft = dialog.saved_draft  # discard the synthetic unsaved UI change on close
+    else:
+        assert record.exists(), dialog.status.text()
+        assert load_draft(args["management"], plan.inventory)[0].output_naming == naming(False)
+        assert not dialog.requires_reload and not dialog.dirty
+        data = json.loads(record.read_text(encoding="utf-8"))
+        assert "frontmatter" in data
+        assert type(args["root"])(data["output"]).name == "Same Title_Public Writer_全03巻"
+    dialog.reject()
+
+
+@pytest.mark.asyncio
+async def test_folder_name_reuses_reviewed_listing_and_author_without_network(library, monkeypatch):
+    plan, root, args, watchlist, _ = multi_volume(library)
+    async def unexpected(*_args, **_kwargs):
+        raise AssertionError("Reviewed bibliography must not be fetched again")
+    monkeypatch.setattr(output_naming, "read_mapping_reference", unexpected)
+    monkeypatch.setattr(output_naming, "read_mapping_authors", unexpected)
+    result = await output_naming.read_output_naming(
+        root, plan, catalog=args["catalog"], watchlist=watchlist, runtime=args["runtime"],
+        url=reference().url, check=lambda: None, progress=lambda _: None,
+        reference=reference(), authors={product(1).external_id: "Writer"},
+    )
+    assert result.author == "Writer" and result.volume_count == 3
+
+
+@pytest.mark.parametrize("source", ["registered", "mapping", "ambiguous", "existing", "missing"])
+def test_default_folder_name_source_is_unique_and_preserves_existing(library, monkeypatch, source):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+    from screenshot_crawler.maintenance.volume_builder import frontmatter_reference
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+        load_frontmatter_state,
+        update_mappings,
+    )
+
+    plan, root, _, watchlist, _ = multi_volume(library)
+    urls = () if source in {"mapping", "missing"} else (reference().url,)
+    if source == "ambiguous":
+        urls += ("https://bookwalker.jp/series/901/list/",)
+    monkeypatch.setattr(frontmatter_reference, "registered_series", lambda *_args: urls)
+    if source == "mapping":
+        entry = frontmatter_reference.confirmed_product(
+            plan.inventory, reference(), 1, product(1), "Writer", "Reviewed",
+        )
+        update_mappings(root, plan, {1: entry}, load_frontmatter_state(root, plan.inventory)[1])
+    draft = replace(plan.draft, output_naming=naming()) if source == "existing" else plan.draft
+    owner = SimpleNamespace(draft=draft, plan=plan, management_root=root, inventory=plan.inventory,
+                            watchlist_path=watchlist, work_key=plan.inventory.work.work_key)
+    assert WorkFinalizationDialog._output_name_url(owner) == (
+        "" if source in {"ambiguous", "missing"} else reference().url
+    )

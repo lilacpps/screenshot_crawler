@@ -54,25 +54,41 @@ async def read_mapping_reference(root, plan, *, catalog, watchlist, runtime, url
 
 async def read_mapping_authors(
     root, reference, selections, *, catalog, runtime, check=lambda: None, progress=lambda _text: None,
+    plan=None,
 ):
-    """Read selected public authors for display before the operator approves."""
+    """Read the first volume once as representative bibliographic evidence."""
     products = {product.external_id: product for product in reference.products}
     ids = tuple(dict.fromkeys(value for value in selections.values() if value is not None))
     if any(product_id not in products for product_id in ids):
         raise FinalizationError("選択した商品を公開一覧で確認できません。再取得してください")
-    authors = {}
+    if not ids:
+        return {}
     with CatalogJobLock(catalog), CatalogJobLock(root / "frontmatter-browser"):
+        effective = dict(selections)
+        if plan is not None and 1 not in effective and (source_id := merge_volume_starts(plan).get(1)):
+            state, _, _ = load_frontmatter_state(root, plan.inventory)
+            first = current_mapping(plan, state, 1, source_id)
+            if first and first.get("status") == "confirmed":
+                effective[1] = first["product_id"]
+        product = representative_product(reference, effective)
         adapter = BookWalkerDiscoveryAdapter()
         async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
-            for product_id in ids:
-                check()
-                product = products[product_id]
-                progress(f"{product.title} の公開著者を確認中…")
-                authors[product_id] = await session.observe(
-                    lambda page, item=product: adapter.preview_frontmatter_author(page, item),
-                )
+            check()
+            progress(f"{product.title} の作品名・著者を確認中…")
+            author = await session.observe(lambda page: adapter.preview_frontmatter_author(page, product))
         check()
-    return authors
+    return {product.external_id: author}
+
+
+def representative_product(reference, selections):
+    """Prefer an explicit actual-volume-one choice, otherwise unique public volume one."""
+    products = {product.external_id: product for product in reference.products}
+    if selections.get(1) in products:
+        return products[selections[1]]
+    candidates = reference.candidates(1)
+    if len(candidates) != 1:
+        raise FinalizationError("作品の書誌を確認するため、実巻1の商品を指定してください")
+    return candidates[0]
 
 
 async def confirm_mappings(
@@ -101,27 +117,35 @@ async def confirm_mappings(
         if len(ids) != len(set(ids)):
             raise FinalizationError("同じBOOK☆WALKER商品を複数巻に対応付けできません")
         entries = {}
-        adapter = BookWalkerDiscoveryAdapter()
-        async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
-            for number, product_id in sorted(selections.items()):
-                check()
-                saved = current_mapping(plan, state, number, starts[number])
-                if product_id is None:
-                    entries[number] = None
-                elif saved and saved.get("status") == "confirmed" and saved.get("product_id") == product_id:
-                    entries[number] = saved
-                else:
-                    product = products[product_id]
-                    progress(f"実巻 {number} → {product.title} の公開書誌を確認中…")
-                    author = await session.observe(lambda page, item=product: adapter.preview_frontmatter_author(page, item))
-                    if expected_authors is not None and (
-                        product_id not in expected_authors or author != expected_authors[product_id]
-                    ):
-                        raise FinalizationStale("確認画面の表示後に公開著者が変わりました。対応を確認し直してください")
-                    entries[number] = confirmed_product(
-                        plan.inventory, reference, number, product, author,
-                        f"{note.strip()}（実巻 {number} → {product.title}）", allow_volume_override=True,
+        representative = representative_product(reference, ownership) if any(selections.values()) else None
+        # Keep the exact evidence shown for approval; saving must not fetch it again.
+        # The mapping CAS and fresh-plan check still reject concurrent local edits.
+        authors = expected_authors
+        if representative is not None:
+            if authors is None:
+                adapter = BookWalkerDiscoveryAdapter()
+                async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
+                    check()
+                    progress(f"{representative.title} の作品名・著者を確認中…")
+                    author = await session.observe(
+                        lambda page: adapter.preview_frontmatter_author(page, representative),
                     )
+                authors = {representative.external_id: author}
+            if set(authors) != {representative.external_id}:
+                raise FinalizationStale("確認した先頭巻と選択商品が一致しません。対応を確認し直してください")
+        for number, product_id in sorted(selections.items()):
+            check()
+            saved = current_mapping(plan, state, number, starts[number])
+            if product_id is None:
+                entries[number] = None
+            elif saved and saved.get("status") == "confirmed" and saved.get("product_id") == product_id:
+                entries[number] = saved
+            else:
+                entries[number] = confirmed_product(
+                    plan.inventory, reference, number, products[product_id], authors[representative.external_id],
+                    f"{note.strip()}（実巻 {number} → {products[product_id].title}）", allow_volume_override=True,
+                    author_source_url=representative.url,
+                )
         check()
         current = fresh_plan() if fresh_plan is not None else plan
         if current.draft != plan.draft or current.inventory.layout_revision != plan.inventory.layout_revision:

@@ -1004,6 +1004,10 @@ and execution controls retain their existing order and meaning.
 `current_mapping()`で開始話bindingとともに検証して利用する。実巻は1から連続、商品は重複なしを必須とし、
 著者読取後も再検証する。不足・旧一覧・別シリーズの対応から全巻数を推定しない。
 フォルダー名は`作品名_作者名_全NN巻(完結)`、完結チェックOFFでは接尾辞を省略する。
+GUIの初回読込・設定保存・商品対応画面の終了時は、名前未設定かつシリーズが一意なら
+自動取得し、`save_draft()`のCASで保存する。全巻対応画面の取得済み一覧・代表著者も
+`read_output_naming(reference=..., authors=...)`へ渡して再利用できる。
+既存の名前は自動更新しない。生成前にも未保存の巻設定をCASで保存してから巻頭承認を読み直す。
 旧巻設定の欠損fieldはNoneとして読み、旧生成計画digestも維持する。
 再生成は元出力先の不在やフォルダー名変更を明示確認で許可し、旧manifestを
 `finalization_history/<Work digest>/<旧operation>.json`へ保持する。旧出力が存在する場合は
@@ -1036,12 +1040,15 @@ Catalog job lockと管理ルート単位の素材準備ロックを持ち、公�
 失敗時には一時取得のみを破棄する。
 `gui/bookwalker_frontmatter.py` は全巻の対応表、全公開商品の選択、巻別枚数と一括結果を扱う。
 `frontmatter_mapping.py` は既存の明示巻番号候補を全巻に適用し、保存済みの有効な手動対応を
-維持する。公開一覧は一度取得し、変更された選択商品を共有CDPの公開書誌セッションで順に
-検証する。GUIは`read_mapping_authors()`で選択商品の公開著者を先に取得し、Workと
-BOOK☆WALKERの書誌および未登録・不一致警告を表示して保存を確認する。
-`confirm_mappings()`は表示済みの公開著者が変わっていないこととCASを再検証する。
+維持する。公開一覧は一度取得し、`read_mapping_authors()`は実巻1の明示選択商品、
+未選択なら有効な保存済みの実巻1対応、なければ公開第1巻の一意な候補を代表として著者を一度取得する。先頭巻を特定できない場合は
+実巻1の商品指定を求める。GUIはWorkとの書誌差分と全巻の商品対応を一つの確認で表示する。
+`confirm_mappings(expected_authors=...)`は確認済みの代表商品IDと入力/CASを検証し、
+公開ページを再取得しない。確認前取得のないサービス呼出しも代表商品の一回だけ取得する。
 書誌のauthorityはBOOK☆WALKERとし、対応に`public_series_title`、`public_author`、
-`metadata_authority`、`metadata_warnings`を記録する。ローカルWork metadataの差分は
+`metadata_authority`、`metadata_warnings`を記録する。
+代表確認には`public_author_scope=representative_first_volume`と`public_author_source_url`を保存する。
+各巻固有の著者を取得したとは解釈しない。ローカルWork metadataの差分は
 ブロックせず、Catalog/WatchlistのWork metadataを自動変更しない。
 単巻GUIも全公開商品を提示し、全巻表と同じ明示override経路で上下巻等を選択できる。
 全巻表での商品変更は当該行を保存対象にする。別巻番号への対応は明示承認と公開巻番号を記録し、

@@ -128,10 +128,14 @@ locatorだけの変更は内容・同一性・巻順・除外の再照合を通�
 同じ最新のシリーズURL/digest、各巻の開始話binding、通常商品全件の一意な網羅、1から連続する実巻を必須とし、
 著者の読取後も対応を再検証する。上下巻の文字や掲載順は自動採番しない。素材の取得は不要。
 不完全・旧一覧・別シリーズ・読取中に変わった対応は使わず、全巻表で手動指定する案内を表示する。
-GUI「BOOK☆WALKERからフォルダー名を取得…」は既存公開一覧・先頭通常巻の著者読取を利用する。
+GUIはフォルダー名が未設定で、有効な保存済み商品対応または登録済みBOOK☆WALKERシリーズが
+一意なら、初回読込・設定保存・商品対応画面終了時に既存公開一覧・先頭通常巻の著者読取で
+自動設定・CAS保存する。全巻対応画面で確認済みの一覧と代表著者も再利用する。
+既存名は自動更新しない。取得元不明・複数候補では選ばず、取得失敗でも設定を上書きしない。
+「BOOK☆WALKERからフォルダー名を取得…」は取得元指定と再取得に使う。
 特殊版を除いた通常巻が一意な1〜N巻であること、生成対象も1〜N巻であることを確認し、
 `作品名_作者名_全NN巻(完結)`にする。完結は既定ONのチェックで省略可能、自動判定はしない。
-Windowsの名前・パス長検証は維持する。未設定の旧Workの名前と生成digest、ZIP名は維持する。
+Windowsの名前・パス長検証は維持する。書誌未取得のままなら従来の名前と生成digestを維持し、ZIP名は変えない。
 
 2026-12-08の上下巻手動対応の変更は`gui/{frontmatter,bookwalker_frontmatter}.py`、
 `maintenance/volume_builder/output_naming.py`（`src/screenshot_crawler/`配下）、
@@ -172,7 +176,25 @@ Ruffとdiff checkもpass。ログは`.tmp/finalized-output-affected.log`・`.tmp
 manifest失敗・プロセス中断後のrollback、途中で無関係な新出力が現れる競合、SHA不一致、確認後の
 世代変更、生成巻不足、書誌の欠番/重複/番号不明/著者欠落、Qtでの取得・チェック保存・再起動・
 移動済み確認を検証した。巻数は固定値でなく公開実巻数を使い、1/4/12/100巻の01/04/12/100表記も検証。
-全巻数と名前の設定は書誌のsnapshotであり、更新する場合は公開情報取得ボタンで再取得する。
+全巻数と名前の設定は書誌のsnapshotであり、既存設定を更新する場合は公開情報取得ボタンで再取得する。
+GUIの生成前には名前・完結チェックを含む画面の巻設定をCASで保存してから巻頭承認を読み直す。
+従来は画面へ反映した未保存のフォルダー名も`export._recheck_frontmatter()`の保存済み設定との
+完全一致検証で外部変更と誤判定していた。生成前保存により誤停止を防ぎ、真の競合は保存段階で拒否する。
+生成サービスの保存済み設定・巻頭素材/承認の再検証は維持し、不一致時の案内は
+「入力を再読込」で開始話・最終収録話・フォルダー名を確認する具体的な手順へ変更した。
+
+2026-12-09の変更ファイルは`gui/{work_finalization,bookwalker_frontmatter}.py`、
+`maintenance/volume_builder/{export,output_naming,frontmatter_mapping,frontmatter_reference}.py`と
+`tests/unit/{test_finalized_output_lifecycle,test_frontmatter_mapping}.py`（productionは`src/screenshot_crawler/`配下）。
+SPEC/ARCHITECTURE/DECISIONS/GUI_READMEと本note・`01_bookwalker.md`を同期した。
+Unit/Qtの上記2ファイルと`test_volume_builder.py`・`test_frontmatter.py`・`test_frontmatter_matching.py`、
+Chromiumの`tests/integration/test_bookwalker_frontmatter_browser.py`は200 passed、skip 0。
+当初の長いbasetempでは既存の履歴JSON保存3件がWindowsのパス長で失敗し、短い`.tmp/bn2`で全件passを確認した。
+保存済み先頭巻を使う部分選択の最終調整後、書誌・全巻対応のUnit/Qt 75件を`.tmp/bn3`で再実行し、全件pass、skip 0。
+変更PythonファイルのRuff/diff checkはpass。全体Ruffは変更外の`mangapark/discovery.py`・
+`test_mangapark_policy.py`に既存DTZ001が各1件ある。
+Full suite/Research/Liveは未実行。変更は終了処理の書誌・設定保存・GUIに限定し、
+公開DOM・reader・capture・共有Core/Catalog schemaは変更していない。S・Aの通常管理設定と素材は書き換えていない。
 今回のfull suite/Research/実際の完成品の再生成・移動は未実行。変更は終了処理内に限定し、
 Core/取得処理は変更せず、終了確定・元ZIP整理と巻頭補完を含む上記の回帰を選択した。
 終了確定の `finalization_receipts/` とCatalog namespaceのjournalは生成manifestと分ける。

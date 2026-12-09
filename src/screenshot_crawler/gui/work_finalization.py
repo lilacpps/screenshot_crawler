@@ -1243,6 +1243,8 @@ class WorkFinalizationDialog(QDialog):
         self._render_plan()
         self._render_reference()
         self.status.setText(warning or "開始話と最終収録話を選択できます。")
+        if not warning:
+            self._ensure_output_name()
 
     def _selected_rows(self):
         if self.inventory is None:
@@ -1458,27 +1460,68 @@ class WorkFinalizationDialog(QDialog):
     def _fetch_output_name(self):
         if self.busy or self.plan is None:
             return
-        from screenshot_crawler.maintenance.volume_builder.frontmatter import load_frontmatter_state
-        state, _, _ = load_frontmatter_state(self.management_root, self.inventory)
-        urls = {entry.get("series_url") for entry in (state or {}).get("mappings", {}).values()
-                if entry.get("status") == "confirmed" and entry.get("series_url")}
-        default = self.draft.output_naming.source_url if self.draft.output_naming else (
-            next(iter(urls)) if len(urls) == 1 else ""
-        )
+        default = self._output_name_url()
         url, ok = QInputDialog.getText(self, "作品フォルダーの公開書誌", "BOOK☆WALKERのシリーズ一覧URL", text=default)
-        if not ok:
+        if ok:
+            self._read_output_name(url.strip())
+
+    def _output_name_url(self):
+        from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+            current_mapping,
+            load_frontmatter_state,
+            merge_volume_starts,
+        )
+        from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import (
+            registered_series,
+        )
+
+        if self.draft.output_naming:
+            return self.draft.output_naming.source_url
+        state, _, _ = load_frontmatter_state(self.management_root, self.inventory)
+        urls = {entry["series_url"] for number, source_id in merge_volume_starts(self.plan).items()
+                if (entry := current_mapping(self.plan, state, number, source_id))
+                and entry.get("status") == "confirmed" and entry.get("series_url")}
+        if urls:
+            return next(iter(urls)) if len(urls) == 1 else ""
+        registered = registered_series(self.watchlist_path, self.work_key)
+        return registered[0] if len(registered) == 1 else ""
+
+    def _ensure_output_name(self, *, reference=None, authors=None):
+        if (self.busy or self.plan is None or self.draft.output_naming is not None
+                or self.dirty or self.requires_reload or self.requires_review):
             return
-        plan = self.plan
+        try:
+            url = reference.url if reference else self._output_name_url()
+        except (ValueError, OSError) as exc:
+            self.status.setText(f"フォルダー名を自動設定できませんでした：{exc}")
+            return
+        if url:
+            self._read_output_name(url, automatic=True, reference=reference, authors=authors)
+
+    def _read_output_name(self, url, *, automatic=False, reference=None, authors=None):
+        plan, token = self.plan, self.token
+        completed = self.naming_completed.isChecked()
         check = self._cancellable_check()
         def read(progress):
-            return asyncio.run(read_output_naming(
+            naming = asyncio.run(read_output_naming(
                 self.management_root, plan, catalog=self.catalog_path, watchlist=self.watchlist_path,
-                runtime=self.runtime_path, url=url.strip(), check=check, progress=progress,
+                runtime=self.runtime_path, url=url, check=check, progress=progress,
+                reference=reference, authors=authors,
             ))
-        def loaded(naming):
-            self.draft = replace(self.draft, output_naming=replace(naming, completed=self.naming_completed.isChecked()))
+            draft = replace(plan.draft, output_naming=replace(naming, completed=completed))
+            new_token = token
+            if automatic:
+                check()
+                with self.completion.active_operation():
+                    new_token = save_draft(self.management_root, plan.inventory, draft, token)
+            return draft, new_token
+        def loaded(value):
+            self.draft, new_token = value
+            if automatic:
+                self.token, self.saved_draft = new_token, self.draft
             self._render_plan()
-            self.status.setText("BOOK☆WALKERの作品名・著者・巻数を反映しました。「巻設定を保存」で保存できます。")
+            self.status.setText("BOOK☆WALKERの作品名・著者・巻数からフォルダー名を自動設定・保存しました。"
+                                if automatic else "BOOK☆WALKERのフォルダー名を反映しました。生成時に巻設定も保存します。")
         self._start(read, loaded, "BOOK☆WALKERの公開書誌を取得中…")
 
     def _save(self):
@@ -1489,10 +1532,10 @@ class WorkFinalizationDialog(QDialog):
             with self.completion.active_operation():
                 return save_draft(self.management_root, inventory, draft, token)
 
-        self._start(
-            save,
-            self._saved, "巻設定を保存中…",
-        )
+        def saved(token):
+            self._saved(token)
+            self._ensure_output_name()
+        self._start(save, saved, "巻設定を保存中…")
 
     def _saved(self, token):
         self.token = token
@@ -1651,12 +1694,15 @@ class WorkFinalizationDialog(QDialog):
 
         if self.frontmatter_button.isEnabled():
             FrontmatterDialog(self, _Worker).exec()
+            self._ensure_output_name()
 
     def _prepare_bookwalker_frontmatter(self):
         from .bookwalker_frontmatter import BookWalkerPreparationDialog
 
         if self.bookwalker_frontmatter_button.isEnabled():
-            BookWalkerPreparationDialog(self, _Worker).exec()
+            dialog = BookWalkerPreparationDialog(self, _Worker)
+            dialog.exec()
+            self._ensure_output_name(reference=dialog.reference, authors=dialog.reviewed_authors)
 
     def _export_args(self):
         text = self.output_root.text().strip()
@@ -1671,6 +1717,17 @@ class WorkFinalizationDialog(QDialog):
     def _generate(self):
         plan = self.plan
         if self.busy or self.requires_review or self.requires_reload or plan is None or not plan.ready:
+            return
+        if self.dirty:
+            # Frontmatter export compares against the saved draft, including folder naming.
+            # Persist this screen's edits with CAS before rebuilding the approved plan.
+            def save(_progress):
+                with self.completion.active_operation():
+                    return save_draft(self.management_root, plan.inventory, plan.draft, self.token)
+            def saved(token):
+                self._saved(token)
+                self._generate()
+            self._start(save, saved, "生成前に巻設定を保存中…")
             return
         if self.use_frontmatter.isChecked():
             from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (

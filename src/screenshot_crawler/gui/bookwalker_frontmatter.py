@@ -64,6 +64,7 @@ class BookWalkerPreparationDialog(QDialog):
         self.root, self.plan = owner.management_root, owner.plan
         self.worker = None
         self.reference = None
+        self.reviewed_authors = None
         self.records = ()
         self.results = {}
         self.cancel = Event()
@@ -362,22 +363,22 @@ class BookWalkerPreparationDialog(QDialog):
             self._fresh_plan()
             return asyncio.run(read_mapping_authors(
                 self.root, self.reference, selections, catalog=self.owner.catalog_path,
-                runtime=self.owner.runtime_path, check=self._check, progress=progress,
+                runtime=self.owner.runtime_path, check=self._check, progress=progress, plan=self.plan,
             ))
 
         self._start(read, lambda authors: self._save_reviewed(selections, edits, authors),
-                    "選択した巻の公開著者を確認中…")
+                    "先頭巻の作品名・著者を確認中…")
 
     def _save_reviewed(self, selections, edits, authors):
         work = self.plan.inventory.work
         summary = f"Work：{work.title}／著者：{work.author or '未登録'}\n"
         summary += f"BOOK☆WALKERの公開シリーズ：{self.reference.title}\n" + self._summary(selections)
         warnings = []
-        for number, product_id in selections.items():
-            if product_id is not None:
-                author = authors[product_id]
-                summary += f"\n実巻 {number} の公開著者：{author or '未取得'}"
-                warnings.extend(metadata_warnings(work, self.reference, author))
+        if authors:
+            representative = next(product for product in self.reference.products if product.external_id in authors)
+            author = authors[representative.external_id]
+            summary += f"\n先頭巻で確認した作品の公開著者：{author or '未取得'}\n確認元：{representative.title}"
+            warnings.extend(metadata_warnings(work, self.reference, author))
         if warnings:
             summary += "\n\n注意：\n" + "\n".join(dict.fromkeys(warnings))
         summary += "\n\nBOOK☆WALKERの公開書誌を優先します。商品・版と実巻の対応を確認して保存しますか？"
@@ -396,7 +397,10 @@ class BookWalkerPreparationDialog(QDialog):
             ))
             return self._snapshot(current, self.reference)
 
-        self._start(save, lambda value: self._loaded(value, edits=edits), "選択した巻対応の公開書誌を確認中…")
+        def saved(value):
+            self.reviewed_authors = authors
+            self._loaded(value, edits=edits)
+        self._start(save, saved, "確認した書誌と巻対応を保存中…")
 
     def _prepare(self):
         if not self.prepare_button.isEnabled():
