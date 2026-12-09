@@ -106,13 +106,18 @@ entry. The resolved title participates in owned-card stabilization and the
 pre-click recheck. Discovery continues to use the visible listing caption.
 
 For a caption of the form `作品名（2）`, the same product link's unique cover
-can also prove a bare-number title or a subtitle. Its title must have the exact
+can also prove a kan-volume title, bare-number title or subtitle. Its title must have the exact
 normalized work name and the same volume in the form `作品名 2` or
-`作品名 2 副題`, with whitespace separating the name and number. The full cover title
+`作品名 2 副題` or `作品名 2巻`, with whitespace separating the name and number. The full cover title
 must stabilize with the owned card, survive the pre-click recheck and match
 the complete normalized Reader title. This is not a general conversion from
 parentheses to bare digits: missing or inconsistent cover evidence is rejected.
 The Reader title is then pinned.
+
+Shared-CDP verification on 2026-12-09 confirmed the last form for
+『アネモネは熱を帯びる』9巻: caption `（9）`, same-card cover alt and Reader
+`９巻`. The bounded normal Runner saved three WebP pages and stopped at
+`max_pages=3`; full-book END/ZIP was not tested and no Catalog was updated.
 
 The entry slice accepts only the same-page HTTPS purchased Viewer route
 `/viewer/purchased/B<digits>/`, normalized equality with the resolved owned

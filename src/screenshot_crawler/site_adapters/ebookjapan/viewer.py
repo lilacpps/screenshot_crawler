@@ -43,12 +43,14 @@ def resolve_owned_card_title(caption: str, cover_alt: object) -> str | None:
 
 
 def resolve_owned_subtitled_title(caption: str, cover_alt: object) -> str | None:
-    """Bind a cover's bare-number/subtitled title to the exact card's volume."""
+    """Bind a cover's kan-volume or bare-number/subtitled title to its card."""
     short_title = _READER_VOLUME_SUFFIX.fullmatch(normalize_title(caption))
     if short_title is None or not isinstance(cover_alt, str):
         return None
     full_title = unicodedata.normalize("NFKC", cover_alt).strip()
-    match = re.fullmatch(
+    # A parenthesized caption may use " N巻" in the Reader only when its own
+    # cover proves the same base and volume; keep the complete cover title.
+    match = _COVER_KAN_VOLUME_SUFFIX.fullmatch(full_title) or re.fullmatch(
         r"(?P<base>.+?)\s+(?P<number>[1-9][0-9]{0,2})(?:\s+\S.*)?", full_title
     )
     if (

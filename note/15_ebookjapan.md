@@ -443,13 +443,35 @@ Reader's own title to check for drift. Missing, ambiguous or conflicting
 evidence prevents entry. Discovery keeps using the visible caption.
 
 The short caption `作品名（2）` also supports the observed cover title forms
-`作品名 2` and `作品名 2 副題`, with whitespace before the number. The unique
+`作品名 2`, `作品名 2 副題` and `作品名 2巻`, with whitespace before the number. The unique
 cover inside the exact product link must supply the same normalized work name
 and volume number (1–999, no leading zeroes). The full alternate title
 participates in owned-card stabilization and the pre-click recheck. The Reader
 must exactly match the normalized full title to use this alias. The adapter
 retains the listing caption as its content-context title in this case.
-There is no general parenthesized-to-bare-number alias without cover evidence.
+There is no general parenthesized-to-bare-number or kan-volume alias without
+cover evidence. CLI/config, output format and Discovery behavior are unchanged.
+Missing cover evidence, mismatched work/volume, leading zeroes or an absent
+separator do not authorize the new kan-volume form.
+
+On 2026-12-09, Item 60666 / Source 60973 failed before saving any pages because
+the caption was `アネモネは熱を帯びる（9）` while the Reader used
+`アネモネは熱を帯びる　９巻`. A fresh shared-CDP owned-card preflight verified
+that the exact product link `/books/642378/A006052446/` supplies that complete
+Reader title in its unique cover alt. The normal Runner after this fix pinned
+the cover-proven title, saved three WebP pages and stopped at `max_pages=3`.
+Evidence is under `output/verification/ej-title-20261209-live/`, including
+`report.json` and the retained run manifest. Only the dedicated Page was closed;
+there were no Catalog or Watchlist writes. Full-book END/ZIP remains unverified
+for this volume. Synthetic Unit and browser Integration regressions cover
+acceptance and rejection of wrong/unproven titles, including pinned-title drift.
+The affected adapter Unit and Viewer Integration files passed 305 tests with
+zero skips. Changed-file Ruff and whitespace checks passed. Full `ruff check
+src tests` still reports two unrelated DTZ001 errors in the unchanged Manga Park
+Discovery/policy tests. Full pytest and Research/Probe tests were not run for
+this site-local title helper change. Pytest emitted existing asyncio deprecation
+and cache-write warnings; no tests failed.
+
 Shared-CDP Chrome verified this on 『偽聖女クソオブザイヤー』5巻
 (`A005963249`). The previous entry stopped before capture on the short caption
 versus full Reader title. The corrected direct entry reached 1/143.
