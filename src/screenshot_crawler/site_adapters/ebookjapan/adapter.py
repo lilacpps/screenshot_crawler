@@ -120,7 +120,7 @@ _TERMINAL_PROFILE_ENUM = frozenset(
     {"angel-dead-end", "angel-dead-end-observed-controls", "muda-book-last", "unknown-modal"}
 )
 _TERMINAL_VARIANT_ENUM = frozenset(
-    {"line-coupon-only-v1", "lottery-plus-native-header-v1"}
+    {"line-coupon-only-v1", "lottery-plus-native-header-v1", "wrapped-recommendations-v1"}
 )
 _TERMINAL_MODULE_KEYS = (
     "review",
@@ -887,6 +887,9 @@ class EbookJapanAdapter(SiteAdapter):
             "header_bar_count": _safe_count(terminal_map.get("headerBarCount")),
             "header_menu_count": _safe_count(terminal_map.get("headerMenuCount")),
             "header_counts": _safe_count_map(terminal_map.get("headerCounts"), _TERMINAL_HEADER_KEYS),
+            "recommendation_action_counts": _safe_count_map(
+                terminal_map.get("recommendationActionCounts"), ("i2i", "author", "forYou", "newArrival")
+            ),
             "partition": _safe_count_map(terminal_map.get("partition"), _TERMINAL_PARTITION_KEYS),
             "native_counter_visible": native_counter_visible,
             "native_counter": counter,
@@ -1142,12 +1145,35 @@ class EbookJapanAdapter(SiteAdapter):
             }
             required_headers = {"close-button", "contents-button", "settings-button"}
             matilda_count = partition.get("matildaBanner", 0)
+            wrapped = terminal.get("variant") == "wrapped-recommendations-v1"
+            arrival_count = modules.get("newArrival") if isinstance(modules, Mapping) else None
+            recommendation_counts = terminal.get("recommendationActionCounts")
+            wrapped_partition_valid = (
+                isinstance(recommendation_counts, Mapping)
+                and set(recommendation_counts) == {"i2i", "author", "forYou", "newArrival"}
+                and all(type(count) is int and count >= 0 for count in recommendation_counts.values())
+                and all(
+                    partition.get(name, 0) == recommendation_counts[name]
+                    for name in ("i2i", "author", "forYou")
+                )
+                and partition.get("recommendNewArrival", 0) == recommendation_counts["newArrival"]
+                and recommendation_counts["newArrival"] <= 2
+            )
             return (
                 isinstance(modules, Mapping)
-                and set(modules) == required_modules
+                and set(modules) == required_modules | ({"newArrival"} if wrapped else set())
                 and all(type(modules.get(name)) is int and modules.get(name) == 1 for name in required_modules)
+                and (
+                    not wrapped or (
+                        type(arrival_count) is int and arrival_count in (0, 1)
+                        and terminal.get("newArrivalShapeValid") is True
+                        and terminal.get("headerControlsPresent") is True
+                        and wrapped_partition_valid
+                        and (arrival_count == 1 or "recommendNewArrival" not in partition)
+                    )
+                )
                 and type(terminal.get("moduleChildCount")) is int
-                and terminal.get("moduleChildCount") == 7
+                and terminal.get("moduleChildCount") == 7 + (arrival_count if wrapped else 0)
                 and terminal.get("viewerIdentityValid") is True
                 and isinstance(headers, Mapping)
                 and set(headers) == required_headers
@@ -1174,13 +1200,14 @@ class EbookJapanAdapter(SiteAdapter):
                 and partition.get("banner") == 2
                 and type(partition.get("header")) is int
                 and partition.get("header") == 3
-                and type(partition.get("author", 0)) is int
-                and partition.get("author", 0) >= 1
-                and type(partition.get("i2i", 0)) is int
-                and partition.get("i2i", 0) >= 1
-                and type(partition.get("forYou", 0)) is int
-                and partition.get("forYou", 0) >= 1
-                and set(partition).issubset(required_modules | {"header", "matildaBanner"})
+                and (
+                    wrapped
+                    or all(partition.get(name, 0) >= 1 for name in ("author", "i2i", "forYou"))
+                )
+                and set(partition).issubset(
+                    required_modules | {"header", "matildaBanner"}
+                    | ({"recommendNewArrival"} if wrapped else set())
+                )
             )
         return False
 

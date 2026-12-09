@@ -49,6 +49,32 @@ WRAPPED_NEW_ARRIVAL_MARKUP = (
 )
 
 
+def _wrapped_muda_markup(markup: str) -> str:
+    for name in ("i2i", "author", "for-you"):
+        start = markup.index(f'<section class="recommend-grid book-last__section book-last__{name}">')
+        end = markup.index('</section>', start)
+        section = markup[start:end]
+        body = section[section.index('>') + 1:]
+        if name == "author":
+            heading_end = body.index('</a>') + 4
+            body = (
+                '<a class="recommend-grid__heading recommend-grid__heading--more" href="/lists/authors/123/">'
+                '<h2 class="recommend-grid__title">Other books</h2>'
+                '<span class="recommend-grid__more"><svg class="recommend-grid__more-icon"></svg></span></a>'
+                + body[heading_end:]
+            )
+        else:
+            body = '<div class="recommend-grid__heading"><h2 class="recommend-grid__title">Related</h2></div>' + body
+        for suffix in ("001", "002", "003"):
+            body = body.replace(f'/books/134336/A000000{suffix}/', f'/books/{int(suffix)}/')
+        markup = markup[:start] + section[:section.index('>') + 1] + '<div>' + body + '</div>' + markup[end:]
+    return markup.replace(
+        '</section></div></div></div></div></div>',
+        '</section>' + WRAPPED_NEW_ARRIVAL_MARKUP.replace('book-last-dead-end__', 'book-last__')
+        + '</div></div></div></div></div>',
+    )
+
+
 @pytest_asyncio.fixture(loop_scope="module")
 async def browser_page(integration_browser: Browser) -> Page:
     context = await integration_browser.new_context(viewport={"width": 1906, "height": 986})
@@ -77,10 +103,11 @@ def _html(
             '<canvas class="page-canvas" width="300" height="150" '
             'style="position:absolute;right:0;width:auto;height:100%"></canvas></div>'
         )
-    if terminal_profile not in {"angel", "angel-observed", "angel-new-arrival", "angel-wrapped", "muda"}:
+    if terminal_profile not in {"angel", "angel-observed", "angel-new-arrival", "angel-wrapped", "muda", "muda-wrapped"}:
         raise ValueError("unsupported neutral terminal profile")
     observed_angel = terminal_profile in {"angel-observed", "angel-wrapped"}
-    has_native_controls = observed_angel or terminal_profile == "muda"
+    is_muda = terminal_profile in {"muda", "muda-wrapped"}
+    has_native_controls = observed_angel or is_muda
     viewer_open = '<div class="comic-viewer">' if has_native_controls else ""
     viewer_close = "</div>" if has_native_controls else ""
     header_controls = (
@@ -89,9 +116,9 @@ def _html(
         '<button class="contents-button">Contents</button><button class="settings-button">Settings</button></div></div>'
         if has_native_controls else ""
     )
-    header_tag = "div" if terminal_profile == "angel-wrapped" else "header"
+    header_tag = "div" if terminal_profile in {"angel-wrapped", "muda-wrapped"} else "header"
     header = f'<{header_tag} class="legacy-comic-header"><span class="legacy-comic-header__title">{TITLE}</span>{header_controls}</{header_tag}>'
-    if terminal_profile == "angel-wrapped":
+    if terminal_profile in {"angel-wrapped", "muda-wrapped"}:
         header = f'<div class="comic-viewer__ui" style="display:contents">{header}</div>'
     terminal_markup = (
         '<div class="comic-viewer__custom-cell comic-viewer__custom-cell--interactive" style="display:none"><div class="viewer-liber__viewer-last-cell">'
@@ -106,9 +133,11 @@ def _html(
         '<section class="recommend-grid book-last__section book-last__author"><a class="recommend-grid__heading recommend-grid__heading--more" href="/books/134336/A000000004/">More</a><ul class="recommend-grid__list"><li class="recommend-grid__item"><a class="recommend-grid__link" href="/books/134336/A000000002/">Related</a></li></ul></section>'
         '<section class="recommend-grid book-last__section book-last__for-you"><ul class="recommend-grid__list"><li class="recommend-grid__item"><a class="recommend-grid__link" href="/books/134336/A000000003/">Related</a></li></ul></section>'
         '</div></div></div></div></div>'
-        if terminal_profile == "muda" else ""
+        if is_muda else ""
     )
-    if terminal_profile != "muda":
+    if terminal_profile == "muda-wrapped":
+        terminal_markup = _wrapped_muda_markup(terminal_markup)
+    if not is_muda:
         observed_lottery = (
             '<button class="banner__row banner__row--lottery">Lottery</button>'
             if observed_angel else ""
@@ -137,7 +166,7 @@ def _html(
       body.toolbar-hidden .legacy-comic-header,
       body.toolbar-hidden .legacy-comic-footer,
       body.toolbar-hidden .seekbar__slider{{display:none}}
-      {'.book-last__author{margin-top:0}' if terminal_profile == 'muda' else ''}
+      {'.book-last__author{margin-top:0}' if is_muda else ''}
       </style></head><body>
       {viewer_open}
       {header}
@@ -191,7 +220,7 @@ def _html(
           else if(window.__ejFixtureMode==='opacity-hidden-terminal'){{terminalShell.style.display='block';terminalShell.style.opacity='0';setTimeout(()=>terminalShell.style.opacity='1',250);}}
           else terminalShell.style.display='block';
           if({str(has_native_controls).lower()}){{document.body.classList.remove('toolbar-hidden');document.querySelector('.legacy-comic-header').hidden=false;document.querySelector('.legacy-comic-footer').hidden=false;}}
-          if('{terminal_profile}'==='muda'&&window.__ejFixtureMode==='muda-transient-header'){{
+          if({str(is_muda).lower()}&&window.__ejFixtureMode==='muda-transient-header'){{
             const header=document.querySelector('.legacy-comic-header'),footer=document.querySelector('.legacy-comic-footer');
             const parent=header.parentNode,next=header.nextSibling,title=header.querySelector('.legacy-comic-header__title');
             const counter=footer.querySelector('.legacy-comic-footer__page-output');
@@ -201,7 +230,7 @@ def _html(
               title.style.visibility='hidden';counter.style.visibility='hidden';controls.forEach(button=>button.style.visibility='hidden');}},260);
             setTimeout(()=>{{title.style.visibility='';counter.style.visibility='';controls.forEach(button=>button.style.visibility='');}},650);
           }}
-          if('{terminal_profile}'==='muda'&&window.__ejFixtureMode==='muda-persistent-partial-header'){{
+          if({str(is_muda).lower()}&&window.__ejFixtureMode==='muda-persistent-partial-header'){{
             const settings=document.querySelector('.legacy-comic-header button.settings-button');
             if(settings)settings.style.visibility='hidden';
           }}
@@ -682,7 +711,7 @@ async def test_core_runner_rejects_an_unverified_final_single_advance(browser_pa
     assert await browser_page.locator(".book-last-dead-end").is_hidden()
 
 
-@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-new-arrival", "angel-wrapped", "muda"])
+@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-new-arrival", "angel-wrapped", "muda", "muda-wrapped"])
 @pytest.mark.parametrize(
     "fixture_mode", ["normal", "delayed-terminal", "opacity-hidden-terminal"]
 )
@@ -719,7 +748,7 @@ async def test_core_runner_accepts_each_observed_book_terminal_profile(
 
     assert result.stop_state.value == "end"
     assert len(result.pages) == 3
-    if terminal_profile in {"angel-new-arrival", "angel-wrapped"}:
+    if terminal_profile in {"angel-new-arrival", "angel-wrapped", "muda-wrapped"}:
         output = tmp_path / "catalog-isolated" / "run"
         manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
         assert [page["sequence"] for page in manifest["pages"]] == [1, 2, 3]
@@ -2398,10 +2427,11 @@ async def test_muda_terminal_rejects_unobserved_matilda_or_banner_actions(
 
 
 @pytest.mark.parametrize("pending_shape", ["header-absent", "header-controls-hidden", "partial-header", "missing-rating-action"])
+@pytest.mark.parametrize("profile", ["muda", "muda-wrapped"])
 async def test_muda_partial_terminal_hydration_is_loading_not_end(
-    browser_page: Page, pending_shape: str,
+    browser_page: Page, pending_shape: str, profile: str,
 ) -> None:
-    baseline = await _show_terminal_profile(browser_page, "muda")
+    baseline = await _show_terminal_profile(browser_page, profile)
     assert baseline["status"] == "end"
     if pending_shape == "header-absent":
         await browser_page.evaluate(
@@ -2471,8 +2501,9 @@ async def test_muda_core_waits_for_header_and_known_actions_before_end(
     }
 
 
+@pytest.mark.parametrize("profile", ["muda", "muda-wrapped"])
 async def test_muda_persistent_partial_header_times_out_without_end_or_zip(
-    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch,
+    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch, profile: str,
 ) -> None:
     from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
 
@@ -2484,7 +2515,7 @@ async def test_muda_persistent_partial_header_times_out_without_end_or_zip(
             tmp_path,
             mode="muda-persistent-partial-header",
             max_pages=10,
-            terminal_profile="muda",
+            terminal_profile=profile,
         )
     assert not list(tmp_path.rglob("*.zip"))
 
@@ -2497,6 +2528,48 @@ async def test_muda_terminal_accepts_observed_author_heading_in_tall_viewport(br
     frame = await _frame(browser_page, current=3)
     assert frame["status"] == "end", json.dumps(frame.get("terminal"), sort_keys=True)
     assert frame["terminal"]["partition"]["author"] == 2
+
+
+@pytest.mark.parametrize("arrival", [False, True])
+async def test_muda_wrapped_terminal_counts_only_visible_scoped_actions(browser_page: Page, arrival: bool) -> None:
+    baseline = await _show_terminal_profile(browser_page, "muda-wrapped")
+    assert baseline["status"] == "end", baseline.get("terminal")
+    assert EbookJapanAdapter._is_verified_end_frame(baseline, total=3)
+    await browser_page.evaluate(
+        """arrival=>{
+          if(!arrival)document.querySelector('.book-last__new-arrival').remove();
+          for(const name of ['author','for-you','new-arrival']){
+            const section=document.querySelector('.book-last__'+name);
+            if(section)section.style.cssText='position:fixed;left:10000px';
+          }
+        }""", arrival,
+    )
+    frame = await _frame(browser_page, current=3)
+    assert frame["status"] == "end", frame.get("terminal")
+    assert frame["terminal"]["moduleCounts"]["newArrival"] == int(arrival)
+    assert frame["terminal"]["recommendationActionCounts"] == {
+        "i2i": 1, "author": 0, "forYou": 0, "newArrival": 0,
+    }
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3)
+
+
+@pytest.mark.parametrize("mutation", [
+    "document.querySelector('.book-last__new-arrival').append(document.createElement('div'))",
+    "document.querySelector('.book-last__new-arrival').after(document.querySelector('.book-last__new-arrival').cloneNode(true))",
+    "document.querySelector('.book-last__new-arrival .recommend-grid__link').href='https://invalid.example/books/134336/A000000012/'",
+    "document.querySelector('.book-last__author .recommend-grid__link').href='/books/1/A000000001/'",
+    "document.querySelector('.book-last__i2i > div').insertAdjacentHTML('beforeend','<button>Unknown</button>')",
+    "document.querySelector('.book-last__inner').append(document.createElement('div'))",
+    "document.querySelector('.legacy-comic-header').after(document.querySelector('.legacy-comic-header').cloneNode(true))",
+    "document.body.append(document.querySelector('.legacy-comic-header button.settings-button'))",
+])
+async def test_muda_wrapped_terminal_rejects_unknown_structure_and_actions(browser_page: Page, mutation: str) -> None:
+    baseline = await _show_terminal_profile(browser_page, "muda-wrapped")
+    assert baseline["status"] == "end", baseline.get("terminal")
+    await browser_page.evaluate(mutation)
+    frame = await _frame(browser_page, current=3)
+    assert frame["status"] == "unknown-terminal-marker", frame.get("terminal")
+    assert not EbookJapanAdapter._is_verified_end_frame(frame, total=3)
 
 
 @pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "muda"])
@@ -2586,7 +2659,7 @@ async def test_adapter_traverses_all_pinned_slots_before_accepting_neutral_end(
     assert await browser_page.evaluate("window.__terminalAdvanceClicks") == clicks_at_end
 
 
-@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed"])
+@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "muda-wrapped"])
 async def test_reader_end_is_rejected_until_every_frozen_slot_was_captured(
     browser_page: Page, terminal_profile: str,
 ) -> None:
@@ -2612,7 +2685,8 @@ async def test_reader_end_is_rejected_until_every_frozen_slot_was_captured(
           document.querySelector('.seekbar__slider').style.display='none';
           document.querySelector('.comic-viewer__custom-cell--interactive').style.display='block';
           document.querySelector('.viewer-last-shell').style.display='block';
-          document.querySelector('.book-last-dead-end').style.display='block';
+          const marker=document.querySelector('.book-last-dead-end');
+          if(marker)marker.style.display='block';
         }"""
     )
 

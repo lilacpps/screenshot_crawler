@@ -171,7 +171,16 @@ arrival alerts and product pages, respectively. The three native header
 controls can be under the direct Reader header or under its header inside one
 direct `.comic-viewer__ui` `DIV`. Full capture coverage and a complete action
 partition are required for END. Muda END is scoped to the pinned seven-module
-`.book-last` layout.
+`.book-last` layout, or the observed wrapped recommendation variant with an
+optional eighth new-arrival section. The wrapped variant validates all three
+recommendation heading/list wrappers and same-origin series/author links;
+new-arrival requires the arrival-alerts heading and one product link. Its header
+must be inside the sole direct `.comic-viewer__ui` `DIV`. Each recommendation
+section's visible action count must match the exhaustive partition, including
+zero for sections below the viewport. The fixed variant and visible counts are
+included in safe terminal diagnostics. The 2026-12-09 bounded live check passed
+the terminal predicate for the owned 『あそびあそばせ』14巻 (146 pages), without
+a new full-volume capture, ZIP or Catalog write; see `note/15_ebookjapan.md`.
 The terminal classifier recognizes only the observed single `a.matilda-banner`
 under its exact banner module and reports `loading` during bounded
 header/control hydration while all visible actions are classified and none

@@ -1,5 +1,59 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## Wrapped book-last terminal sections (2026-12-09)
+
+Normal direct Batch for 『あそびあそばせ』14巻 (Item 60668 / Source 60975,
+`A003599552`) saved all 146 pages, then stopped at `unknown-terminal-marker`.
+The saved diagnostics show complete ordered coverage, unchanged Reader identity,
+zero visible body canvases and the scoped `.book-last` shell. The failure was
+an unsupported terminal layout: eight sections instead of seven, recommendation
+heading/list wrappers, and a native header inside `.comic-viewer__ui`.
+The exception's generic "changed identity" wording did not indicate an actual
+product or document mismatch in this case.
+
+The classifier retains the existing seven-module profile and adds
+`wrapped-recommendations-v1`. This variant requires the observed sole classless
+`DIV` around each i2i, author and for-you recommendation heading/list. Author
+headings must target the same-origin `/lists/authors/<id>/` route; each list item
+must target `/books/<series>/`. An optional eighth new-arrival section uses the
+same wrapped layout, the exact `/mypage/arrival-alerts/all/` heading and one
+`/books/<series>/<product>/` item. No other direct inner child is accepted.
+The native header is a `DIV` directly inside the sole direct
+`.comic-viewer__ui` `DIV`; its bar/menu ancestry and all three visible native
+controls remain required. Missing/partial header or required controls wait only
+within the existing 20-second bound. Unknown/outside actions, duplicate or
+malformed sections, modal state and incomplete coverage cannot produce END.
+
+Recommendation sections can be below the viewport on the tall terminal page.
+For this structurally validated variant, the exhaustive visible action partition
+must match each section's actual visible count, including zero. It no longer
+requires a visible author, for-you or new-arrival link when that section is
+outside the viewport. No scrolling, recommendation/next-volume clicks or
+inferred native page numbers are introduced. Safe terminal diagnostics include
+the fixed variant and per-section visible counts. Existing CLI/YAML and capture,
+source/pixel, access and coverage contracts are unchanged.
+
+A bounded shared-CDP check reproduced the original failure, then entered the
+same owned product at 1/146, used the native seek control for the final single
+ordinal 0, and made one normal left-edge advance. The updated frame predicate
+and Python END verifier passed with 15 fully classified visible actions, three
+native header controls and zero unknown actions. Author, for-you and new-arrival
+actions were below the viewport and correctly counted as zero. Evidence:
+`output/verification/ej-terminal-20261209/live.json`. The dedicated Pages closed;
+the probe made no capture calls or Catalog/Watchlist writes. This verifies the
+terminal predicate, not a new full-volume Batch or ZIP. Existing failed-run files
+are retained; there is no new resume or automatic failure-to-completion path.
+
+Validation: all ebookjapan Unit and local Chromium Integration tests passed
+564 cases with zero skips. This includes wrapped terminal Runner-to-ZIP flows,
+off-viewport recommendations, optional arrivals, incomplete coverage, bounded
+partial-header waits and malformed/duplicate/outside-action rejection. Log:
+`output/verification/ej-terminal-20261209/pytest-affected.log`. Targeted Ruff and
+changed-file whitespace checks passed. Whole-tree `ruff check src tests`
+reported two pre-existing DTZ001 findings in Manga Park discovery/policy tests.
+Full pytest and Research/Probe tests were not run for this site-local change;
+no research helper was changed. Full-volume live reacquisition remains untested.
+
 ## Native 1440 × 2048 Reader pages (2026-12-06)
 
 Batch diagnostics for Item 60659 / Source 60966 recorded a purchased Reader at
@@ -666,7 +720,7 @@ rejected. A later isolated **hide-before-fit** diagnostic at the measured 1906 b
 
 `capture_page()` conditionally emits C from verified source ROIs or a complete fresh D compositor spread. D parts retain `capture_class=D`, `fallback_reason_code=SOURCE_NATIVE_PROOF_NOT_ESTABLISHED`, and revision `ebookjapan-owned-rendered-png-v1-20261108`; their `source_provenance` is `UNKNOWN` and `native_page_number=None`. Current C parts record `capture_method=C_source_roi_lossless`, `capture_class=C`, revision `ebookjapan-owned-source-roi-v2-20261109`, and `source_provenance=VERIFIED_SOURCE_ROI`; the per-call safe attempt projection identifies conditional adoption and any D fallback reason. Expected source-proof unavailability falls back only after capturing a complete fresh D spread; fatal access/rights/route/layout/reset/context/internal errors propagate. The current D renderer uses the public Viewer keyboard shortcut `i` to hide the toolbar before it fits the task-owned Page viewport. It requires a freshly verified route/document/layout and pinned frame, unchanged viewport/slot/canvas/paint signature, BODY focus without editable mode or modal UI, and repeats the BODY/modal guard immediately before the key after the final frame read. It allows blur only from the exact verified native range; it does not send `i` to an unknown focus target. Afterward it requires the toolbar hidden with the pinned Reader frame and capture surface intact; any still-visible native counter must retain its value, while a hidden counter remains unknown. This production action has no fixed entry viewport, DPR, backing-size, or canvas-rectangle profile. The prior post-fit center-click page turn remains historical evidence for removing geometry-dependent mouse action; the current capture path still hides first and fits second. The fit keeps either the exact unchanged full-draw signature or a fresh complete draw, while rejecting reset without redraw. The pinned frame must remain stable across two animation frames. Before and after each sample the unchanged D surface guards reject clipped/off-viewport canvases, unsafe canvas/ancestor transforms, opacity, filter, mask/blend, generated pseudo-elements, and painted overlaps from a bounded 20,000-node inventory; a 5x5 `elementFromPoint` grid is an additional occlusion check. A narrow local qualifier permits only an unrelated, complete HTML image with a simple solid finite outline when exact client/bounding rectangles agree, the image and all ancestors satisfy the supported HTML/no-effect/translation-only checks, DPR is at least 1, and the outline bounds expanded by width + absolute offset + 2 CSS pixels are strictly disjoint from every target canvas. Contact, target/ancestor outlines, unknown effects, and unsupported geometry still fail closed. This is a bounded supported Chromium case, not a universal CSS paint proof. The image that triggered the earlier live rejection has not been identified or shown to meet this qualifier; the positive disjoint-outline branch has not yet been exercised live. Two CSS-scale samples must still decode to equal RGBA and preserve route/document/slot/canvas/draw state; all spread parts return atomically. Metadata records run-local slot IDs, physical right-to-left order, `native_page_number=None`, an actually visible native counter only, and `source_provenance=UNKNOWN`. Core generic locator fallback remains blocked.
 
-Normal advance uses the observed non-interactive left-edge page region. Before clicking, the current implementation rechecks committed slot/canvas nodes, backing dimensions, CSS rectangles, draw geometry, route, document, layout, and observer state in the same DOM sample used to bind the x=12 hit. Drift, an unpinned hit, interactive/modal/terminal ancestors, or unknown state fail before click. END requires complete ordered coverage plus one of two observed scoped profiles: Angel's exact terminal message and exhaustive scoped action partition, or Mudazumo's pinned `.book-last` shell/cell and observed seven-module/action partition, including only the one exact `a.matilda-banner` beneath its pinned banner module. Angel also checks the optional new-arrival section and native header ancestry described in Final single pages and scoped terminal recommendations. Muda header/control hydration remains `loading` until the complete three-control header and exact required action partition are present. Inactive hidden roots remain LOADING; visible malformed, modal, unknown, or extra actions remain fatal. Other D surface guards and atomic spread capture remain unchanged by the narrow outline exception.
+Normal advance uses the observed non-interactive left-edge page region. Before clicking, the current implementation rechecks committed slot/canvas nodes, backing dimensions, CSS rectangles, draw geometry, route, document, layout, and observer state in the same DOM sample used to bind the x=12 hit. Drift, an unpinned hit, interactive/modal/terminal ancestors, or unknown state fail before click. END requires complete ordered coverage plus one of two observed scoped profiles: Angel's exact terminal message and exhaustive scoped action partition, or the pinned `.book-last` shell/cell with its legacy seven-module/action partition or observed wrapped-recommendation variant and optional eighth new-arrival section, including only the one exact `a.matilda-banner` beneath its pinned banner module. Angel also checks the optional new-arrival section and native header ancestry described in Final single pages and scoped terminal recommendations. Muda header/control hydration remains `loading` until the complete three-control header and exact required action partition are present. Inactive hidden roots remain LOADING; visible malformed, modal, unknown, or extra actions remain fatal. Other D surface guards and atomic spread capture remain unchanged by the narrow outline exception.
 
 Production CoreRunner history includes several distinct runs. Historical `core-run-angel10-20261107-200001-949259` reached END and created a ZIP but lost its current manifest during packaging; it remains PARTIAL, with an old/new comparison of 285/287 positions exact and 23 differing pixels. Historical `core-run-angel10-20261107-202212-410192` failed closed at page 285 with `outset-painted-element:img`. A later bounded 287/287 qualifier sample found zero candidate IMG nodes and did not identify the prior offender. The accepted current run is `core-run-angel10-20261107-215910-399914`: 287 ordered D pages reached actual END and produced a completed isolated ZIP with the exact prepackage manifest retained. The manifest SHA-256 is `3344d568e48089ec157e148cb20e30345edb71fcf7deae6e42b3c0a5cf2c4237`; the ZIP SHA-256 is `55d3e7298d1c9278f75e19e6540d26f940accd2f9c8c506dc303a5939f1d3933` (209,716,162 bytes). Tester passed 20 artifact checks and 9 visual samples; Reviewer and Lead accepted this one-work D baseline. Catalog before/after SHA matched at `7fce06b7e223c0c7abd7d48afdc7ec78dccb95b6e27b60317977971e048b6a1b`; owned Page close was confirmed 1/1. The run proves neither A/B/C nor a general capture policy, and does not resolve the earlier IMG failure.
 

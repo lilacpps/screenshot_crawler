@@ -832,6 +832,31 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
   const terminal={profile:null,rootCount:0,innerCount:0,rootVisible:false,innerVisible:false,rootInViewport:false,innerInViewport:false,insidePinnedLayout:false,visibleSlotCount:visibleSlots.length,
     visiblePageCanvasCount:pageCanvasCount,visibleActionCount:visibleActions,actionInventoryCapped,modalCount,unknownActionCount:0,
     unknownOutsideKnownRegionCount:0,unknownActionScopeKnown:false,riskyActionCount:0,partition:{},moduleCounts:{},newArrivalShapeValid:false,headerCounts:{},nativeCounterVisible:counterVisible,nativeCounter:counter};
+  const exactRecommendationHref=(anchor,path)=>{
+    try{
+      const url=new URL(anchor.href);
+      return url.origin===location.origin&&!url.username&&!url.password&&!url.search&&!url.hash&&path.test(url.pathname);
+    }catch{return false;}
+  };
+  const wrappedRecommendation=(module,{headingPath,itemPath=/^\/books\/[1-9][0-9]*\/$/,singleItem=false}={})=>{
+    const body=module?.firstElementChild;
+    if(module?.tagName!=='SECTION'||module.children.length!==1
+      ||body?.tagName!=='DIV'||body.classList.length!==0||body.children.length!==2)return null;
+    const [heading,list]=body.children;
+    if(!heading.matches(headingPath?'a.recommend-grid__heading.recommend-grid__heading--more':'div.recommend-grid__heading')
+      ||heading.children.length!==(headingPath?2:1)||!heading.firstElementChild.matches('h2.recommend-grid__title')
+      ||!list.matches('ul.recommend-grid__list')||list.children.length===0||(singleItem&&list.children.length!==1))return null;
+    if(headingPath){
+      const more=heading.lastElementChild;
+      if(!more.matches('span.recommend-grid__more')||more.children.length!==1
+        ||!more.firstElementChild.matches('svg.recommend-grid__more-icon')
+        ||!exactRecommendationHref(heading,headingPath))return null;
+    }
+    if(![...list.children].every(item=>item.matches('li.recommend-grid__item')&&item.children.length===1
+      &&item.firstElementChild.matches('a.recommend-grid__link')
+      &&exactRecommendationHref(item.firstElementChild,itemPath)))return null;
+    return {heading:headingPath?heading:null,list};
+  };
   const angelRoots=[...document.querySelectorAll('.book-last-dead-end')];
   const angelMarkers=[...document.querySelectorAll('.next-item.book-last-dead-end__next')];
   const mudaRoots=[...document.querySelectorAll('.book-last')];
@@ -896,31 +921,6 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
     terminal.markerVisible=!!marker&&visible(marker)&&markerRect.viewport;
     terminal.markerTextExact=!!marker&&marker.tagName==='DIV'&&normalize(marker.innerText||marker.textContent)==='\u3053\u306e\u4f5c\u54c1\u306f\u3053\u3053\u307e\u3067\u3067\u3059';
     terminal.markerControls=marker?[...marker.querySelectorAll('a,button,[role="button"],input,select,textarea,[contenteditable="true"]')].filter(visible).length:null;
-    const exactRecommendationHref=(anchor,path)=>{
-      try{
-        const url=new URL(anchor.href);
-        return url.origin===location.origin&&!url.username&&!url.password&&!url.search&&!url.hash&&path.test(url.pathname);
-      }catch{return false;}
-    };
-    const wrappedRecommendation=(module,{headingPath,itemPath=/^\/books\/[1-9][0-9]*\/$/,singleItem=false}={})=>{
-      const body=module?.firstElementChild;
-      if(module?.tagName!=='SECTION'||module.children.length!==1
-        ||body?.tagName!=='DIV'||body.classList.length!==0||body.children.length!==2)return null;
-      const [heading,list]=body.children;
-      if(!heading.matches(headingPath?'a.recommend-grid__heading.recommend-grid__heading--more':'div.recommend-grid__heading')
-        ||heading.children.length!==(headingPath?2:1)||!heading.firstElementChild.matches('h2.recommend-grid__title')
-        ||!list.matches('ul.recommend-grid__list')||list.children.length===0||(singleItem&&list.children.length!==1))return null;
-      if(headingPath){
-        const more=heading.lastElementChild;
-        if(!more.matches('span.recommend-grid__more')||more.children.length!==1
-          ||!more.firstElementChild.matches('svg.recommend-grid__more-icon')
-          ||!exactRecommendationHref(heading,headingPath))return null;
-      }
-      if(![...list.children].every(item=>item.matches('li.recommend-grid__item')&&item.children.length===1
-        &&item.firstElementChild.matches('a.recommend-grid__link')
-        &&exactRecommendationHref(item.firstElementChild,itemPath)))return null;
-      return {heading:headingPath?heading:null,list};
-    };
     const newArrival=modules.newArrival.length===1?modules.newArrival[0]:null;
     const wrappedNewArrival=wrappedRecommendation(newArrival,{
       headingPath:/^\/mypage\/arrival-alerts\/all\/$/,
@@ -1009,6 +1009,8 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
     const customCell=lastCell?.parentElement?.matches('.comic-viewer__custom-cell--interactive')?lastCell.parentElement:null;
     const viewer=layout?.closest('.comic-viewer')||null;
     const header=viewer?[...viewer.querySelectorAll(':scope > .legacy-comic-header')]:[];
+    const uiRoots=viewer?[...viewer.querySelectorAll(':scope > div.comic-viewer__ui')]:[];
+    if(uiRoots.length===1)header.push(...uiRoots[0].querySelectorAll(':scope > div.legacy-comic-header'));
     const globalHeaders=[...document.querySelectorAll('.legacy-comic-header')];
     terminal.shellChainValid=!!root&&!!inner&&!!shell&&!!lastCell&&!!customCell&&customCell.contains(root);
     terminal.insidePinnedLayout=terminal.shellChainValid&&isUnder(customCell,layout);
@@ -1032,6 +1034,40 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
     };
     terminal.headerCounts=headerControls;
     const requiredModulesPresent=Object.values(terminal.moduleCounts).every(count=>count===1)&&Object.values(terminal.moduleCounts).length===7;
+    const moduleFor=name=>inner?[...inner.children].find(e=>e.matches(requiredModules[name])):null;
+    const wrappedRecommendations={
+      i2i:wrappedRecommendation(moduleFor('i2i')),
+      author:wrappedRecommendation(moduleFor('author'),{headingPath:/^\/lists\/authors\/[1-9][0-9]*\/$/}),
+      forYou:wrappedRecommendation(moduleFor('forYou')),
+    };
+    const arrivals=inner?[...inner.children].filter(e=>e.matches('section.recommend-grid.book-last__section.book-last__new-arrival')):[];
+    const wrappedArrival=arrivals.length===1?wrappedRecommendation(arrivals[0],{
+      headingPath:/^\/mypage\/arrival-alerts\/all\/$/,
+      itemPath:/^\/books\/[1-9][0-9]*\/A[0-9]+\/$/,
+      singleItem:true,
+    }):null;
+    const wrappedVariant=Object.values(wrappedRecommendations).every(Boolean)
+      &&uiRoots.length===1&&((header.length===0&&globalHeaders.length===0)
+        ||(header.length===1&&headerNode?.parentElement===uiRoots[0]));
+    const arrivalValid=arrivals.length===0||(wrappedVariant&&arrivals.length===1&&!!wrappedArrival);
+    if(wrappedVariant){
+      terminal.variant='wrapped-recommendations-v1';
+      terminal.moduleCounts.newArrival=arrivals.length;
+      terminal.newArrivalShapeValid=arrivalValid;
+      // These validated sections can be below the viewport in the tall book-last page.
+      // Match the visible inventory exactly instead of requiring a link from each section.
+      terminal.recommendationActionCounts=Object.fromEntries(
+        Object.keys(wrappedRecommendations).map(name=>[name,actionable.filter(action=>moduleFor(name)?.contains(action)).length]));
+      terminal.recommendationActionCounts.newArrival=arrivals.length===1
+        ?actionable.filter(action=>arrivals[0].contains(action)).length:0;
+    }
+    const headerDomCounts=['close-button','contents-button','settings-button'].map(name=>
+      headerNode?.querySelectorAll('button.'+name).length??0);
+    terminal.headerControlsPresent=headerDomCounts.every(count=>count===1)
+      &&bars.length===1&&menus.length===1
+      &&bars[0].querySelectorAll(':scope > button.close-button').length===1
+      &&menus[0].querySelectorAll(':scope > button.contents-button').length===1
+      &&menus[0].querySelectorAll(':scope > button.settings-button').length===1;
     const headerCountsValid=Object.values(headerControls).every(count=>count===1)&&header.length===1&&bars.length===1&&menus.length===1;
     const headerShapeBounded=header.length<=1&&globalHeaders.length===header.length&&bars.length<=1&&menus.length<=1
       &&Object.values(headerControls).every(count=>count<=1);
@@ -1039,7 +1075,7 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
     const matildaAnchor=matildaAnchors.length===1?matildaAnchors[0]:null;
     const baseTerminalStructure=!!root&&!!inner&&terminal.rootVisible&&terminal.innerVisible
       &&terminal.rootInViewport&&terminal.innerInViewport&&terminal.shellChainValid&&terminal.insidePinnedLayout
-      &&terminal.viewerIdentityValid&&requiredModulesPresent&&terminal.moduleChildCount===7
+      &&terminal.viewerIdentityValid&&requiredModulesPresent&&arrivalValid&&terminal.moduleChildCount===7+arrivals.length
       &&angelRoots.length===0&&angelMarkers.length===0&&pageCanvasCount===0&&visibleSlots.length===0&&modalCount===0;
     if(!actionInventoryCapped&&baseTerminalStructure&&headerShapeBounded){
       for(const action of actionable){
@@ -1070,7 +1106,14 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
             &&action.parentElement.parentElement.parentElement===module)category=moduleName;
           else if(moduleName==='author'&&module.parentElement===inner
             &&action.matches('a.recommend-grid__heading.recommend-grid__heading--more')&&action.parentElement===module)category='author';
+          if(!category&&wrappedVariant&&module.parentElement===inner){
+            const wrapped=wrappedRecommendations[moduleName];
+            if(wrapped&&(action===wrapped.heading||(action.matches('a.recommend-grid__link')
+              &&action.parentElement?.parentElement===wrapped.list)))category=moduleName;
+          }
         }
+        if(!category&&wrappedVariant&&wrappedArrival&&(action===wrappedArrival.heading
+          ||(action.matches('a.recommend-grid__link')&&action.parentElement?.parentElement===wrappedArrival.list)))category='recommendNewArrival';
         const closeAction=action.matches('button.close-button')&&bars.length===1&&action.parentElement===bars[0];
         const contentsAction=action.matches('button.contents-button')&&menus.length===1&&action.parentElement===menus[0];
         const settingsAction=action.matches('button.settings-button')&&menus.length===1&&action.parentElement===menus[0];
@@ -1088,12 +1131,16 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
       &&Object.values(terminal.partition).reduce((sum,count)=>sum+count,0)===visibleActions;
     const matildaCount=terminal.partition.matildaBanner||0;
     terminal.mudaPartitionReady=terminal.partition.review===1&&terminal.partition.nextItem===1
-      &&terminal.partition.cta===1&&terminal.partition.banner===2&&terminal.partition.header===3
-      &&(terminal.partition.author||0)>=1&&(terminal.partition.i2i||0)>=1&&(terminal.partition.forYou||0)>=1
+      &&terminal.partition.cta===1&&terminal.partition.banner===2
+      &&terminal.partition.header===3
+      &&(wrappedVariant
+        ?Object.keys(wrappedRecommendations).every(name=>(terminal.partition[name]||0)===terminal.recommendationActionCounts[name])
+          &&(terminal.partition.recommendNewArrival||0)===terminal.recommendationActionCounts.newArrival
+        :(terminal.partition.author||0)>=1&&(terminal.partition.i2i||0)>=1&&(terminal.partition.forYou||0)>=1)
       &&(matildaCount===0||matildaCount===1);
     terminal.unknownActionScopeKnown=baseTerminalStructure&&terminal.actionPartitionComplete;
     if(baseTerminalStructure&&headerShapeBounded&&terminal.actionPartitionComplete){
-      if(!headerCountsValid||!terminal.mudaPartitionReady){
+      if(!headerCountsValid||(wrappedVariant&&!terminal.headerControlsPresent)||!terminal.mudaPartitionReady){
         return {status:'loading',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,
           counter,counterVisible,toolbarVisible:headerVisible||counterVisible,terminal};
       }

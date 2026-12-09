@@ -290,8 +290,20 @@ def _observed_muda_terminal_frame() -> dict[str, object]:
     }
 
 
-def test_muda_end_requires_pinned_layout_full_header_and_observed_matilda_action() -> None:
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_muda_end_requires_pinned_layout_full_header_and_observed_matilda_action(wrapped: bool) -> None:
     frame = _observed_muda_terminal_frame()
+    if wrapped:
+        terminal = frame["terminal"]
+        terminal.update(
+            variant="wrapped-recommendations-v1", moduleChildCount=8,
+            newArrivalShapeValid=True, headerControlsPresent=True,
+            recommendationActionCounts={"i2i": 1, "author": 0, "forYou": 0, "newArrival": 0},
+        )
+        terminal["moduleCounts"]["newArrival"] = 1
+        del terminal["partition"]["author"], terminal["partition"]["forYou"]
+        frame["visibleActions"] = sum(terminal["partition"].values())
+        terminal["visibleActionCount"] = frame["visibleActions"]
     assert EbookJapanAdapter._is_verified_end_frame(frame, total=193) is True
 
     for mutation in (
@@ -309,6 +321,21 @@ def test_muda_end_requires_pinned_layout_full_header_and_observed_matilda_action
         forged["visibleActions"] = sum(forged["terminal"]["partition"].values())
         forged["terminal"]["visibleActionCount"] = forged["visibleActions"]
         assert EbookJapanAdapter._is_verified_end_frame(forged, total=193) is False
+
+    if wrapped:
+        for mutation in (
+            lambda t: t.update(moduleChildCount=7),
+            lambda t: t.update(newArrivalShapeValid=False),
+            lambda t: t.update(headerControlsPresent=False),
+            lambda t: t["recommendationActionCounts"].update(author=1),
+            lambda t: t["moduleCounts"].update(newArrival=2),
+            lambda t: t["partition"].update(recommendNewArrival=1),
+        ):
+            forged = copy.deepcopy(frame)
+            mutation(forged["terminal"])
+            forged["visibleActions"] = sum(forged["terminal"]["partition"].values())
+            forged["terminal"]["visibleActionCount"] = forged["visibleActions"]
+            assert EbookJapanAdapter._is_verified_end_frame(forged, total=193) is False
 
 
 def _observed_angel_unknown_terminal_frame() -> dict[str, object]:
