@@ -1,5 +1,59 @@
 # HERO'S WEB current implementation
 
+## 再開位置のPR初期化待機（2026-12-10）
+
+17:13〜17:14の通常Batchで8話（Source 57084 / 57090 / 57106 / 57108 /
+57123 / 57124 / 57125 / 57126）が本文0枚で
+`Viewer layout is not the observed RTL spread` により停止した。
+直前の画面外先読み修正後、57127〜57129の3話は通常Batchで成功しており、今回は
+取得中の画素変化ではなく、再開位置における `mode-has-pr` の初期化待ちが原因だった。
+
+共有CDPの専用Pageで8話すべてを修正前に再現し、判定へ渡ったsnapshotを保存した。
+wrapper数 / seek max / 復元seekは、39/39/25、33/33/11、31/31/11、39/39/29、
+27/27/19、35/35/31（2話）、33/33/11。全例で欠けていた必須root modeは
+`mode-has-pr` だけで、復元seekが示す可視本文2slotと次の本文1slotが
+`-cv-page mode-loading mode-req-render`、他の本文は `-cv-page`、全wrapperにcanvasなし。
+従来の17-wrapper/seek13と45-wrapper/seek41だけを認める固定tupleが、この同じ構造を拒否した。
+証拠は `output/verification/herosweb-capture-20261210/init-before-<source>/hydration.json`。
+
+現在は固定tupleを使わず、次をすべて満たす初期化中のsnapshotだけを既存の最大20秒の
+待機へ戻す。URL/canonical、単一Viewerの構造・可視性、role順・node ID・seek範囲等は、
+`mode-has-pr` だけを補った比較用snapshotで通常のstrict parserを通す。
+復元seekが示す本文pairと次の本文が正確にpendingで、他の本文は空、全canvasなし、
+実際のactive slotもそのpairと一致し、終端等のdynamic modeがないことを要求する。
+比較用layoutは採用・freeze・captureしない。実際のPR classが現れた後に通常のstrict
+安定化・freeze・先頭への巻戻し・first-body検証を通って初めて取得可能とする。
+別の必須class欠落、未知role、identity/seek不整合、canvas出現、pending位置の不一致は
+この待機例外で許容しない。PRが現れなければ従来の有界timeoutで停止する。
+待機中も既存のepisode/access/route guardを確認する。draw-time native proofのpending-PR例外
+（seek max / pair 0のみ）、capture比較、権利・resource処理、CLI・設定は変更しない。
+
+修正後は外からの初期化待ちを一切加えず、通常initializeで8話すべてが先頭本文slot 1へ
+巻戻ることを確認した。監査は同rootの `init-eight-audit.json`。
+さらにSource 57123の20本文、57084の32本文を、初期化前の待ち・遅延制御なしの通常
+Runner + Packagerで全ページ・実際のEND・隔離ZIPまで確認した。52枚すべてnative
+lossless WebPで、全memberのCRC・通しslot順・encoded SHA-256・decoded RGBAとsource
+RGBA、16-tile履歴・replay一致・materialization後の画素安定性・lossless検証フラグを
+別プロセスで照合済み。証拠は同rootの `init-full-after-57123/`、
+`init-full-after-57084/` の `report.json` / `manifest-proof.json` /
+`artifact-audit.json` / `library/` と `init-full-audit.json`。
+初期化関連の重点17件と、残りのUnit（native capture / Discovery / Policy）・local Chromium
+Adapter Integration 195件がpass、計212 unique cases、skip 0。重点17件を残りの実行から
+除外して重複実行を避けた。初回の再現テストでは新20-body profileの成功・timeout契約が
+修正前に失敗し、修正後は成功した。新しい不正snapshot検証ではpending欠落/過剰、
+canvas出現、active位置、canonical、seek、未知role、終端modeを拒否し、provisional layoutを
+freezeしないことも確認した。既存first-body/native proofとPR未出現のtimeoutを維持する。
+ログは同rootの `init-targeted.log`（17 pass / 83 deselected、97.64秒）と
+`init-affected.log`（195 pass / 17 deselected、333.30秒）。deselectedは相互の実行範囲分離で、
+未検証caseやskipではない。既存pytest-asyncio deprecation warningsは各実行5件/77件。
+変更箇所Ruffと `git diff --check` はpass。全体Ruffは変更外のManga Park
+`discovery.py` と `test_mangapark_policy.py` の既存DTZ001計2件で停止する。
+Full pytest / Research / Discovery専用browser Integrationはsite-local初期化判定だけの変更で
+Core・Discovery・Catalog・Batch・調査helperを変更していないため未実施。
+通常Batch全体の再実行は行っていない。以前の診断用初期化待ちによる成功だけでなく、
+今回の8話・2話の確認はproduction初期化をそのまま使用した結果である。
+通常Catalog/Watchlist/既存ZIP・失敗履歴は変更していない。
+
 ## 取得中の画面外先読み完了（2026-12-10）
 
 同日14:40〜14:43の通常Batchは、本文取得の途中で複数話が
@@ -31,6 +85,7 @@ materialization後の画素安定性、lossless検証フラグを照合した。
 この前後比較probeは、既知の再開位置の初期化制約を避けるためrequired classの自然な
 hydrationを最大10秒待ってから通常initializeを呼んだ。capture/advance/END/packagingは
 本番のまま実行しており、新たなproduction初期化対応や通常Batch全体の成功とは扱わない。
+この比較時点の初期化制約は、その後の冒頭のPR待機修正で対応済み。
 初期化待ちなしのSource 57128は修正前の別probeで20枚・END・隔離ZIPまで成功し、
 Source 57129は既知のclass hydrationで取得開始前に停止した。これらの記録も同rootに保持。
 通常Catalog/Watchlist/既存ZIP・失敗Runは変更していない。既存レンタルの閲覧だけを使用し、
@@ -49,7 +104,7 @@ tests/integration/test_herosweb_adapter_browser.py -q --tb=short`。
 計2件で停止する。pytestの既存asyncio deprecation warningsは77件、skipはない。
 Full pytest / Research / Discovery専用browser Integrationは、site-local capture比較だけを
 変更し、Core・Discovery・Catalog・Batch・調査helperを変更していないため未実施。
-通常Batch全体の再実行と、既存の再開位置による初期化制約への対応は今回の対象外。
+通常Batch全体は再実行していない。再開位置による初期化制約は上記のPR待機修正で対応済み。
 
 ## PNG取得中のnavigation自動close（2026-12-10）
 
@@ -114,8 +169,9 @@ source寸法、target 936×1330、replay/history/WebP検証フラグを照合済
 検証用Pageの通常initialize呼出前にrequired classが自然に揃うまで最大10秒待った。
 productionのcapture・advance・END・packagingはそのまま実行した。待ちを加えない最初の
 Source 57112は取得開始前にlayout UNKNOWNで停止しており、その記録も同rootの
-`source-57112/report.json` に保持する。これはWebPのサイズ制限とは別の既存初期化制約で、
-今回productionの対応profileや初期化waitを広げていない。通常Batch全体の再実行成功とは扱わない。
+`source-57112/report.json` に保持する。これはWebPのサイズ制限とは別の初期化制約で、
+このサイズ修正時点ではproductionの対応profileや初期化waitを広げていなかった。
+現在は同型の再開位置初期化を冒頭のPR待機で扱う。通常Batch全体の再実行成功とは扱わない。
 既存閲覧権利を使用し、Catalog/Watchlist/既存ZIPへwriteしていない。
 
 今回変更したproductionはsite-localの `herosweb/adapter.py` と `native_capture.py` のみ。
@@ -618,7 +674,17 @@ That snapshot proves the only missing required root mode was `mode-has-pr` at
 seek 13/17, with the active body pair and next body slot loading and no canvases.
 At the A09 checkpoint, A06 was the latest successful full run; A10 and B10 have since superseded that checkpoint.
 
-The bounded initialization wait now recognizes only two observed resumed profiles: A (17 wrappers, 10 body slots, seek max 17/value 13) and B (45 wrappers, 38 body slots, seek max 45/value 41). In both cases the current pair and next slot (indices 4-6) are loading with no canvases, and only mode-has-pr is missing. A shallow provisional snapshot passes the strict structural parser, but is never accepted or frozen. URL/header/access guards remain active until the actual PR mode appears; the adapter then follows the normal strict freeze and rewind path. This remains initialization-only: the draw-time pending-PR exception is still restricted to initial max seek/pair start 0.
+The bounded initialization wait recognizes the observed resumed shape rather than
+fixed wrapper-count/seek tuples. A09 (17 wrappers/seek 13) and B12 (45 wrappers/seek 41)
+first showed the current body pair and next body pending, all other bodies empty,
+and no canvases, with only `mode-has-pr` missing. The eight 2026-12-10 snapshots
+confirmed that same relationship at other counts and restored seeks; see the
+current PR initialization section above. A shallow provisional snapshot passes
+the strict structural parser and the actual active pair must match the seek,
+but the provisional layout is never accepted or frozen. URL/header/access guards
+remain active until the actual PR mode appears, then normal strict freeze and
+rewind proceed. This is initialization-only: draw-time pending-PR proof remains
+restricted to initial max seek/pair start 0.
 
 The synthetic browser tests cover pre-slide pair acquisition, the initial
 pending-PR shell, later-pair missing-PR rejection, wrong seek/owner, subpixel

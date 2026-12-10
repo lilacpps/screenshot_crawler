@@ -254,7 +254,21 @@ before encoder/capture with `HERO'S WEB Viewer layout is not the observed RTL
 spread`. A08's failing snapshot was not saved; A09 retained an
 exact parser input proving the only missing required root mode was
 `mode-has-pr` at seek 13/17 with the active body pair and next body slot
-loading and no canvases. The bounded initial wait now recognizes only the two observed resumed profiles: A (17 wrappers, 10 body slots, seek max 17/value 13) and B (45 wrappers, 38 body slots, seek max 45/value 41). Both require only mode-has-pr to be missing, loading wrappers 4-6 with no canvases, and a strict provisional parse. The provisional layout is never accepted or frozen; URL/header/access guards remain active until the real PR mode appears, then the existing strict freeze and rewind proceed. The affected suite then passed 81 tests
+loading and no canvases. The bounded initial wait recognizes this observed
+relationship at a restored seek, rather than fixed wrapper-count/seek tuples.
+Only `mode-has-pr` may be missing; a strict provisional parse must validate the
+complete structure, the actual active slots must equal the seek's body pair,
+that pair and the next body must be pending, all other bodies must be empty,
+and every wrapper must have no canvas. Terminal/dynamic modes other than the
+navigation toolbar are rejected. The eight 2026-12-10 failed episodes verified
+this same shape at wrapper counts 27/31/33/35/39 and several restored positions.
+The provisional layout is never accepted or frozen; URL/header/access guards
+remain active until the real PR mode appears, then strict freeze and rewind
+proceed. The existing 20-second observation bound and draw-time pending-PR proof
+at max seek/pair 0 remain unchanged. All eight episodes subsequently initialized
+and rewound without an external initialization wait; evidence is in
+`output/verification/herosweb-capture-20261210/init-eight-audit.json`.
+The earlier affected suite passed 81 tests
 before a small episode-ID-neutral refinement; the final targeted resumed cases
 pass 4/4. A09 and subsequent capture fixes passed review. This A10/B10/B11/B12 checkpoint is historical and is superseded by B13's observed source grid and B14's full audit below. Original JPEG bytes remain unproven. A07 evidence is under
 `output/herosweb_experiment/native-independent/proofs/live20261123A07diag01/`.

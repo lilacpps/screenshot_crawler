@@ -61,12 +61,6 @@ EXPECTED_READ_COMPLETED_PATH_RE = re.compile(
 
 MAX_PREFLIGHT_RANGES = 3
 MAX_BODY_PAGES = 1_000
-_OBSERVED_RESUMED_PR_PROFILES = frozenset(
-    {
-        (17, 10, 17, 13),
-        (45, 38, 45, 41),
-    }
-)
 MAX_VIEWER_SETTLE_SECONDS = 20.0
 MAX_PREFLIGHT_SECONDS = 180.0
 AUTH_HEADER_SETTLE_SECONDS = 5.0
@@ -2035,7 +2029,7 @@ class HeroswebAdapter(SiteAdapter):
         raise PageChangeTimeoutError("HERO'S WEB Viewer did not settle within its bounded wait")
 
     def _is_observed_pr_hydration_state(self, raw: object) -> bool:
-        """Recognize only the sampled initial hydration signatures awaiting PR."""
+        """Recognize the observed empty pending-PR shell without freezing it."""
 
         if not isinstance(raw, dict) or raw.get("url") != self._target_url or raw.get(
             "canonical"
@@ -2119,29 +2113,27 @@ class HeroswebAdapter(SiteAdapter):
                 0 < index < ci_positions[0] for index in pending_body_positions
             )
 
-        # A09 and B12 observed these exact resumed loading profiles. Validate
-        # the complete shape above, but never return or save this provisional
-        # layout. Keep this limited to the two recorded range/body/seek tuples.
-        profile = (len(wrappers), len(layout.body_slots), seek_max, seek_value)
-        if profile not in _OBSERVED_RESUMED_PR_PROFILES:
-            return False
-        wrapper_count, body_count, expected_max, _ = profile
+        # The eight 2026-12-10 failures share A09/B12's loading shape at
+        # different restored seeks: the visible body pair and next body are
+        # pending, all other bodies are empty, and no canvas exists yet.
+        # Recognize that exact relationship, rather than sampled page counts.
+        # This authorizes only bounded observation, never a provisional freeze.
+        pair_start = ((seek_max - seek_value) // seek_step) * 2
         if (
-            layout.seek_max != expected_max
-            or layout.body_slots != tuple(range(1, body_count + 1))
-            or layout.ci_slot != body_count + 1
-            or wrapper_count != body_count + 7
+            pair_start < 2
+            or layout.roles[pair_start : pair_start + 3] != ("body", "body", "body")
+            or self._active_slots(provisional) != (pair_start, pair_start + 1)
+            or modes.intersection(_ROOT_DYNAMIC_MODES - {"mode-nav-open"})
         ):
             return False
-        pair_start = ((seek_max - seek_value) // seek_step) * 2
-        if pair_start != 4 or layout.roles[pair_start : pair_start + 2] != ("body", "body"):
-            return False
+        pending_positions = range(pair_start, pair_start + 3)
         pending_classes = {"-cv-page", "mode-loading", "mode-req-render"}
-        for index in (4, 5, 6):
+        for index in layout.body_slots:
             wrapper = wrappers[index]
+            expected_classes = pending_classes if index in pending_positions else {"-cv-page"}
             if (
                 not isinstance(wrapper, dict)
-                or set(wrapper.get("classTokens", [])) != pending_classes
+                or set(wrapper.get("classTokens", [])) != expected_classes
             ):
                 return False
         return all(

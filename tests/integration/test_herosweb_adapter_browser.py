@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import hashlib
 import json
 import shutil
@@ -264,7 +265,8 @@ def _viewer_page(
         wrappers.append(full_wrapper)
         if (delay_pr_hydration_ms or pr_mode_missing_forever) and 1 <= index <= body_count:
             if resume_pr_loading_shape:
-                pending = index in {4, 5, 6}
+                pair_start = ((seek_max - initial_value) // 2) * 2
+                pending = pair_start <= index <= pair_start + 2
             else:
                 pending = index <= 2
             pending_classes = (
@@ -1895,8 +1897,14 @@ async def test_herosweb_waits_for_observed_required_pr_mode_hydration(
         (WORK_A, EPISODE_A, 10, 1, 13, ((1, 10),), tuple(range(1, 11))),
         (WORK_A, "abcdef0123456", 10, 1, 13, ((1, 10),), tuple(range(1, 11))),
         (WORK_B, EPISODE_B, 38, 6, 41, ((1, 6),), tuple(range(1, 7))),
+        (WORK_B, "49a02674b536e", 20, 1, 19, ((1, 2),), (1, 2)),
+        (WORK_B, "35f27b7c9265b", 32, 1, 25, ((1, 2),), (1, 2)),
+        (WORK_B, "9c40fadafbbe4", 28, 1, 31, ((1, 2),), (1, 2)),
+        (WORK_B, "30a98cdd6dbc0", 26, 1, 11, ((1, 2),), (1, 2)),
     ],
-    ids=("A-observed-profile", "A-same-layout-new-episode", "B-observed-profile"),
+    ids=("A-observed-profile", "A-same-layout-new-episode", "B-observed-profile",
+         "20-body-resume-pair-8", "32-body-resume-pair-14",
+         "28-body-resume-pair-4", "26-body-resume-pair-22"),
 )
 async def test_herosweb_resumed_pr_hydration_waits_then_rewinds_to_native_first_spread(
     browser_page: Page,
@@ -1953,6 +1961,53 @@ async def test_herosweb_resumed_pr_hydration_waits_then_rewinds_to_native_first_
     assert all(image["native_pixels_proven"] is True for image in pair_images)
 
 
+async def test_herosweb_resumed_pr_wait_rejects_unproven_body_or_identity(
+    browser_page: Page,
+) -> None:
+    await browser_page.set_viewport_size({"width": 1906, "height": 986})
+    await _install_live_fixture(
+        browser_page, work_id=WORK_A, episode_id=EPISODE_A,
+        body_count=20, target_position=1, ranges=((1, 2),), preview_rows=(1, 2),
+        viewer_options={
+            "initial_seek": 19, "pr_mode_missing_forever": True,
+            "resume_pr_loading_shape": True,
+        },
+    )
+    adapter = HeroswebAdapter()
+    await adapter.prepare_page(browser_page)
+    try:
+        await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL_A))
+        raw = await adapter._read_viewer_snapshot(browser_page)
+        assert adapter._is_observed_pr_hydration_state(raw)
+        assert adapter._layout is None
+        for invalid in (
+            "missing-pending-body", "extra-pending-body", "unexpected-canvas",
+            "active-visibility", "canonical", "seek", "unknown-role", "last-page-mode",
+        ):
+            changed = copy.deepcopy(raw)
+            if invalid == "missing-pending-body":
+                changed["wrappers"][10]["classTokens"] = ["-cv-page"]
+            elif invalid == "extra-pending-body":
+                changed["wrappers"][1]["classTokens"] = ["-cv-page", "mode-loading", "mode-req-render"]
+            elif invalid == "unexpected-canvas":
+                changed["wrappers"][8]["canvases"] = [{"nodeId": 999}]
+            elif invalid == "active-visibility":
+                changed["wrappers"][8]["intersection"] = 0
+            elif invalid == "canonical":
+                changed["canonical"] = [f"{BASE}/episodes/0000000000000"]
+            elif invalid == "seek":
+                changed["seek"][0]["step"] = "1"
+            elif invalid == "unknown-role":
+                changed["wrappers"][10]["classTokens"].append("mode-unrecognized")
+            elif invalid == "last-page-mode":
+                changed["rootClassTokens"].append("mode-last-page")
+            assert not adapter._is_observed_pr_hydration_state(changed), invalid
+            assert adapter._layout is None
+    finally:
+        adapter._remove_preflight_access_listener(browser_page)
+        await adapter._remove_route_guard(browser_page)
+
+
 async def test_herosweb_missing_required_pr_mode_times_out_without_capture(
     browser_page: Page,
     tmp_path: Path,
@@ -1984,8 +2039,9 @@ async def test_herosweb_missing_required_pr_mode_times_out_without_capture(
     [
         (WORK_A, EPISODE_A, 10, 1, 13, ((1, 10),)),
         (WORK_B, EPISODE_B, 38, 6, 41, ((1, 6),)),
+        (WORK_B, "49a02674b536e", 20, 1, 19, ((1, 2),)),
     ],
-    ids=("A-observed-profile", "B-observed-profile"),
+    ids=("A-observed-profile", "B-observed-profile", "20-body-resume-pair-8"),
 )
 async def test_herosweb_resumed_missing_pr_mode_times_out_without_capture(
     browser_page: Page,
@@ -2029,8 +2085,9 @@ async def test_herosweb_resumed_missing_pr_mode_times_out_without_capture(
     [
         (WORK_A, EPISODE_A, 10, 1, 13, ((1, 10),)),
         (WORK_B, EPISODE_B, 38, 6, 41, ((1, 6),)),
+        (WORK_B, "49a02674b536e", 20, 1, 19, ((1, 2),)),
     ],
-    ids=("A-observed-profile", "B-observed-profile"),
+    ids=("A-observed-profile", "B-observed-profile", "20-body-resume-pair-8"),
 )
 async def test_herosweb_resumed_pr_wait_rejects_a_second_missing_required_mode(
     browser_page: Page,
