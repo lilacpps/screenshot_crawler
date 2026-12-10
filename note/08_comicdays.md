@@ -1,3 +1,36 @@
+## 本文area 0から始まるfull/half back構成（2026-12-10）
+
+12月10日04:50開始の通常Batchでは、スキップとローファー Scene 45②
+（Item/Source 21984、episode `316112896863019865`）が2回とも本文0枚で
+normalization timeoutになった。保存DOMとshared-CDPでの再現では、dummy/frontがなく、
+本文area 0〜16、full back 17、half back 18、ad 19、Colophon 20、sliderLast=21だった。
+既存のdummy/front付き構成と混同せず、`body-full-back` として認識する。
+
+この構成は奇数sliderLast、area数との一致、area 0からの連続本文shell、既知の
+full/half back・ad・Colophonの順とresource数を必須とする。先頭は本文0/1の見開きで、
+1→3→5…と進み、最後の本文16はslider 17でfull backと同居する。
+slider 19のhalf back/adをADとして確認してから、21のColophon単独でENDとする。
+lazy canvasが未mountでも本文開始indexは0で固定する。初期化時にforwardを押さず、
+必要な本文canvasの描画完了を待つ。欠落、slider不整合、本文・末尾の飛ばし、
+ad非表示、未知の構造は既存の有界waitで停止する。偶数本文の未観測構成は追加しない。
+
+productionのcapture hookとnon-body判定、遷移元の確認を同期した。
+既存dummy/front構成、source/native証拠、PNG/JPEG選択、権利操作、CLIは維持する。
+共有CDPの既存grantで同話を隔離Runnerに通し、本文17枚・END・ZIP作成まで確認した。
+証拠は `output/verification/batch-sites-20261210/comic-after2/`。
+通常Catalog/Watchlist、既存の失敗runには書き込んでいない。
+独立ZIP監査で17メンバーのCRCとPillowデコードを確認し、全17枚が
+1114×1600 PNGだった。`output/verification/batch-sites-20261210/artifact-audit.json`
+に監査結果と各画像のSHA-256/RGBA hashを残す。PNG/JPEGの既存選択は変更していない。
+3サイトの影響範囲のUnit/local Chromium Integrationは1269件を検証しskip 0。
+初回は1264 passed、Windowsの長い検証パスによる5件の失敗があり、短い
+`work/bs10*` でその5件を再実行して全件passした。新構成/既存dummy構成の
+targeted 13件もpass。巻き戻しを含む人工testの通常遷移には短すぎた待ち時間を
+調整し、本番timeoutは変更していない。ログは同検証rootの
+`pytest-affected.log`、`recheck-*-short.log`、`comic-final2.log`。
+変更箇所のRuff/whitespace checkはpass。Full pytestとResearchはsite-local変更で
+shared Core/調査helperを変更していないため未実施。権利を新しく消費するlive検証は行わない。
+
 ## quota候補の公開無料化からの自動復旧（2026-12-09）
 
 Adapterの既存の肯定的な「対象話が操作前から読める」判定は、共通Batchへ

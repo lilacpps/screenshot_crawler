@@ -75,8 +75,9 @@ _FORBIDDEN = re.compile(r"(?:購入|ポイント|チケット|レンタル|ロ�
 _SINGLE_FRONT_BODY = "single-front-body"
 _DUMMY_FRONT_FULL_BACK = "dummy-front-full-back"
 _DUMMY_BODY_FULL_BACK = "dummy-body-full-back"
+_BODY_FULL_BACK = "body-full-back"
 _DUMMY_FULL_BACK_MODES = {_DUMMY_FRONT_FULL_BACK, _DUMMY_BODY_FULL_BACK}
-_STRICT_PREFIX_MODES = {*_DUMMY_FULL_BACK_MODES, TWO_FRONT_HALF_BACK_MODE, TWO_FRONT_SERIES_LIKE_MODE}
+_STRICT_PREFIX_MODES = {*_DUMMY_FULL_BACK_MODES, _BODY_FULL_BACK, TWO_FRONT_HALF_BACK_MODE, TWO_FRONT_SERIES_LIKE_MODE}
 _FRONT_PREFIX_FIRST_SLIDER = {
     "dummy-single": 2,
     "two-front-double": 3,
@@ -89,7 +90,7 @@ _FRONT_PREFIX_FIRST_SLIDER = {
 
 
 def _is_odd_single_front(mode: object, last: object) -> bool:
-    return mode == _SINGLE_FRONT_BODY and isinstance(last, int) and last % 2 == 1
+    return mode in {_SINGLE_FRONT_BODY, _BODY_FULL_BACK} and isinstance(last, int) and last % 2 == 1
 
 
 class ComicDaysAdapter(SiteAdapter):
@@ -1419,11 +1420,17 @@ class ComicDaysAdapter(SiteAdapter):
             areas.slice(colophonIndex - 3, colophonIndex).every(area => area.children.length === 1) &&
             isBackFull(areas[colophonIndex - 3].children[0]) &&
             isBackHalf(areas[colophonIndex - 2].children[0]) && isAd(areas[colophonIndex - 1].children[0]);
+          const bodyFullBack = Number.isInteger(sliderLast) && sliderLast >= 9 && sliderLast % 2 === 1 &&
+            sliderLast === areas.length && colophonIndex === sliderLast - 1 &&
+            areas.slice(0, colophonIndex - 3).every(isBodyAreaShell) &&
+            areas.slice(colophonIndex - 3, colophonIndex).every(area => area.children.length === 1) &&
+            isBackFull(areas[colophonIndex - 3].children[0]) &&
+            isBackHalf(areas[colophonIndex - 2].children[0]) && isAd(areas[colophonIndex - 1].children[0]);
           const frontPrefixMode = dummyFrontPrefix ? 'dummy-single' : twoFrontDoublePrefix ? 'two-front-double' :
             singleFrontBody ? 'single-front-body' : dummyFrontFullBack ? 'dummy-front-full-back' :
-            dummyBodyFullBack ? 'dummy-body-full-back' : null;
+            dummyBodyFullBack ? 'dummy-body-full-back' : bodyFullBack ? 'body-full-back' : null;
           const frontPrefix = frontPrefixMode !== null;
-          const firstBody = singleFrontBody || dummyBodyFullBack ? 1 : frontPrefixMode === 'dummy-single' ? 3 : frontPrefixMode === 'two-front-double' || dummyFrontFullBack ? 2 : canvasFirst;
+          const firstBody = bodyFullBack ? 0 : singleFrontBody || dummyBodyFullBack ? 1 : frontPrefixMode === 'dummy-single' ? 3 : frontPrefixMode === 'two-front-double' || dummyFrontFullBack ? 2 : canvasFirst;
           const layouts = Number.isFinite(sliderLast) ? [
             {name: 'legacy-tail', body: sliderLast - 4, back: sliderLast - 3, ad: sliderLast - 2, colophon: sliderLast - 1},
             {name: 'leading-area-tail', body: sliderLast - 3, back: sliderLast - 2, ad: sliderLast - 1, colophon: sliderLast},
@@ -1456,8 +1463,8 @@ class ComicDaysAdapter(SiteAdapter):
           const layout = exactSpreadLayout || layouts.find(layoutFor) || null;
           // Neighboring tail pages can intersect the viewport while clipped outside the spread.
           const oddSingleFront = singleFrontBody && sliderLast % 2 === 1 && layout?.name === 'front-prefix-tail';
-          useSpreadVisibility = !!exactSpreadLayout || oddSingleFront || ((dummyFrontFullBack || dummyBodyFullBack) && layout?.name === 'front-prefix-tail');
-          const tailVisibility = exactSpreadLayout || oddSingleFront || dummyBodyFullBack ? visibleSpreadElement : visibleOnScreen;
+          useSpreadVisibility = !!exactSpreadLayout || oddSingleFront || ((dummyFrontFullBack || dummyBodyFullBack || bodyFullBack) && layout?.name === 'front-prefix-tail');
+          const tailVisibility = exactSpreadLayout || oddSingleFront || dummyBodyFullBack || bodyFullBack ? visibleSpreadElement : visibleOnScreen;
           const backArea = areas[layout?.back];
           const seriesLikeArea = areas[layout?.seriesLike];
           const backFullArea = areas[layout?.backFull];
@@ -1648,8 +1655,9 @@ class ComicDaysAdapter(SiteAdapter):
             last = observation.get("sliderLast")
             odd_single_front = _is_odd_single_front(mode, last)
             odd_dummy_body = mode == _DUMMY_BODY_FULL_BACK and isinstance(last, int) and last % 2 == 1
+            body_first = mode == _BODY_FULL_BACK
             half_back_with_ad = (mode in _DUMMY_FULL_BACK_MODES and not odd_dummy_body) or odd_single_front
-            tail_slider = expected[0] if odd_dummy_body else expected[2] if odd_single_front else expected[1]
+            tail_slider = last - 2 if body_first else expected[0] if odd_dummy_body else expected[2] if odd_single_front else expected[1]
             colophon = observation.get("colophon")
             return (
                 all(isinstance(item, dict) for item in (full_item, half_item, ad_item))
@@ -1657,7 +1665,7 @@ class ComicDaysAdapter(SiteAdapter):
                 and half_item.get("areaIndex") == expected[1]
                 and ad_item.get("areaIndex") == expected[2]
                 and (
-                    mode not in {_SINGLE_FRONT_BODY, *_DUMMY_FULL_BACK_MODES}
+                    mode not in {_SINGLE_FRONT_BODY, _BODY_FULL_BACK, *_DUMMY_FULL_BACK_MODES}
                     or observation.get("sliderNow") == tail_slider
                 )
                 and full_item.get("onScreen") is (not half_back_with_ad)
@@ -1770,7 +1778,8 @@ class ComicDaysAdapter(SiteAdapter):
             last = observation.get("sliderLast")
             odd_single_front = _is_odd_single_front(mode, last)
             odd_dummy_body = mode == _DUMMY_BODY_FULL_BACK and isinstance(last, int) and last % 2 == 1
-            colophon_slider = last - 1 if odd_dummy_body else last if odd_single_front else indices.get("colophon")
+            body_first = mode == _BODY_FULL_BACK
+            colophon_slider = last - 1 if odd_dummy_body else last if odd_single_front or body_first else indices.get("colophon")
             resources_valid = (
                 isinstance(full_item, dict) and isinstance(half_item, dict) and isinstance(ad_item, dict)
                 and full_item.get("areaIndex") == indices.get("backFull")
@@ -1782,11 +1791,11 @@ class ComicDaysAdapter(SiteAdapter):
                 and half_item.get("linkSlotCount") == 2
                 and (ad_item.get("iframeCount") == 2 or ad_item.get("adContainerCount") == 2)
                 and (
-                    mode not in {_SINGLE_FRONT_BODY, *_DUMMY_FULL_BACK_MODES}
+                    mode not in {_SINGLE_FRONT_BODY, _BODY_FULL_BACK, *_DUMMY_FULL_BACK_MODES}
                     or observation.get("sliderNow") == colophon_slider
                 )
                 and (
-                    (mode not in _DUMMY_FULL_BACK_MODES and not odd_single_front)
+                    (mode not in _DUMMY_FULL_BACK_MODES and not odd_single_front and not body_first)
                     or (
                         all(item.get("onScreen") is False for item in (full_item, half_item))
                         and ad_item.get("onScreen") is True
@@ -2054,6 +2063,7 @@ class ComicDaysAdapter(SiteAdapter):
                         _SINGLE_FRONT_BODY: (last - 4, last - 2) if last % 2 == 1 else (last - 5, last - 3),
                         _DUMMY_FRONT_FULL_BACK: (last - 4, last - 2),
                         _DUMMY_BODY_FULL_BACK: (last - 5, last - 3) if last % 2 == 1 else (last - 4, last - 2),
+                        _BODY_FULL_BACK: (last - 4, last - 2),
                         TWO_FRONT_SERIES_LIKE_MODE: (current - 2, last - 2),
                     }.get(mode, (None, None))
                     new_tail_transition = (

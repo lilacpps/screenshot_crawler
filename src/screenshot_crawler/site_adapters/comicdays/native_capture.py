@@ -222,12 +222,15 @@ COMICDAYS_CAPTURE_HOOK = r"""
       isDummyArea(areas[0])&&areas[0].children[0].children.length===0&&
       areas.slice(1,last-3).every(isBodyAreaShell)&&areas.slice(last-3,last).every(area=>area.children.length===1)&&
       pageChild(areas[last-3],isBackFullPage)&&pageChild(areas[last-2],isBackHalfPage)&&pageChild(areas[last-1],isSpreadAdPage);
+    const bodyFullBack=Number.isInteger(last)&&last>=9&&last%2===1&&last===areas.length&&colophon===last-1&&
+      areas.slice(0,colophon-3).every(isBodyAreaShell)&&areas.slice(colophon-3,colophon).every(area=>area.children.length===1)&&
+      pageChild(areas[colophon-3],isBackFullPage)&&pageChild(areas[colophon-2],isBackHalfPage)&&pageChild(areas[colophon-1],isSpreadAdPage);
     const frontPrefixMode=twoFrontSeriesLike?.name||twoFrontHalfBack?.name||(dummyTwoFrontSinglePrefix?'dummy-two-front-single':
       dummyFrontPrefix?'dummy-single':twoFrontDoublePrefix?'two-front-double':
       dummyFrontDoublePrefix?'dummy-front-double':singleFrontBody?'single-front-body':
-      dummyFrontFullBack?'dummy-front-full-back':dummyBodyFullBack?'dummy-body-full-back':null);
+      dummyFrontFullBack?'dummy-front-full-back':dummyBodyFullBack?'dummy-body-full-back':bodyFullBack?'body-full-back':null);
     const frontPrefix=frontPrefixMode!==null;
-    const firstBody=(twoFrontSeriesLike||twoFrontHalfBack)?2:(singleFrontBody||dummyBodyFullBack)?1:
+    const firstBody=bodyFullBack?0:(twoFrontSeriesLike||twoFrontHalfBack)?2:(singleFrontBody||dummyBodyFullBack)?1:
       (frontPrefixMode==='dummy-single'||frontPrefixMode==='dummy-two-front-single')?3:
       (frontPrefixMode==='two-front-double'||frontPrefixMode==='dummy-front-double'||dummyFrontFullBack)?2:canvasFirst;
     const layouts=Number.isFinite(last)?[
@@ -269,6 +272,10 @@ COMICDAYS_CAPTURE_HOOK = r"""
       else if(now%2===0&&now>=firstBody&&now<=bodyEnd)expected=now===bodyEnd?[now]:[now,now+1];
       else reason='non_body_slider';
     }
+    else if(layout.name==='front-prefix-tail'&&bodyFullBack){
+      if(now%2===1&&now<=bodyEnd+1)expected=[now-1,now].filter(i=>i<=bodyEnd);
+      else reason='non_body_slider';
+    }
     else if(layout.name==='front-prefix-tail'&&singleFrontBody){
       if(now===1)expected=[firstBody];
       else if(now%2===1&&now<=bodyEnd)expected=[now-1,now];
@@ -289,7 +296,7 @@ COMICDAYS_CAPTURE_HOOK = r"""
     const prefixLayout=!!(twoFrontSeriesLike||twoFrontHalfBack)||layout?.name==='front-prefix-tail'||(layout?.name==='leading-area-tail'&&(frontPrefixMode==='dummy-front-double'||frontPrefixMode==='dummy-two-front-single'));
     // frontPrefix triggers an initialization click. In singleFrontBody that
     // click would turn past the first body canvas while it is still loading.
-    const canAdvancePrefix=prefixLayout&&!singleFrontBody&&!dummyBodyFullBack&&(!(dummyFrontFullBack||twoFrontSeriesLike||twoFrontHalfBack)||reason==='front_link_prefix');
+    const canAdvancePrefix=prefixLayout&&!singleFrontBody&&!dummyBodyFullBack&&!bodyFullBack&&(!(dummyFrontFullBack||twoFrontSeriesLike||twoFrontHalfBack)||reason==='front_link_prefix');
     const base={sliderNow:Number.isFinite(now)?now:null,sliderLast:Number.isFinite(last)?last:null,
       colophon:!!areas[colophon]&&visible(areas[colophon]),complete:false,
       expectedAreaIndices:expected,visibleBodyAreaIndices:visibleBody,layoutVariant:layout?.name||null,

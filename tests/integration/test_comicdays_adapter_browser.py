@@ -1289,6 +1289,81 @@ async def test_comicdays_dummy_front_full_back_preserves_body_and_reaches_end(
     assert await browser_page.evaluate("[window.forwardClicks, window.frontLinkClicks]") == [5, 0]
 
 
+async def _body_full_back_page(browser_page, monkeypatch) -> ComicDaysAdapter:
+    adapter = await _dummy_front_full_back_page(browser_page, monkeypatch, body_first=True)
+    await browser_page.evaluate("""() => {
+      document.querySelector('#dummy').remove();
+      document.querySelector('#body-five').remove();
+      document.querySelector('.js-viewer-slider-pagenum-last').textContent = '9';
+      const root=document.querySelector('.js-viewer-content');
+      const now=document.querySelector('.js-viewer-slider-pagenum-now');
+      const positions=[1,3,5,7,9];
+      const spreads={1:['front-one','body-one'],3:['body-two','body-three'],
+        5:['body-four','back-full'],7:['back-half','tail-ad'],9:['viewer-colophon']};
+      window.showSpread=slider=>{
+        now.textContent=String(slider);
+        document.querySelector('.js-slide-backward').disabled=slider===1;
+        for(const area of root.children){
+          const i=spreads[slider].indexOf(area.id);
+          area.style.cssText=i>=0?`position:absolute;top:0;width:300px;height:300px;left:${320-i*310}px`:'display:none';
+        }
+      };
+      document.querySelector('.js-slide-forward').onclick=()=>{
+        window.forwardClicks++;showSpread(positions[positions.indexOf(Number(now.textContent))+1]);
+      };
+      document.querySelector('.js-slide-backward').onclick=()=>showSpread(positions[positions.indexOf(Number(now.textContent))-1]);
+      showSpread(1);
+    }""")
+    return adapter
+
+
+@pytest.mark.parametrize("case", ["normal", "resumed", "delayed", "missing", "skip", "wrong-last", "skip-tail", "hidden-ad"])
+async def test_comicdays_body_full_back_preserves_zero_based_body_and_tail(browser_page, monkeypatch, case):
+    adapter = await _body_full_back_page(browser_page, monkeypatch)
+    if case == "resumed":
+        await browser_page.evaluate("showSpread(9)")
+    if case in {"delayed", "missing"}:
+        await browser_page.evaluate("""delayed=>{
+          const canvas=document.querySelector('#front-one canvas');canvas.remove();
+          if(delayed)setTimeout(()=>document.querySelector('#front-one').append(canvas),150);
+        }""", case == "delayed")
+    if case == "wrong-last":
+        await browser_page.locator('.js-viewer-slider-pagenum-last').evaluate("n=>n.textContent='11'")
+    adapter.page_change_timeout_ms = 250 if case in {"missing", "wrong-last"} else 3_000 if case == "resumed" else 800
+    if case in {"missing", "wrong-last"}:
+        with pytest.raises(PageChangeTimeoutError):await adapter.initialize(browser_page)
+        assert await browser_page.evaluate('window.forwardClicks') == 0
+        return
+    await adapter.initialize(browser_page)
+    adapter.page_change_timeout_ms = 800
+    assert await browser_page.evaluate('window.forwardClicks') == 0
+    for slider, ids in [(1,"0,1"),(3,"2,3"),(5,"4")]:
+        identity = await adapter.get_content_identity(browser_page)
+        assert (identity.page_number,identity.page_id) == (slider,ids)
+        captures = await adapter.capture_page(browser_page)
+        assert captures is not None and len(captures) == len(ids.split(','))
+        if case == "skip" and slider == 1:
+            await browser_page.evaluate("document.querySelector('.js-slide-forward').onclick=()=>showSpread(5)")
+        if case == "skip-tail" and slider == 5:
+            await browser_page.evaluate("document.querySelector('.js-slide-forward').onclick=()=>showSpread(9)")
+        await adapter.go_next(browser_page)
+        if case == "hidden-ad" and slider == 5:
+            await browser_page.locator('#tail-ad').evaluate("n=>n.style.display='none'")
+            with pytest.raises(PageChangeTimeoutError):await adapter.wait_for_change(browser_page,identity)
+            assert await adapter.detect_state(browser_page) is not PageState.END
+            return
+        if (case == "skip" and slider == 1) or (case == "skip-tail" and slider == 5):
+            with pytest.raises(PageChangeTimeoutError):await adapter.wait_for_change(browser_page,identity)
+            assert await adapter.detect_state(browser_page) is not PageState.END
+            return
+        await adapter.wait_for_change(browser_page,identity)
+    assert await adapter.detect_state(browser_page) is PageState.AD
+    await adapter.go_next(browser_page)
+    await adapter.wait_for_change(browser_page,identity)
+    assert await adapter.detect_state(browser_page) is PageState.END
+    assert await browser_page.evaluate('[window.forwardClicks,window.frontLinkClicks]') == [4,0]
+
+
 @pytest.mark.parametrize("startup", ["delayed", "missing", "skip"])
 async def test_comicdays_dummy_body_first_waits_for_first_canvas_and_rejects_skips(
     browser_page, monkeypatch, startup,
@@ -1364,8 +1439,9 @@ async def test_comicdays_dummy_body_odd_count_preserves_body_and_tail(
         if slider == 1 and mutation == "missing_body":
             await browser_page.locator('#body-two canvas').evaluate('n => n.remove()')
         await adapter.go_next(browser_page)
-        adapter.page_change_timeout_ms = 350
+        adapter.page_change_timeout_ms = 800
         if (slider == 1 and mutation == "missing_body") or (slider == 4 and mutation == "skip_tail"):
+            adapter.page_change_timeout_ms = 350
             with pytest.raises(PageChangeTimeoutError):
                 await adapter.wait_for_change(browser_page, identity)
             assert await adapter.detect_state(browser_page) is not PageState.END

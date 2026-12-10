@@ -1,5 +1,17 @@
 # Comic DAYS adapter
 
+## Body-first full/half back layout (2026-12-10)
+
+The `body-full-back` profile handles the observed odd-total Viewer whose body
+starts at area 0 without a dummy or front link. It requires contiguous body
+shells and the exact full-back/half-back/ad/Colophon tail, resource counts and
+area/slider agreement. Initial slider 1 captures body 0/1; odd sliders advance
+by two, and the final body shares its spread with the full back. The half-back/ad
+spread must be observed before the lone Colophon can confirm END. Missing or
+skipped content remains bounded and fail-closed. No entry, ticket, source-proof,
+format or CLI rule changes. An isolated shared-CDP Runner verified the reported
+Scene 45② target through all 17 body pages, END and ZIP.
+
 ## Premium Ticket / いつでもチケット
 
 Normal Batch follows Work Ticket with the explicit `premium_ticket` pass;
