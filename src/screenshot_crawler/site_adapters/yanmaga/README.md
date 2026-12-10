@@ -10,6 +10,17 @@ Shared Core exposes only site-neutral access-grant and entry-only hooks.
 
 ## Direct episode entry (2026-11-21)
 
+For a single final body, the same native terminal response's note image may
+finish loading during capture. Only `rental_engagement_exact` changing from
+false to true, with the entire remaining ReaderSnapshot identical and both
+snapshots bound to the same episode response, can discard that group and take
+one fresh complete capture on the same Page. The fresh capture retains all
+normal state/source/pixel checks. Body/source, access, menu, route, other card
+changes or a second mismatch stop. No entry GET, navigation or right operation
+is replayed. Diagnostics record `terminal_capture_recaptures`. The reported
+19-page episode reached END and ZIP under the controlled late-image condition
+with exactly one recapture; normal Catalog/Watchlist data remained untouched.
+
 `YanmagaAdapter` validates the saved public episode URL against the configured
 `<decoded-work-slug>:<episode-id>` and enters it directly. Capture initialization
 never opens the work listing, expands More, or invokes Full Discovery. The

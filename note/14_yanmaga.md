@@ -1,17 +1,39 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
-## 12月9日通常Batchの最終ページ取得停止の確認
+## 最終本文と終端カード画像の読み込み競合（2026-12-10）
 
-14:06開始の通常Batchでは、妹は知っている第30話（Item 50748 / Source 51055）が
-本文15枚の保存後、16/16のcapture前後のsnapshot不一致で停止した。
-`Yanmaga reader changed while page pixels were captured` は画素取得中の状態変化を
-検出する既存の安全停止で、grant失敗ではない。診断は `first_free_release_state=not_attempted`。
-同じ話をshared-CDPの専用Pageと隔離出力でproduction Runnerに2回通し、どちらも
-本文16枚とENDを確認した。既存の15枚は両回とも元の失敗runとSHA-256が一致し、
-全保存ファイルのSHA-256も各manifestと一致した。Pageのnon-GETは遮断し、通常Catalogと
-Archiveは変更していない。証拠は `.tmp/batch-latest/yanmaga-before2/` と `yanmaga-before3/`。
-現時点でcapture停止は再現せず、変化した項目を特定できていないため、snapshot比較や
-UNKNOWN停止を弱める修正は行わない。通常Batch全体は再実行していない。
+12月9日の妹は知っている第30話（Item 50748 / Source 51055）は15/16枚、
+12月10日のザ・ファブル第100話（Item 63263 / Source 63570）は18/19枚を保存した後、
+`Yanmaga reader changed while page pixels were captured` で停止した。
+通常速度の再取得では完走し、従来は変化した項目が不明だった。今回、同じ既存レンタルの
+ネイティブ終端カード画像の応答を最終captureまで遅らせる有界probeで再現した。
+全snapshot項目を比較すると、本文や権利状態は不変で、note画像の読み込みにより
+`rental_engagement_exact` だけがfalseからtrueに変化していた。
+
+その不安定なcapture群を保存せず破棄し、同じPage・同じ最終本文を最大1回だけ
+新しく取得する。条件は単独の最終本文、前後とも同一話のnative応答にbound、
+`rental_engagement_exact` のfalse→true以外はReaderSnapshot全fieldが同一であること。
+撮り直しも通常のsource/画素/geometry/状態比較をすべて通し、二度目の不一致は停止する。
+本文/source変更、native応答不一致、別ページ、access/menu/URL変更や他の状態変化は
+この経路に入らない。entry GET、ticket操作、navigationは再実行しない。
+診断の `terminal_capture_recaptures` に回数を記録する。
+
+既存レンタルの第100話は再現条件でも1回の撮り直しで本文19枚・END・隔離ZIPまで成功。
+`output/verification/batch-sites-20261210/yanmaga-assets-proof/` にmanifestと診断を保持する。
+通常Catalog/Watchlist、既存失敗runは変更していない。過去の第30話の非再現時の
+完走記録は `.tmp/batch-latest/yanmaga-before2/` と `yanmaga-before3/` に残る。
+今回も第30話を修正後の通常経路で本文16枚・END・隔離ZIPまで確認した
+（`yanmaga-16-after/`、撮り直し0回）。第100話の19枚は1125×1600 WebP、
+第30話の16枚は1127×1600 WebPで、両ZIPのCRC・全画像のデコード・manifestの
+寸法/encoded SHAを独立照合した。失敗runで保存済みの18枚/15枚は新ZIPと
+全件SHA-256が一致した。監査は同じ検証rootの `artifact-audit.json` に保存する。
+両live runとも `first_free_release_state=not_attempted`、history recovery未試行で、
+entry GETや権利操作の再試行はない。3サイトのUnit/Chromium Integrationは
+1269 unique casesを検証しskip 0（初回1264 pass、長いWindows検証パスで失敗した
+5件は短い作業パスで全件pass）。終端画像遅延の成功、native応答不一致/本文変更の
+停止と既存source差替え拒否を含むtargeted 6件もpass。ログは同検証root。
+変更箇所Ruff/whitespace checkはpass。Full pytest/Researchはsite-local変更で
+shared Core/調査helperを変更していないため未実施。
 
 ## quota候補が公開無料へ変わった場合の入場（2026-12-09）
 

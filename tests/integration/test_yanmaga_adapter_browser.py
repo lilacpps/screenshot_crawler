@@ -2623,6 +2623,56 @@ async def test_yanmaga_refuses_uncleared_menu_or_edge_overlay_before_saving_page
     assert not list((tmp_path / "isolated-output").glob("page-*.png"))
 
 
+@pytest.mark.parametrize("case", ["asset-only", "body-change", "unbound-response"])
+async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_same_body(
+    browser_page, tmp_path, monkeypatch, case,
+) -> None:
+    await _set_routes(browser_page, monkeypatch, native_capture=True,
+                      terminal_control="engagement",
+                      terminal_response_case="wrong_code" if case == "unbound-response" else "valid")
+    release = asyncio.Event()
+
+    async def delayed_note(route):
+        await release.wait()
+        await route.fallback()
+
+    await browser_page.route(ENGAGEMENT_NOTE_SRC, delayed_note)
+    native = adapter_module.capture_yanmaga_native_webp
+    final_calls = 0
+
+    async def capture_then_load_note(page, page_id):
+        nonlocal final_calls
+        outcome = await native(page, page_id)
+        if page_id == "content-p4":
+            final_calls += 1
+            release.set()
+            await page.wait_for_function("""()=>{
+              const image=document.querySelector('#rental .like-note img');
+              return image?.complete && image.naturalWidth>0;
+            }""", timeout=2_000)
+            if case == "body-change" and final_calls == 1:
+                await page.locator('#content-p4 img').first.evaluate(
+                    '(image,source)=>{image.src=source}', _segment_data('#f000ff',1),
+                )
+        return outcome
+
+    monkeypatch.setattr(adapter_module, "capture_yanmaga_native_webp", capture_then_load_note)
+    adapter = YanmagaAdapter()
+    if case != "asset-only":
+        with pytest.raises(UnknownPageStateError):
+            await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+        assert final_calls == 1
+        assert len(adapter._captured_indices) == 3
+        return
+    result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+    assert result.stop_state is PageState.END and len(result.pages) == 4
+    assert final_calls == 2 and adapter._terminal_capture_recaptures == 1
+    assert adapter._captured_indices == [1,2,3,4]
+    assert all(page.mime_type == 'image/webp' for page in result.pages)
+    manifest = json.loads((tmp_path/'isolated-output'/'manifest.json').read_text(encoding='utf-8'))
+    assert manifest['pages'][-1]['metadata']['terminal_capture_recaptures'] == 1
+
+
 async def test_yanmaga_rejects_same_geometry_source_replacement_during_capture(
     browser_page, tmp_path, monkeypatch
 ) -> None:

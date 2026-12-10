@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import pairwise
@@ -632,6 +632,7 @@ class YanmagaAdapter(SiteAdapter):
         self._episode_title: str | None = None
         self._total_pages: int | None = None
         self._captured_indices: list[int] = []
+        self._terminal_capture_recaptures = 0
         self._advance_pending = False
         self._ended = False
         self._native_observer_installed = False
@@ -801,6 +802,7 @@ class YanmagaAdapter(SiteAdapter):
         await page.wait_for_load_state("domcontentloaded", timeout=PAGE_CHANGE_TIMEOUT_MS)
         await page.set_viewport_size({"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT})
         self._captured_indices.clear()
+        self._terminal_capture_recaptures = 0
         self._total_pages = None
         self._advance_pending = False
         self._ended = False
@@ -2500,12 +2502,14 @@ class YanmagaAdapter(SiteAdapter):
 
     async def capture_page(self, page: Page) -> tuple[CaptureResult, ...] | None:
         try:
-            return await self._capture_page_impl(page)
+            return await self._capture_page_impl(page, recapture_after_terminal_settle=True)
         except BaseException:
             await self._dispose_native_observer(page)
             raise
 
-    async def _capture_page_impl(self, page: Page) -> tuple[CaptureResult, ...] | None:
+    async def _capture_page_impl(
+        self, page: Page, *, recapture_after_terminal_settle: bool,
+    ) -> tuple[CaptureResult, ...] | None:
         targets = await self.get_capture_targets(page)
         snapshot = await self._wait_for_stable_snapshot(
             page, timeout_ms=PAGE_CHANGE_TIMEOUT_MS
@@ -2602,6 +2606,24 @@ class YanmagaAdapter(SiteAdapter):
             page, timeout_ms=PAGE_CHANGE_TIMEOUT_MS
         )
         if self._snapshot_signature(after) != self._snapshot_signature(snapshot):
+            # The same native terminal card's note asset can finish loading
+            # beside the final body during encoding. Discard this whole group;
+            # only false -> true for that exact proof, with every other snapshot
+            # field unchanged, may take one fresh capture of the same body.
+            terminal_settled = (
+                snapshot.current == snapshot.total
+                and tuple(item.index for item in snapshot.visible_pages) == (snapshot.total,)
+                and snapshot.rental_response_bound
+                and after.rental_response_bound
+                and snapshot.rental_engagement_exact is False
+                and after.rental_engagement_exact is True
+                and replace(after, rental_engagement_exact=False) == snapshot
+            )
+            if recapture_after_terminal_settle and terminal_settled:
+                self._terminal_capture_recaptures += 1
+                return await self._capture_page_impl(
+                    page, recapture_after_terminal_settle=False,
+                )
             raise UnknownPageStateError("Yanmaga reader changed while page pixels were captured")
         if native_group and not await self._native_group_proof_is_current(
             page, target_indices, native_outcomes
@@ -2849,6 +2871,7 @@ class YanmagaAdapter(SiteAdapter):
                 {segment.natural_width for body_page in visible for segment in body_page.segments}
             ),
             "capture_group": group,
+            "terminal_capture_recaptures": self._terminal_capture_recaptures,
         }
         if (
             snapshot is not None
