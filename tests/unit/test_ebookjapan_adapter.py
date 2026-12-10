@@ -22,6 +22,18 @@ from screenshot_crawler.site_adapters.ebookjapan.viewer import (
 )
 
 
+@pytest.mark.parametrize(
+    ("default_ms", "expected_ms"),
+    [(1_000, 60_000), (10_000, 60_000), (60_000, 60_000), (90_000, 90_000)],
+)
+def test_capture_budget_is_independent_of_page_change_wait(
+    default_ms: int, expected_ms: int,
+) -> None:
+    adapter = EbookJapanAdapter()
+    assert adapter.get_capture_timeout_ms(default_ms) == expected_ms
+    assert adapter.get_page_change_timeout_ms(default_ms) == 15_000
+
+
 def test_oversized_compositor_png_is_rejected_before_decoding(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -172,8 +184,17 @@ def _legacy_angel_terminal_frame() -> dict[str, object]:
     return frame
 
 
-def test_observed_angel_end_requires_exact_lottery_and_scoped_header_partition() -> None:
+@pytest.mark.parametrize("author_arrival", [False, True])
+def test_observed_angel_end_requires_exact_lottery_and_scoped_header_partition(author_arrival: bool) -> None:
     frame = _observed_angel_terminal_frame()
+    if author_arrival:
+        terminal = frame["terminal"]
+        terminal.update(variant="author-arrival-only-v1", moduleChildCount=5,
+                        authorArrivalShapeValid=True, authorArrivalExpectedAuthorActions=4)
+        terminal["moduleCounts"].update(i2i=0, newArrival=1)
+        terminal["partition"].pop("recommendI2i")
+        terminal["partition"]["recommendNewArrival"] = 2
+        frame["visibleActions"] = terminal["visibleActionCount"] = sum(terminal["partition"].values())
     assert EbookJapanAdapter._is_verified_end_frame(frame, total=287) is True
 
     for mutation in (
@@ -186,10 +207,22 @@ def test_observed_angel_end_requires_exact_lottery_and_scoped_header_partition()
         lambda terminal: terminal["partition"].update(unclassified=1),
         lambda terminal: terminal.update(variant="line-coupon-only-v1"),
         lambda terminal: terminal["moduleCounts"].update(extra=1),
+        lambda terminal: terminal["moduleCounts"].update(i2i=1 if author_arrival else 0),
     ):
         forged = copy.deepcopy(frame)
         mutation(forged["terminal"])
         assert EbookJapanAdapter._is_verified_end_frame(forged, total=287) is False
+    if author_arrival:
+        for mutation in (
+            lambda terminal: terminal.update(authorArrivalShapeValid=False),
+            lambda terminal: terminal.update(moduleChildCount=6),
+            lambda terminal: terminal.update(authorArrivalExpectedAuthorActions=3),
+            lambda terminal: terminal["moduleCounts"].update(newArrival=0),
+            lambda terminal: terminal["partition"].update(recommendI2i=0),
+        ):
+            forged = copy.deepcopy(frame)
+            mutation(forged["terminal"])
+            assert EbookJapanAdapter._is_verified_end_frame(forged, total=287) is False
 
 
 @pytest.mark.parametrize("frame_factory", [_legacy_angel_terminal_frame, _observed_angel_terminal_frame])

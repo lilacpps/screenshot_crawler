@@ -937,10 +937,24 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
       return items[0].children.length===1&&items[0].firstElementChild.matches('a.recommend-grid__link');
     })();
     terminal.newArrivalShapeValid=newArrivalShapeValid;
+    const wrappedAuthor=wrappedRecommendation(modules.author[0],{headingPath:/^\/lists\/authors\/[1-9][0-9]*\/$/});
+    const authorArrivalVariant=observedControlsVariant&&modules.i2i.length===0&&modules.newArrival.length===1;
+    if(authorArrivalVariant)terminal.variant='author-arrival-only-v1';
+    const expectedChildren=[modules.review[0],marker,modules.coupon[0],newArrival,modules.author[0]];
+    terminal.moduleChildCount=inner?.children.length??0;
+    terminal.authorArrivalShapeValid=authorArrivalVariant&&modules.review.length===1&&modules.coupon.length===1
+      &&modules.author.length===1&&!!wrappedAuthor&&!!wrappedNewArrival
+      &&inner.children.length===expectedChildren.length&&[...inner.children].every((child,index)=>child===expectedChildren[index])
+      &&modules.review[0].tagName==='DIV'&&modules.coupon[0].tagName==='DIV'
+      &&marker?.children.length===1&&marker.firstElementChild.matches('div.next-item__dead-end')
+      &&marker.firstElementChild.children.length===1&&marker.firstElementChild.firstElementChild.matches('p.next-item__dead-end-text')
+      &&marker.firstElementChild.firstElementChild.children.length===0
+      &&header?.tagName==='DIV'&&uiRoots.length===1&&header.parentElement===uiRoots[0]
+      &&document.querySelectorAll('.legacy-comic-header').length===1;
+    terminal.authorArrivalExpectedAuthorActions=wrappedAuthor?wrappedAuthor.list.children.length+1:0;
     const safeModules=modules.review.length===1&&modules.coupon.length===1&&modules.author.length===1
-      &&modules.i2i.length===1&&newArrivalShapeValid;
+      &&(authorArrivalVariant?terminal.authorArrivalShapeValid:modules.i2i.length===1)&&newArrivalShapeValid;
     if(!actionInventoryCapped&&inner&&root&&safeModules&&marker&&terminal.markerInsideInner&&terminal.markerVisible&&terminal.markerTextExact&&terminal.markerControls===0){
-      const wrappedAuthor=wrappedRecommendation(modules.author[0],{headingPath:/^\/lists\/authors\/[1-9][0-9]*\/$/});
       const wrappedI2i=wrappedRecommendation(modules.i2i[0]);
       for(const action of actionable){
         let category=null;
@@ -986,6 +1000,9 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
       ||(modules.newArrival.length===1&&newArrivalActionCount===2);
     terminal.actionPartitionComplete=!actionInventoryCapped&&terminal.unknownActionCount===0&&terminal.riskyActionCount===0
       &&newArrivalPartitionValid
+      &&(!authorArrivalVariant||(terminal.authorArrivalShapeValid
+        &&terminal.partition.recommendAuthor===terminal.authorArrivalExpectedAuthorActions
+        &&!Object.prototype.hasOwnProperty.call(terminal.partition,'recommendI2i')))
       &&Object.values(terminal.partition).reduce((sum,count)=>sum+count,0)===visibleActions;
     const observedControlsValid=observedControlsVariant
       &&lotteryCandidates.length===1&&lotteryButtons.length===1&&headerRoots.length===1

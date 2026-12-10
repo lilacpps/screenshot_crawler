@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
@@ -821,7 +822,7 @@ async def test_fatal_before_new_d_capture_does_not_emit_previous_c_proof(
 
 @pytest.mark.parametrize(
     "capture_case",
-    ("verified-C", "verified-C-new-arrival", "proof-unavailable-D", "few-high-outliers-C", "over-limit-outliers-D"),
+    ("verified-C", "verified-C-new-arrival", "slow-native-C", "proof-unavailable-D", "few-high-outliers-C", "over-limit-outliers-D"),
 )
 async def test_core_runner_manifest_and_zip_keep_one_complete_capture(
     isolated_runner_page: Page,
@@ -883,6 +884,17 @@ async def test_core_runner_manifest_and_zip_keep_one_complete_capture(
         })()"""
     )
     adapter = EbookJapanAdapter()
+    if capture_case == "slow-native-C":
+        original_capture = adapter.capture_page
+
+        async def slow_capture(page: Page) -> tuple[CaptureResult, ...] | None:
+            # Exceed this Runner's one-second page-change budget before doing
+            # the real paired D/source/ROI capture. The capture hook must use
+            # its independent budget instead of requesting unsafe targets.
+            await asyncio.sleep(1.1)
+            return await original_capture(page)
+
+        monkeypatch.setattr(adapter, "capture_page", slow_capture)
     if outlier_count:
         _patch_d_reference_outliers(monkeypatch, outlier_count=outlier_count)
     await adapter.configure_target_identity(PRODUCT_ID, "generated-work")
@@ -897,6 +909,7 @@ async def test_core_runner_manifest_and_zip_keep_one_complete_capture(
             page_turn_delay_ms=0,
             max_pages=3,
             page_change_timeout_ms=1_000,
+            adapter_timeout_grace_ms=0 if capture_case == "slow-native-C" else 2_000,
         )
     ).run(isolated_runner_page, adapter)
 

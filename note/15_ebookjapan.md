@@ -1,5 +1,118 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## Author/new-arrival terminal without i2i (2026-12-10)
+
+Both attempts of the 06:23 normal Batch for 『よぅ、アクアリスト』3巻
+(Item 60670 / Source 60977, `A006180262`) saved all 203 pages and then timed
+out in `wait_for_change`. Both manifests contain exact ordered ordinal coverage
+202 through 0 with 203 C/WebP parts (`failed-coverage.json` in the verification
+directory below). The earlier capture budget fix was active. Both
+saved terminal diagnostics and a bounded shared-CDP reproduction show a
+fully hydrated 12-action `.book-last-dead-end` with no i2i section. The old
+classifier required i2i before partitioning any actions, leaving an empty
+partition even after all three native header buttons appeared. Waiting
+longer cannot make that unsupported structure pass.
+
+The new `author-arrival-only-v1` variant accepts only the observed five
+direct children in order: review, exact nested dead-end marker, coupon/lottery
+group, new arrival, and author recommendations. Both recommendation sections
+must use the sole classless DIV wrapper. Author heading/item URLs must match
+the same-origin author-list/series routes; new arrival must use the exact
+arrival-alert heading and one product item. The sole native header must be a
+DIV directly inside the sole direct Reader UI DIV. All three header actions,
+coupon/lottery/review actions, both arrival links and every author heading/item
+link must be visible and exhaustively partitioned. Unknown/outside actions,
+extra/duplicate/reordered modules, changed markers, malformed/hidden links,
+modals and incomplete page-slot coverage cannot produce verified END.
+Existing i2i-bearing profiles retain their i2i requirement. Header hydration
+can wait only within the existing bounds; timeouts and acquisition settings
+are unchanged. Safe diagnostics include the variant, structural proof,
+direct-child count and expected author action count.
+
+Before/after live probes reached the same final ordinals `[1,0]` through the
+native seek control, then made one normal left-edge advance without captures
+or Catalog/Watchlist writes. The former predicate returned UNKNOWN; the new
+frame and Python END predicates passed with 12 classified actions and no
+unknown actions. Evidence: `output/verification/ej-terminal-20261210/before.json`
+and `after.json`.
+
+The separate full-volume production Runner then saved all 203 pages as
+1440 × 2048 C/WebP parts and reached verified END after 1,297 ms of terminal
+hydration. The final sample has complete coverage, the five validated modules,
+12 classified visible actions, three native header controls and no unknown
+actions. Independent manifest inspection confirmed exact ordinal order 202
+through 0. All 203 files passed decode/dimension, encoded SHA-256, decoded
+RGBA and recorded source/output hash checks. Packaging produced a ZIP with
+exactly the manifest's 203 images; every archived payload hash and ZIP CRC
+passed. The full acquisition plus audit/packaging took 1,573.61 seconds.
+Evidence, retained manifest/page proofs and ZIP are under
+`output/verification/ej-terminal-20261210/`; `full-report.json` records the
+terminal samples, per-file audit and archive path/hash. The archive SHA-256 is
+`15183e1071e0f7d7b4196388f2090902c407c5ee62461be3e50c4f7e5651d9dc`.
+The dedicated Page closed. Catalog/Watchlist and the original failed runs
+remain unchanged. This is an isolated full-volume Runner/ZIP verification,
+not a normal Catalog Batch completion or a new resume/promotion path.
+
+Validation: all ebookjapan Unit and generated Chromium Integration tests passed
+599 cases with zero skips (`output/verification/ej-terminal-20261210/pytest-affected.log`).
+Coverage includes the new profile's Runner-to-END/ZIP flow, exact sequence
+coverage, visible-canvas rejection, bounded partial-header hydration and
+unknown/duplicate/reordered/outside/malformed-action rejection. Restoring the
+old predicate fails the new generated terminal fixture (`test-before.log`);
+after the fix its normal/delayed/opacity-hidden flows pass (`test-after.log`).
+Targeted Ruff and whitespace checks pass. Whole-tree Ruff retains the two
+pre-existing Manga Park DTZ001 findings. Full pytest and Research tests were
+not run: this is a site-local terminal change with no research-helper or
+shared production changes.
+
+## Capture budget for native spreads (2026-12-10)
+
+The 2026-12-10 05:47 normal Batch for 『よぅ、アクアリスト』3巻
+(Item 60670 / Source 60977, `A006180262`) stopped before saving the cover
+with `ebookjapan unverified D capture is disabled`. A bounded shared-CDP
+Runner reproduction exposed the preceding `capture_page` timeout: the cover's
+paired compositor/source/ROI/encoding work took 15.97 seconds against the
+default 10-second capture budget plus 2-second Runner grace. Synchronous pixel
+and encoding work can delay delivery of cancellation. Runner then requested
+generic capture targets, which this adapter correctly rejects.
+
+`get_capture_timeout_ms()` now returns at least 60,000 ms, preserving a larger
+caller budget. This uses the existing site adapter hook and requires no CLI or
+YAML change. The 15-second page-change wait, bounded frame/source-body waits,
+pixel/ROI and repeated-D proof, atomic spread return, access guards and
+generic capture-target rejection retain their existing contracts. Runner's
+configured timeout grace still applies. Expiry can still stop acquisition;
+the budget is not an unbounded wait or a new fallback/resume path.
+
+After the fix, the same owned volume's normal Runner saved its cover and first
+spread as three 1440 × 2048 C/WebP pages. Cover capture took 11.30 seconds and
+spread capture 19.77 seconds, then `max_pages=3` stopped the run as requested.
+The verification uses isolated output under
+`output/verification/ej-capture-20261210/fixed/`, with timings in
+`fixed-report.json` in its parent. The dedicated Page closed and no Catalog or
+Watchlist data was written. That initial bounded check verified acquisition
+only. The subsequent full-volume END/ZIP verification is documented above;
+normal Catalog Batch completion was not performed by either isolated check.
+
+The generated Chromium Runner-to-ZIP regression injects a 1.1-second capture
+delay against a one-second page-change budget with zero grace. Restoring the
+former inherited capture budget reproduces the same generic-target rejection;
+the new budget passes the real paired-D/source/ROI capture and verified END/ZIP.
+The three live outputs passed independent decode, dimension, file SHA-256 and
+decoded RGBA hash checks against their recorded source/output proof
+(`output/verification/ej-capture-20261210/audit.json`).
+
+Validation: the affected ebookjapan Unit/local Chromium Integration selection
+passed 568 cases; the added slow-capture Runner-to-ZIP case passed separately
+(569 ebookjapan cases total). Three shared Runner timeout/fallback regression
+cases also passed. No tests were skipped. Evidence logs are
+`output/verification/ej-capture-20261210/pytest-affected.log` and
+`pytest-slow.log`; the expected pre-fix failure is in `pytest-before-fix.log`.
+Targeted Ruff and changed-file whitespace checks passed. Whole-tree
+`ruff check src tests` still reports two pre-existing Manga Park DTZ001
+findings. Full pytest and Research/Probe tests were not run for this narrow
+site-local change; no shared production or research helper was changed.
+
 ## Wrapped book-last terminal sections (2026-12-09)
 
 Normal direct Batch for 『あそびあそばせ』14巻 (Item 60668 / Source 60975,

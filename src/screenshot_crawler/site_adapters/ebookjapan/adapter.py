@@ -91,6 +91,7 @@ _SURFACE_CDP_TIMEOUT_SECONDS = 2.0
 _SURFACE_CDP_CLEANUP_TIMEOUT_SECONDS = 0.5
 _MAX_SURFACE_OPACITY_CANDIDATES = 8
 _INIT_BUDGET_MS = 120_000
+_CAPTURE_BUDGET_MS = 60_000
 _RANGE_SELECTOR = "input[type='range'].seekbar__slider"
 _TOOLBAR_BLOCKING_OVERLAY_SELECTOR = (
     'dialog,[role="dialog"],[aria-modal="true"],.intro-modal,.intro-modal__box,'
@@ -120,7 +121,7 @@ _TERMINAL_PROFILE_ENUM = frozenset(
     {"angel-dead-end", "angel-dead-end-observed-controls", "muda-book-last", "unknown-modal"}
 )
 _TERMINAL_VARIANT_ENUM = frozenset(
-    {"line-coupon-only-v1", "lottery-plus-native-header-v1", "wrapped-recommendations-v1"}
+    {"line-coupon-only-v1", "lottery-plus-native-header-v1", "wrapped-recommendations-v1", "author-arrival-only-v1"}
 )
 _TERMINAL_MODULE_KEYS = (
     "review",
@@ -262,6 +263,12 @@ class EbookJapanAdapter(SiteAdapter):
         # Includes the bounded source-body read, ownership settle window, and
         # one normal Reader navigation. Every wait still has its own limit.
         return max(default_ms, _INIT_BUDGET_MS)
+
+    def get_capture_timeout_ms(self, default_ms: int) -> int:
+        # A native spread needs paired compositor samples, source/ROI proof,
+        # and lossless encoding for up to two 1440 x 2048 parts. Keep this
+        # bounded budget independent of the shorter page-change wait.
+        return max(default_ms, _CAPTURE_BUDGET_MS)
 
     def _reader_title_matches(self, value: object) -> bool:
         if not isinstance(value, str) or not value.strip():
@@ -874,6 +881,9 @@ class EbookJapanAdapter(SiteAdapter):
             "modal_count": _safe_count(terminal_map.get("modalCount")),
             "action_inventory_capped": _safe_bool(terminal_map.get("actionInventoryCapped")),
             "new_arrival_shape_valid": _safe_bool(terminal_map.get("newArrivalShapeValid")),
+            "author_arrival_shape_valid": _safe_bool(terminal_map.get("authorArrivalShapeValid")),
+            "author_arrival_expected_author_actions": _safe_count(terminal_map.get("authorArrivalExpectedAuthorActions")),
+            "module_child_count": _safe_count(terminal_map.get("moduleChildCount")),
             "action_partition_complete": _safe_bool(terminal_map.get("actionPartitionComplete")),
             "unknown_action_count": _safe_count(terminal_map.get("unknownActionCount")),
             "unknown_outside_known_region_count": _safe_count(
@@ -945,7 +955,7 @@ class EbookJapanAdapter(SiteAdapter):
         outside_unknown_actions = terminal.get("unknownOutsideKnownRegionCount")
         return (
             terminal.get("profile") == "angel-dead-end-observed-controls"
-            and terminal.get("variant") == "lottery-plus-native-header-v1"
+            and terminal.get("variant") in {"lottery-plus-native-header-v1", "author-arrival-only-v1"}
             and type(terminal.get("rootCount")) is int
             and terminal.get("rootCount") == 1
             and type(terminal.get("innerCount")) is int
@@ -1087,6 +1097,26 @@ class EbookJapanAdapter(SiteAdapter):
             headers = terminal.get("headerCounts")
             new_arrival_count = modules.get("newArrival") if isinstance(modules, Mapping) else None
             new_arrival_actions = partition.get("recommendNewArrival", 0)
+            author_arrival = terminal.get("variant") == "author-arrival-only-v1"
+            expected_author_actions = terminal.get("authorArrivalExpectedAuthorActions")
+            recommendations_valid = (
+                terminal.get("authorArrivalShapeValid") is True
+                and type(terminal.get("moduleChildCount")) is int
+                and terminal.get("moduleChildCount") == 5
+                and type(expected_author_actions) is int
+                and 2 <= expected_author_actions <= 250
+                and isinstance(modules, Mapping)
+                and modules.get("i2i") == 0
+                and type(modules.get("i2i")) is int
+                and new_arrival_count == 1
+                and partition.get("recommendAuthor") == expected_author_actions
+                and "recommendI2i" not in partition
+            ) if author_arrival else (
+                isinstance(modules, Mapping)
+                and type(modules.get("i2i")) is int
+                and modules.get("i2i") == 1
+                and partition.get("recommendI2i", 0) >= 1
+            )
             return (
                 isinstance(marker, list)
                 and len(marker) == 1
@@ -1096,7 +1126,7 @@ class EbookJapanAdapter(SiteAdapter):
                 and marker[0].get("controls") == 0
                 and isinstance(marker[0].get("rect"), Mapping)
                 and marker[0]["rect"].get("viewport") is True
-                and terminal.get("variant") == "lottery-plus-native-header-v1"
+                and terminal.get("variant") in {"lottery-plus-native-header-v1", "author-arrival-only-v1"}
                 and terminal.get("markerCount") == 1
                 and terminal.get("markerInsideInner") is True
                 and terminal.get("markerVisible") is True
@@ -1107,8 +1137,9 @@ class EbookJapanAdapter(SiteAdapter):
                 and set(modules) == {"review", "coupon", "author", "i2i", "newArrival"}
                 and all(
                     type(modules.get(name)) is int and modules.get(name) == 1
-                    for name in ("review", "coupon", "author", "i2i")
+                    for name in ("review", "coupon", "author")
                 )
+                and recommendations_valid
                 and type(new_arrival_count) is int
                 and new_arrival_count in (0, 1)
                 and terminal.get("newArrivalShapeValid") is True
@@ -1132,7 +1163,6 @@ class EbookJapanAdapter(SiteAdapter):
                 and partition.get("lottery") == 1
                 and partition.get("header") == 3
                 and partition.get("recommendAuthor", 0) >= 1
-                and partition.get("recommendI2i", 0) >= 1
                 and set(partition).issubset(
                     {"review", "coupon", "lottery", "header", "recommendAuthor", "recommendI2i", "recommendNewArrival"}
                 )
