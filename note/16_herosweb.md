@@ -1,5 +1,146 @@
 # HERO'S WEB current implementation
 
+## PNG取得中のnavigation自動close（2026-12-10）
+
+12月10日の通常Batchで、神無き世界のカミサマ活動 第24話
+（Item 56821 / Source 57128、episode `2d7d343741ade`）が本文0枚のまま
+`body canvas changed while capture bytes were materialized` で停止した。
+同じ既存レンタルの最初のmaterializationを4秒遅くするshared-CDP probeで再現し、
+比較署名の差分は `mode-nav-open` の消失だけだった。native証拠が得られずPNGへ
+fallbackしたため、fully-native限定の従来のmode例外は適用されていなかった。
+
+PNG取得前後の比較はstrictのまま保持する。不一致がこのmodeの消失だけで、
+URL/canonical/seek、active slot、全wrapper/canvasのnode・epoch・generation・geometry等が
+完全一致する場合だけ、その取得群を破棄し同じ画面を最大1回、新しく取り直す。
+二度目もstrict比較を行い、不一致は停止する。canvas書換え、別seek、他modeの変化、
+権利/route不明では撮り直さない。新たなentry、ticket、navigationは行わない。
+診断の `capture.navigation_close_recaptures` に回数を残す。
+fully-nativeの既存mode例外とsource/pixel証拠、PNGへのfallback条件・形式は維持する。
+
+修正後は同じ遅延条件で1回の撮り直し後、本文20枚・END・隔離ZIPまで成功した。
+証拠は `output/verification/batch-sites-20261210/hero-slow-after/`。
+通常Catalog/Watchlistと失敗runは変更していない。
+独立ZIP監査で20メンバーのCRCと全画像のデコードを確認し、全20枚が
+936×1330のrendered PNGだった。`output/verification/batch-sites-20261210/artifact-audit.json`
+に各画像のSHA-256/RGBA hashを残す。このrunではnative証拠が得られず、既存の
+PNG fallbackを使用した。native不成立の原因調査はcapture停止修正とは別に扱う。
+3サイトのUnit/local Chromium Integrationは1269 unique casesを検証しskip 0。
+初回1264 pass、長いWindows検証パスで失敗した5件は短い作業パスで全件pass。
+PNGの取り直し成功、canvas変更の停止、既存fully-native mode例外と他mode/seek変更の
+拒否を含むtargeted 5件もpass。変更箇所のRuff/whitespace checkはpass。
+Full pytest/Researchはsite-local変更でshared Core/調査helperを変更していないため
+未実施。ログは同検証rootの `pytest-affected.log`、`recheck-*-short.log`、
+`hero-targeted.log`。5件の再実行結果は `recheck-short.log`、
+`recheck-hero-short.log`、`recheck-yan-short.log` にある。
+通常の権利消費を伴うBatch全体は再実行していない。
+
+## WebPとPNG fallbackの描画サイズ依存を修正（2026-12-10）
+
+本番のJS/Python native proofは、934×1329という固定target-size条件を使わない。
+8個のdraw引数が有限数で、source全体 `[0,0,sourceWidth,sourceHeight]` をdestination原点
+`[0,0]` から描き、destination幅・高さのfloorが同じ時点のtarget canvas幅・高さに
+完全一致する場合だけsource replayへ進む。targetは正の整数寸法で最大3,000,000画素とする。
+これはcanvasの整数寸法へ切り捨てられる小数付きdrawサイズに対応する規則で、
+任意のcrop/offset、canvasより小さい描画、1px以上の超過は受け付けない。
+viewportの変更で既存の固定値へ合わせる運用は不要となる。
+
+対応sourceは引き続き1440×2048 / 844×1200の観測済み16-tile profileのみ。
+source/context/seek/node/epoch/generation/geometryの既存検証、source replayとtargetの
+RGBA完全一致、非同期materialization後のtarget画素安定性、spread all-or-none、
+lossless WebPのdecoded RGBA照合を維持する。画素証拠不足は従来どおりPNG fallback、
+ページ/権利/identity変化は停止する。元HTTP bytesの取得・形式を保証する変更ではない。
+
+修正後のshared-CDP Runner + Packager検証ではviewport 1906×987 / DPR 1のまま、
+Source 57112の32枚すべてを1440×2048、Source 57127の28枚すべてを844×1200の
+lossless WebPで保存し、両話の実際のENDと隔離ZIPを確認した。全60画像についてZIP順序・CRC、
+保持したmanifestのencoded SHA-256、native proofのsource RGBA hashと保存画像のdecoded RGBA、
+source寸法、target 936×1330、replay/history/WebP検証フラグを照合済み。
+証拠は `output/verification/herosweb-size-20261210/source-57112-settled/` と
+`source-57127-settled/` の `report.json` / `manifest-proof.json` / `library/`。
+
+このfull live検証では、下記の既知の再開位置によるclass hydration問題を避けるため、
+検証用Pageの通常initialize呼出前にrequired classが自然に揃うまで最大10秒待った。
+productionのcapture・advance・END・packagingはそのまま実行した。待ちを加えない最初の
+Source 57112は取得開始前にlayout UNKNOWNで停止しており、その記録も同rootの
+`source-57112/report.json` に保持する。これはWebPのサイズ制限とは別の既存初期化制約で、
+今回productionの対応profileや初期化waitを広げていない。通常Batch全体の再実行成功とは扱わない。
+既存閲覧権利を使用し、Catalog/Watchlist/既存ZIPへwriteしていない。
+
+今回変更したproductionはsite-localの `herosweb/adapter.py` と `native_capture.py` のみ。
+README、本note、`test_herosweb_native_capture.py`、`test_herosweb_adapter_browser.py`、
+`test_prepare_recrawl.py` を同時更新した。共通recrawl productionは既存対応のため変更しない。
+検証はUnit 175件（native 47 / prepare-recrawl 128）、local Chromium Integration 79件の
+計254 unique casesがpass、skip 0。初回Unit 174件の後に巨大整数のrejectを1件追加して
+native 47件を再実行した。Integrationは全体78件pass後、追加したreplay-mismatchを含む
+negative 5件を別実行し全件pass。source A/B、旧/新targetサイズ、crop/offset/extent不整合、
+非有限/不正引数、replay不一致、既存identity/seek/geometry/reset/PNG fallbackを確認した。
+ログは同検証rootの `unit.log`、`native-final.log`、`targeted.log`、`negative.log`、
+`affected.log`。変更箇所Ruffと `git diff --check` はpass。全体Ruffには変更外の
+Manga Park `discovery.py` / `test_mangapark_policy.py` の既存DTZ001が2件残る。
+既存pytest-asyncioのdeprecationとpytest cache書込み拒否のwarningはあるがtest skipはない。
+Full pytest / 既存Research群は、site-local captureと既存recrawlのcoverage追加に限定し、
+shared Core・Catalog・Batch・PoCを変更していないため未実施。
+
+### 修正前の原因確認
+
+直近25個の既存HERO'S WEB ZIPを読むと18個がPNGのみ、7個がWebPのみだった。
+この25個はすべて同じWorkの取得結果で、全サイト・全履歴の原因を集計したものではない。
+今回のlive比較では、画像のsource寸法や16-tile履歴だけでは形式差を説明できず、
+materializationの固定target-size条件が主要因と確認できた。
+
+修正前のJS `safeDraw` はtarget canvasが934×1329、実draw引数のdestinationが
+934.5×1329の場合だけsource replayへ進む。Pythonのnative proof検証も同じdraw引数に
+固定されている。viewportが1906×987だとtargetは936×1330になり、source candidateの
+node/seek/layout binding、sRGB/unorm8、16回のdraw履歴が揃っていてもこの条件を外れる。
+同じ初期化待ちを使った明示的な987高の再確認でも、destinationは936×1330.5となり、
+第40話の3枚すべてが936×1330 PNGだった（`format-57112-v987/report.json`）。
+この棄却は粗い診断理由 `source_candidate_unavailable` として表れるため、その文字列だけで
+元画素が取得できなかったとは判断できない。
+
+同じ既存レンタルの2話について、専用Pageだけのviewportを制御して各3ページを比較した。
+
+| Source | source canvas | viewport 1906×987 | viewport 1906×986 |
+| --- | --- | --- | --- |
+| 57112 / 第40話 | 1440×2048 | 936×1330 PNG ×3 | 1440×2048 lossless WebP ×3 |
+| 57127 / 第25話 | 844×1200 | 936×1330 PNG ×3 | 844×1200 lossless WebP ×3 |
+
+986高ではtarget 934×1329、draw引数934.5×1329となり、既存のsource/pixel/replay証拠が
+すべて通った。第40話の新WebP 3枚は過去のWebP ZIPの同じ3枚とdecoded RGBAが完全一致。
+4サンプル計12ファイルのencoded SHA/寸法を各manifestと独立照合した。
+証拠は `output/verification/batch-sites-20261210/hero-archive-formats.json`、
+`format-57112*/report.json`、`format-57127*/report.json`、`format-audit.json`。
+
+これは原HTTP画像bytesの形式差ではなく、検証済みsource画素をlossless WebPにする経路と、
+描画済みtarget canvasをPNG保存する経路の差である。source 844×1200の例ではPNG側が
+拡大描画後の936×1330になっている。未対応のsource/profile/描画状態など他のfallback条件も
+残るため、過去の全PNGが同じ高さ差で発生したとは断定しない。
+
+調査はin-memoryのobserver診断追加だけで、source画素・signed URLは診断へ追加保存しない。
+一部のresumed readerでは構造classがまだhydrateしていない初期化が停止したため、
+比較probeでは既知の構造classの自然な表示を最大10秒待ってから通常初期化した。
+これは調査のタイミング制御であり、新たなproduction初期化対応ではない。
+この原因調査時点では本番の固定サイズ条件を変更していなかった。現在は上記の可変サイズ
+proofへ置換済み。通常viewport設定、source profile、形式選択、Catalog/Watchlistは維持する。
+
+## prepare_recrawlの既存対応と検証（2026-12-10）
+
+`maintenance/recrawl.py` は既に `herosweb` のArchivePolicyを持つ。WebPのみは
+`PREFERRED_ONLY`、PNGを含むZIP（native codec fallbackのPNGも含む）は
+`FALLBACK_INCLUDED`、JPEG等の未対応形式は `UNEXPECTED_FORMAT` となる。
+形式の検査なので、PNGがrenderedかsource-nativeかを拡張子だけで区別しない。
+
+読み取り専用の一覧は次のとおり。正式なsite keyは `herosweb`。
+
+```powershell
+.venv/Scripts/python.exe scripts/prepare_recrawl.py --site herosweb --show-all
+```
+
+既存CLI/scan/applyの共通経路を使用し、新たなsite分岐やaliasは追加しない。
+`--apply` では既存の所有・hash・lock・preview検証後、対象ZIPを退避して対応Artifactを更新し、
+Itemをpendingへ戻す。Sourceの既存権利とRun履歴は保持する。今回実データへのapplyは行わない。
+既存のテストへheroswebを加え、WebP/PNG/混在/不正形式、CLI表示、PNGの退避とpending化、
+WebPのみの無変更を隔離したsynthetic Catalog/ZIPで検証する。
+
 ## Discovery and registration (Phase 02)
 
 `src/screenshot_crawler/site_adapters/herosweb/discovery.py` implements

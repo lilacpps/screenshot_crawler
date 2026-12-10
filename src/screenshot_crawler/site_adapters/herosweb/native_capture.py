@@ -164,6 +164,33 @@ def _source_grid_profile(width: int, height: int) -> tuple[int, int, str, str] |
     return None
 
 
+def _full_source_draw_matches_target(
+    args: object, *, width: int, height: int, target_width: int, target_height: int
+) -> bool:
+    """Require a full-source draw and the canvas's integer destination extent.
+
+    The viewer truncates fractional draw extents for its canvas dimensions.
+    Exact source replay and target stability are checked independently.
+    """
+    if (
+        not isinstance(args, list)
+        or len(args) != 8
+        or target_width * target_height > MAX_NATIVE_PIXELS
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or (isinstance(value, float) and not math.isfinite(value))
+            for value in args
+        )
+    ):
+        return False
+    return (
+        args[:6] == [0, 0, width, height, 0, 0]
+        and math.floor(args[6]) == target_width
+        and math.floor(args[7]) == target_height
+    )
+
+
 def _validated_source_tile_history(
     value: object, *, width: int, height: int
 ) -> str | None:
@@ -392,13 +419,17 @@ def decode_native_candidates(
             or source_epoch <= 0
             or proof.get("sourceType") != "HTMLCanvasElement"
             or proof.get("sourceDimensions") != [width, height]
-            or proof.get("sourceDimensions") != [width, height]
             or proof.get("sourceColorSpace") != "srgb"
             or proof.get("sourceColorType") != "unorm8"
             or proof.get("targetColorSpace") != "srgb"
             or proof.get("targetColorType") != "unorm8"
-            or proof.get("drawArguments")
-            != [0, 0, width, height, 0, 0, 934.5, 1329]
+            or not _full_source_draw_matches_target(
+                proof.get("drawArguments"),
+                width=width,
+                height=height,
+                target_width=expected["width"],
+                target_height=expected["height"],
+            )
         ):
             candidates.append(None)
             continue

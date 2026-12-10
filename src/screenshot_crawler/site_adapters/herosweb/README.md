@@ -194,9 +194,36 @@ produce lossless VP8L WebP only after decoded RGBA matches; a verified native
 PNG is retained if WebP validation fails. The page manifest contains only a
 sanitized point-in-time proof, not source bytes or signed asset URLs.
 
+Replay accepts variable target dimensions instead of requiring 934 × 1329.
+Both JS and Python require eight finite draw arguments, the complete source
+rectangle at destination origin, and destination extents whose floors equal
+the frozen integer target dimensions (at most 3,000,000 target pixels).
+Exact source replay, pixel stability, source profiles and all identity/context
+checks remain required. Cropping, offsets and mismatched extents still fall
+back. A pre-fix live comparison on 2026-12-10 isolated the old fixed gate:
+1906 × 987 produced a 936 × 1330 PNG target, while 1906 × 986 allowed native
+WebP for the same 1440 × 2048 / 844 × 1200 sources. Viewport settings are not
+changed by this fix. See `note/16_herosweb.md` for evidence and limitations.
+
+`scripts/prepare_recrawl.py --site herosweb --show-all` already uses the shared
+archive policy: WebP is preferred, PNG (rendered or native codec fallback) is
+fallback, and unexpected formats require re-crawl/review under the existing
+rules. The default is read-only. Explicit `--apply` uses the shared validated
+backup/pending flow and preserves Source grants and Run history. Synthetic
+coverage includes HERO's format classifications, CLI output and apply/no-op.
+
 The A05 trace showed only root token `mode-nav-open` disappearing. Its reviewed
 exception masks that token only for a fully verified native group; global and
-END/readiness signatures, PNG fallback and all other fields remain strict. A06
+END/readiness signatures, PNG fallback and all other fields remain strict.
+For PNG, if this sole automatic close occurs during materialization while every
+other signature field is identical, the entire group is discarded and one
+fresh capture is allowed on the same Page. The fresh capture must pass the
+strict comparison again; canvas, seek, route or any other mode change still
+stops. `capture.navigation_close_recaptures` records this bounded recovery.
+No entry/right/navigation operation is replayed. A same-episode shared-CDP
+probe that reproduced the reported failure with a four-second first-capture
+delay subsequently captured all 20 bodies, reached END and packaged a ZIP
+with exactly one recapture (`output/verification/batch-sites-20261210/hero-slow-after/`). A06
 standard A Batch reached END with a 10-page ZIP and Catalog completion, but
 only slot 1 was VP8L and slots 2-10 were rendered PNG. Packaging cleanup
 prevented a durable per-page identity/END audit.

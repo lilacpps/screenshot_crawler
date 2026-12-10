@@ -753,10 +753,13 @@ _OBSERVER_INIT_SCRIPT = r"""(() => {
       const sourcePng = await dataUrl(sourceCreated.canvas);
       const args = candidate.drawArguments;
       const contextState = candidate.context;
-      const safeDraw = expected.width === 934 && expected.height === 1329 &&
-        Array.isArray(args) && args.length === 8 &&
+      const safeDraw = Number.isInteger(expected.width) && expected.width > 0 &&
+        Number.isInteger(expected.height) && expected.height > 0 &&
+        expected.width * expected.height <= MAX_NATIVE_PIXELS &&
+        Array.isArray(args) && args.length === 8 && args.every(Number.isFinite) &&
         args[0] === 0 && args[1] === 0 && args[2] === candidate.sourceWidth && args[3] === candidate.sourceHeight &&
-        args[4] === 0 && args[5] === 0 && args[6] === 934.5 && args[7] === 1329 &&
+        args[4] === 0 && args[5] === 0 &&
+        Math.floor(args[6]) === expected.width && Math.floor(args[7]) === expected.height &&
         contextState && contextState.transform && contextState.transform.join(',') === '1,0,0,1,0,0' &&
         contextState.attributes && contextState.attributes.colorSpace === 'srgb' &&
         contextState.attributes.colorType === 'unorm8' &&
@@ -2682,6 +2685,11 @@ class HeroswebAdapter(SiteAdapter):
         )
 
     async def capture_page(self, page: Page) -> tuple[CaptureResult, ...] | None:
+        return await self._capture_page_impl(page, recapture_after_navigation_close=True)
+
+    async def _capture_page_impl(
+        self, page: Page, *, recapture_after_navigation_close: bool,
+    ) -> tuple[CaptureResult, ...] | None:
         layout = self._layout
         if layout is None or self._last_state is not PageState.CONTENT:
             raise UnknownPageStateError("HERO'S WEB capture started outside a ready body state")
@@ -2768,6 +2776,25 @@ class HeroswebAdapter(SiteAdapter):
             after, fully_verified_native_group=fully_verified_native_group
         )
         if signature != after_signature:
+            # A PNG made across the observed automatic toolbar close is never
+            # committed. Only that one mode removal, with every body/layout/
+            # seek/node/epoch/geometry field unchanged, can take one fresh
+            # complete capture on this same Page. The second comparison is strict.
+            navigation_closed = (
+                not fully_verified_native_group
+                and "mode-nav-open" in signature[3]
+                and "mode-nav-open" not in after_signature[3]
+                and signature[:3]
+                + (tuple(mode for mode in signature[3] if mode != "mode-nav-open"),)
+                + signature[4:] == after_signature
+            )
+            if recapture_after_navigation_close and navigation_closed:
+                self._capture_diagnostics["navigation_close_recaptures"] = (
+                    int(self._capture_diagnostics.get("navigation_close_recaptures", 0)) + 1
+                )
+                return await self._capture_page_impl(
+                    page, recapture_after_navigation_close=False,
+                )
             raise UnknownPageStateError("HERO'S WEB body canvas changed while capture bytes were materialized")
         if page.url != self._target_url:
             raise UnknownPageStateError("HERO'S WEB episode changed while capture bytes were materialized")

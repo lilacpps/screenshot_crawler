@@ -154,6 +154,10 @@ def _add_completed_archive(
         ("yanmaga", ["001.PNG"], "FALLBACK_INCLUDED"),
         ("yanmaga", ["001.webp", "002.png"], "FALLBACK_INCLUDED"),
         ("yanmaga", ["001.jpg"], "UNEXPECTED_FORMAT"),
+        ("herosweb", ["001.WEBP"], "PREFERRED_ONLY"),
+        ("herosweb", ["001.PNG"], "FALLBACK_INCLUDED"),
+        ("herosweb", ["001.webp", "002.png"], "FALLBACK_INCLUDED"),
+        ("herosweb", ["001.jpg"], "UNEXPECTED_FORMAT"),
         ("magapoke", ["001.jpeg"], "PREFERRED_ONLY"),
     ],
 )
@@ -317,21 +321,24 @@ def test_ambiguous_artifact_is_classified_and_not_applied(tmp_path: Path, force:
     assert catalog.get_artifact(artifact.id).locator == first.as_posix()
 
 
+@pytest.mark.parametrize(("site", "extension"), [("comicdays", "jpg"), ("herosweb", "webp")])
 def test_default_output_shows_only_problems_and_show_all_adds_preferred(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], site: str, extension: str,
 ) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    _add_completed_archive(catalog, tmp_path, archive_name="preferred.zip")
+    _add_completed_archive(catalog, tmp_path, site=site, archive_name="preferred.zip",
+                           archive_entries=[f"page-0001.{extension}"])
     _add_completed_archive(
         catalog,
         tmp_path,
+        site=site,
         work_key="work-2",
         item_title="第102話",
         archive_name="fallback.zip",
         archive_entries=["page-0001.png"],
     )
 
-    assert recrawl_cli.main(["--site", "comicdays", "--catalog", str(catalog.path)]) == 0
+    assert recrawl_cli.main(["--site", site, "--catalog", str(catalog.path)]) == 0
     output = capsys.readouterr().out
     assert "FALLBACK_INCLUDED" in output
     assert "preferred.zip" not in output
@@ -339,7 +346,7 @@ def test_default_output_shows_only_problems_and_show_all_adds_preferred(
     assert "FALLBACK_INCLUDED: 1" in output
 
     assert recrawl_cli.main(
-        ["--site", "comicdays", "--catalog", str(catalog.path), "--show-all"]
+        ["--site", site, "--catalog", str(catalog.path), "--show-all"]
     ) == 0
     output = capsys.readouterr().out
     assert "preferred.zip" in output
@@ -571,7 +578,7 @@ def test_force_without_item_scope_is_rejected_before_opening_catalog(tmp_path: P
     assert not path.exists()
 
 
-@pytest.mark.parametrize("site", ["comicdays", "ebookjapan", "hanayume", "younganimal", "yanmaga"])
+@pytest.mark.parametrize("site", ["comicdays", "ebookjapan", "hanayume", "younganimal", "yanmaga", "herosweb"])
 def test_fallback_apply_moves_archive_updates_locator_and_pending(tmp_path: Path, site: str) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     _work, item, _source, _target, _run, artifact, archive_path = _add_completed_archive(
@@ -645,7 +652,7 @@ def test_missing_default_marks_artifact_missing_and_pending(tmp_path: Path) -> N
     assert catalog.get_item(item.id).status == "pending"
 
 
-@pytest.mark.parametrize(("site", "extension"), [("comicdays", "jpg"), ("ebookjapan", "webp")])
+@pytest.mark.parametrize(("site", "extension"), [("comicdays", "jpg"), ("ebookjapan", "webp"), ("herosweb", "webp")])
 def test_preferred_apply_is_unchanged(tmp_path: Path, site: str, extension: str) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     _work, item, _source, _target, _run, artifact, archive_path = _add_completed_archive(

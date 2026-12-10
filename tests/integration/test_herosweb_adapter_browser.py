@@ -194,6 +194,8 @@ def _viewer_page(
     post_on_seek: int | None = None,
     native_source: bool = False,
     native_source_profile: str = "a1440",
+    native_target_size: tuple[int, int] = (934, 1329),
+    native_draw_size: tuple[float, float] = (934.5, 1329),
     nav_open_initial: bool = False,
     native_draw_before_slide: bool = False,
     native_draw_while_pr_pending: bool = False,
@@ -230,7 +232,7 @@ def _viewer_page(
             if draw_delay_ms:
                 draw_call = f'setTimeout(()=>{{{draw_call}}},{draw_delay_ms});'
             child = (
-                f'<canvas data-slot="{index}" width="934" height="1329" '
+                f'<canvas data-slot="{index}" width="{native_target_size[0]}" height="{native_target_size[1]}" '
                 'style="position:absolute;left:161.5px;top:0;width:623px;height:886px"></canvas>'
                 f'<script>(function(){{const c=document.currentScript.previousElementSibling;'
                 f'const x=c.getContext("2d");{draw_call}}})();</script>'
@@ -435,7 +437,7 @@ def _viewer_page(
             sourceContext.drawImage(atlas,x,y,{tile_width},{tile_height},x,y,{tile_width},{tile_height});
           }}
           canvas.getContext("2d",{{colorSpace:{json.dumps(native_color_space)}}})
-            .drawImage(source,0,0,{native_width},{native_height},0,0,934.5,1329);
+            .drawImage(source,0,0,{native_width},{native_height},0,0,{native_draw_size[0]},{native_draw_size[1]});
           if(delayMarkers)setTimeout(()=>wrapper.classList.add("mode-loaded","mode-rendered"),20);
         }}
         function drawVisibleNativeBodies(){{
@@ -852,10 +854,17 @@ async def test_herosweb_free_episode_runner_captures_all_body_and_terminal_end(
     assert override_package.archive_path.parent.parent.name == "Explicit category"
 
 
+@pytest.mark.parametrize(
+    ("target_size", "draw_size"),
+    [((934, 1329), (934.5, 1329)), ((936, 1330), (936, 1330.5))],
+    ids=("height-986", "height-987"),
+)
 async def test_herosweb_native_source_spread_is_lossless_and_draw_classes_can_hydrate_later(
     browser_page: Page,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    target_size: tuple[int, int],
+    draw_size: tuple[float, float],
 ) -> None:
     await browser_page.set_viewport_size({"width": 1906, "height": 986})
     await _install_live_fixture(
@@ -869,6 +878,8 @@ async def test_herosweb_native_source_spread_is_lossless_and_draw_classes_can_hy
         viewer_options={
             "native_source": True,
             "native_draw_before_slide": True,
+            "native_target_size": target_size,
+            "native_draw_size": draw_size,
         },
     )
     monkeypatch.setattr(adapter_module, "RANGE_PACING_MS", 20)
@@ -904,6 +915,8 @@ async def test_herosweb_native_source_spread_is_lossless_and_draw_classes_can_hy
     assert first_images[0]["native_proof"]["sourceHistoryComplete"] is True
     assert first_images[0]["native_proof"]["sourceReplayMatchesTarget"] is True
     assert first_images[0]["native_proof"]["source_rgba_sha256"]
+    assert first_images[0]["native_proof"]["targetDimensions"] == list(target_size)
+    assert first_images[0]["native_proof"]["drawArguments"][-2:] == list(draw_size)
     if first_images[0]["mode"] == "source_canvas_lossless_vp8l":
         assert first_images[0]["native_proof"]["webp_vp8l_rgba_verified"] is True
     spread_images = manifest["pages"][2]["metadata"]["capture"]["pages"][-1]["images"]
@@ -1040,6 +1053,8 @@ async def test_herosweb_native_844_profile_preserves_reused_canvas_spread(
         viewer_options={
             "native_source": True,
             "native_source_profile": "b844",
+            "native_target_size": (936, 1330),
+            "native_draw_size": (936, 1330.5),
         },
     )
     monkeypatch.setattr(adapter_module, "RANGE_PACING_MS", 20)
@@ -1091,6 +1106,52 @@ async def test_herosweb_native_844_profile_preserves_reused_canvas_spread(
         ).convert("RGBA").tobytes()
         saved_rgba.add(hashlib.sha256(pixels).hexdigest())
     assert saved_rgba == expected_rgba
+
+
+@pytest.mark.parametrize(
+    ("draw_size", "replay_mismatch"),
+    [((935.99, 1330.5), False), ((937, 1330.5), False),
+     ((936, 1329.99), False), ((936, 1331), False), ((936, 1330.5), True)],
+    ids=("width-too-small", "width-too-large", "height-too-small", "height-too-large", "replay-mismatch"),
+)
+async def test_herosweb_wrong_native_draw_extent_keeps_rendered_png_fallback(
+    browser_page: Page,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    draw_size: tuple[float, float],
+    replay_mismatch: bool,
+) -> None:
+    await browser_page.set_viewport_size({"width": 1906, "height": 987})
+    if replay_mismatch:
+        await browser_page.add_init_script("""(() => {
+          const proto=OffscreenCanvasRenderingContext2D.prototype;
+          const draw=proto.drawImage;
+          proto.drawImage=function(...args){
+            const result=draw.apply(this,args);
+            this.fillStyle='rgb(0,255,0)';this.fillRect(0,0,1,1);
+            return result;
+          };
+        })();""")
+    await _install_live_fixture(
+        browser_page, work_id=WORK_A, episode_id=EPISODE_A,
+        body_count=1, target_position=1, ranges=((1, 2),), preview_rows=(1, 2),
+        viewer_options={
+            "native_source": True, "native_target_size": (936, 1330),
+            "native_draw_size": draw_size,
+        },
+    )
+    monkeypatch.setattr(adapter_module, "RANGE_PACING_MS", 20)
+    result = await CrawlerRunner(_run_config(tmp_path, EPISODE_A, max_pages=1)).run(
+        browser_page, HeroswebAdapter(),
+    )
+    assert result.stop_state is PageState.END
+    assert [(page.width, page.height, page.file_extension) for page in result.pages] == [
+        (936, 1330, ".png"),
+    ]
+    manifest = json.loads((tmp_path / "crawl-output" / "manifest.json").read_text(encoding="utf-8"))
+    image = manifest["pages"][0]["metadata"]["capture"]["pages"][-1]["images"][0]
+    assert image["mode"] == "rendered_canvas_png"
+    assert image["native_pixels_proven"] is False
 
 
 async def test_herosweb_native_first_body_survives_the_observed_pending_pr_shell(
@@ -1322,10 +1383,12 @@ async def test_herosweb_native_capture_nav_exception_keeps_other_signature_chang
     assert not list((tmp_path / "crawl-output").glob("page-*"))
 
 
-async def test_herosweb_png_fallback_keeps_nav_open_signature_strict(
+@pytest.mark.parametrize("draw_on_capture", [False, True])
+async def test_herosweb_png_fallback_recaptures_only_a_navigation_close(
     browser_page: Page,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    draw_on_capture: bool,
 ) -> None:
     await browser_page.set_viewport_size({"width": 1906, "height": 986})
     await _install_live_fixture(
@@ -1339,14 +1402,31 @@ async def test_herosweb_png_fallback_keeps_nav_open_signature_strict(
         viewer_options={
             "nav_open_initial": True,
             "hide_nav_open_on_capture": True,
+            "draw_on_capture": draw_on_capture,
         },
     )
     monkeypatch.setattr(adapter_module, "RANGE_PACING_MS", 20)
-    with pytest.raises(UnknownPageStateError, match="body canvas changed"):
-        await CrawlerRunner(_run_config(tmp_path, EPISODE_A, max_pages=2)).run(
-            browser_page, HeroswebAdapter()
-        )
-    assert not list((tmp_path / "crawl-output").glob("page-*"))
+    adapter = HeroswebAdapter()
+    calls = 0
+    capture = adapter._capture_body_canvas
+
+    async def count_capture(locator):
+        nonlocal calls
+        calls += 1
+        return await capture(locator)
+
+    monkeypatch.setattr(adapter, "_capture_body_canvas", count_capture)
+    if draw_on_capture:
+        with pytest.raises(UnknownPageStateError, match="body canvas changed"):
+            await CrawlerRunner(_run_config(tmp_path, EPISODE_A, max_pages=2)).run(browser_page, adapter)
+        assert not list((tmp_path / "crawl-output").glob("page-*"))
+        assert calls == 1
+    else:
+        result = await CrawlerRunner(_run_config(tmp_path, EPISODE_A, max_pages=2)).run(browser_page, adapter)
+        assert result.stop_state is PageState.END and len(result.pages) == 2
+        assert calls == 3  # first PNG discarded, same first canvas recaptured, then body 2
+        assert adapter._capture_diagnostics["navigation_close_recaptures"] == 1
+        assert all(page.mime_type == "image/png" for page in result.pages)
 
 
 async def test_herosweb_unsupported_display_p3_target_uses_rendered_png_fallback(

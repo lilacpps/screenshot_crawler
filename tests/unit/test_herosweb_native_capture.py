@@ -194,6 +194,11 @@ def _materialization(*records: dict[str, object]) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
+    ("target_size", "draw_size"),
+    [((934, 1329), (934.5, 1329)), ((936, 1330), (936, 1330.5))],
+    ids=("height-986", "height-987"),
+)
+@pytest.mark.parametrize(
     ("source_profile", "width", "height", "tile_geometry", "seek_max"),
     [
         (
@@ -219,10 +224,15 @@ def test_herosweb_native_source_emits_lossless_vp8l_or_verified_native_png(
     height: int,
     tile_geometry: str,
     seek_max: int,
+    target_size: tuple[int, int],
+    draw_size: tuple[float, float],
 ) -> None:
+    record = _record(source_profile=source_profile)
+    record["proof"]["drawArguments"][-2:] = list(draw_size)
+    target = {**_target_for_slot(1, seek_max=seek_max),
+              "width": target_size[0], "height": target_size[1]}
     candidate = native_capture.decode_native_candidates(
-        _materialization(_record(source_profile=source_profile)),
-        expected_targets=[_target_for_slot(1, seek_max=seek_max)],
+        _materialization(record), expected_targets=[target],
     )[0]
     assert candidate is not None
     assert candidate.proof["original_bytes"] is False
@@ -230,6 +240,8 @@ def test_herosweb_native_source_emits_lossless_vp8l_or_verified_native_png(
     assert candidate.proof["drawPairStart"] == 0
     assert candidate.proof["drawPairSlots"] == [0, 1]
     assert candidate.proof["drawToCaptureCommonTranslation"] is True
+    assert candidate.proof["targetDimensions"] == list(target_size)
+    assert candidate.proof["drawArguments"][-2:] == list(draw_size)
 
     output = native_capture.encode_native_candidates((candidate,))[0]
     assert output is not None
@@ -328,6 +340,30 @@ def test_herosweb_native_source_rejects_unknown_and_cross_profile_geometry(
     assert native_capture.decode_native_candidates(
         _materialization(record),
         expected_targets=[_target_for_slot(1, seek_max=seek_max)],
+    ) == (None,)
+
+
+@pytest.mark.parametrize(
+    ("index", "value"),
+    [(0, 1), (2, 1439), (4, 1), (6, 933.99), (6, 935),
+     (7, 1328.99), (7, 1330), (6, float("nan")), (7, float("inf")),
+     (6, True), (6, "934.5"), (6, 10**400)],
+)
+def test_herosweb_native_rejects_cropped_offset_or_wrong_target_extent(
+    index: int, value: object,
+) -> None:
+    record = _record()
+    record["proof"]["drawArguments"][index] = value
+    assert native_capture.decode_native_candidates(
+        _materialization(record), expected_targets=[TARGET],
+    ) == (None,)
+
+
+def test_herosweb_native_target_replay_allocation_is_bounded() -> None:
+    record = _record()
+    record["proof"]["drawArguments"][-2:] = [2000, 2000]
+    assert native_capture.decode_native_candidates(
+        _materialization(record), expected_targets=[{**TARGET, "width": 2000, "height": 2000}],
     ) == (None,)
 
 
