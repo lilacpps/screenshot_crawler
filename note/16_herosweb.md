@@ -1,5 +1,56 @@
 # HERO'S WEB current implementation
 
+## 取得中の画面外先読み完了（2026-12-10）
+
+同日14:40〜14:43の通常Batchは、本文取得の途中で複数話が
+`body canvas changed while capture bytes were materialized` により停止した。
+Source 57127（第25話）の既存レンタルを共有CDP・専用Pageで調査し、画像受信を800ms、
+native materialization後を1200ms遅延させる有界なprobeで同じエラーを再現した。
+seek 29の表示本文slot 6/7は不変で、画面外slot 10/11のclassだけが
+`mode-loading` から `mode-loaded` へ変化していた。両slotは前後ともintersection 0、
+canvasなしだった。全wrapperを比較する署名が、この先読み完了まで本文変更と扱っていた。
+修正前の証拠は `output/verification/herosweb-capture-20261210/before-lag-57127/`
+の `comparisons.json` と `report.json`。
+
+capture前後の比較では、body wrapperが前後とも非active・intersection 0・canvasなしで、
+class集合が正確に `{-cv-page, mode-loading}` → `{-cv-page, mode-loaded}` となる場合だけ、
+比較用snapshotのclassを揃える。node・geometry・seek・URL・active slot・他のmode、
+全canvasのnode/寸法/epoch/generation等は従来どおり比較する。loaded→loading、
+部分表示、canvasの追加や書換え、別のclass変化をこの例外で許容しない。
+native/PNG共通の比較条件であり、source/pixel proof、PNG fallback、全本文の順序とEND、
+既存のnavigation-close限定再取得は維持する。新たな待ちや再試行は追加しない。
+肯定確認した先読み完了slot数を `capture.offscreen_preload_completions` に記録する。
+Core/Discovery/Catalog/Batch/権利処理・CLI・設定の変更はない。
+
+修正後の同じSource・遅延条件では、先読み完了17slotを肯定確認して全28本文・END・
+隔離ZIPまで成功した。28枚すべて844×1200のlossless WebPで、通しslot順、ZIP CRC、
+encoded SHA-256、保存画像decoded RGBAとnative source RGBA、16-tile履歴、replay一致、
+materialization後の画素安定性、lossless検証フラグを照合した。
+証拠は同rootの `after-lag-57127/report.json`、`manifest-proof.json`、
+`artifact-audit.json`、`library/`。
+この前後比較probeは、既知の再開位置の初期化制約を避けるためrequired classの自然な
+hydrationを最大10秒待ってから通常initializeを呼んだ。capture/advance/END/packagingは
+本番のまま実行しており、新たなproduction初期化対応や通常Batch全体の成功とは扱わない。
+初期化待ちなしのSource 57128は修正前の別probeで20枚・END・隔離ZIPまで成功し、
+Source 57129は既知のclass hydrationで取得開始前に停止した。これらの記録も同rootに保持。
+通常Catalog/Watchlist/既存ZIP・失敗Runは変更していない。既存レンタルの閲覧だけを使用し、
+権利取得操作やresource消費は行っていない。
+
+回帰テストはPNG/nativeそれぞれで、空の画面外先読み完了による全6本文・END・ZIP成功と、
+表示本文書換え、画面外canvas追加・geometry変更、逆向きのloading遷移、表示本文loading、
+部分表示wrapperの拒否を検証する。重点19件（既存navigation-close境界5件を含む）はpass。
+関連Unit（native capture / Discovery / Policy）とlocal Chromium Adapter Integrationの
+計205件がpass、skip 0（448.11秒）。重点19件はこの205件に含まれる。
+実行コマンドは `.venv/Scripts/python.exe -m pytest tests/unit/test_herosweb_native_capture.py
+tests/unit/test_herosweb_discovery.py tests/unit/test_herosweb_policy.py
+tests/integration/test_herosweb_adapter_browser.py -q --tb=short`。
+ログは同検証rootの `affected.log`。変更箇所Ruffと `git diff --check` はpass。
+全体Ruffは変更外のManga Park `discovery.py` と `test_mangapark_policy.py` の既存DTZ001
+計2件で停止する。pytestの既存asyncio deprecation warningsは77件、skipはない。
+Full pytest / Research / Discovery専用browser Integrationは、site-local capture比較だけを
+変更し、Core・Discovery・Catalog・Batch・調査helperを変更していないため未実施。
+通常Batch全体の再実行と、既存の再開位置による初期化制約への対応は今回の対象外。
+
 ## PNG取得中のnavigation自動close（2026-12-10）
 
 12月10日の通常Batchで、神無き世界のカミサマ活動 第24話
@@ -12,6 +63,7 @@ fallbackしたため、fully-native限定の従来のmode例外は適用され�
 PNG取得前後の比較はstrictのまま保持する。不一致がこのmodeの消失だけで、
 URL/canonical/seek、active slot、全wrapper/canvasのnode・epoch・generation・geometry等が
 完全一致する場合だけ、その取得群を破棄し同じ画面を最大1回、新しく取り直す。
+上記のcanvasを持たない画面外先読み完了だけは、共通のcapture比較条件で正規化する。
 二度目もstrict比較を行い、不一致は停止する。canvas書換え、別seek、他modeの変化、
 権利/route不明では撮り直さない。新たなentry、ticket、navigationは行わない。
 診断の `capture.navigation_close_recaptures` に回数を残す。

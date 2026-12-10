@@ -1383,6 +1383,90 @@ async def test_herosweb_native_capture_nav_exception_keeps_other_signature_chang
     assert not list((tmp_path / "crawl-output").glob("page-*"))
 
 
+@pytest.mark.parametrize("native_source", [False, True], ids=("png", "native"))
+@pytest.mark.parametrize(
+    "mutation",
+    ["preload", "active-draw", "offscreen-canvas", "offscreen-geometry", "reverse", "active-loading", "partial-preload"],
+)
+async def test_herosweb_capture_allows_only_empty_offscreen_preload_completion(
+    browser_page: Page,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    native_source: bool,
+    mutation: str,
+) -> None:
+    await browser_page.set_viewport_size({"width": 1906, "height": 986})
+    await _install_live_fixture(
+        browser_page, work_id=WORK_A, episode_id=EPISODE_A,
+        body_count=6, target_position=1, ranges=((1, 6),),
+        preview_rows=tuple(range(1, 7)), viewer_options={"native_source": native_source},
+    )
+    monkeypatch.setattr(adapter_module, "RANGE_PACING_MS", 20)
+    adapter = HeroswebAdapter()
+    capture = adapter.capture_page
+    materialize = adapter._materialize_native_targets
+    first_capture = True
+
+    async def capture_with_pending_preload(page):
+        nonlocal first_capture
+        if not first_capture:
+            return await capture(page)
+        first_capture = False
+        await page.evaluate("""mutation => {
+          window.__pendingPreloadCanvases=[4,5].map(slot=>{
+            const wrapper=document.querySelectorAll('.-cv-page')[slot];
+            const canvas=wrapper.querySelector('canvas');canvas.remove();
+            wrapper.className='-cv-page mode-loading';
+            if(slot===4 && mutation==='reverse')wrapper.className='-cv-page mode-loaded';
+            if(slot===4 && mutation==='partial-preload')wrapper.style.left='1850px';
+            return canvas;
+          });
+        }""", mutation)
+        try:
+            return await capture(page)
+        finally:
+            await page.evaluate("""() => {
+              [4,5].forEach((slot,index)=>{
+                const wrapper=document.querySelectorAll('.-cv-page')[slot];
+                wrapper.replaceChildren(window.__pendingPreloadCanvases[index]);
+                wrapper.className='-cv-page mode-loaded mode-rendered';
+              });
+            }""")
+
+    async def complete_preload(page, before, active):
+        result = await materialize(page, before, active)
+        if active == (1,):
+            await page.evaluate("""mutation => {
+              const wrappers=document.querySelectorAll('.-cv-page');
+              [4,5].forEach(slot=>wrappers[slot].className='-cv-page mode-loaded');
+              if(mutation==='active-draw')wrappers[1].querySelector('canvas').getContext('2d').fillRect(0,0,1,1);
+              if(mutation==='offscreen-canvas')wrappers[4].appendChild(document.createElement('canvas'));
+              if(mutation==='offscreen-geometry')wrappers[4].style.left='-20000px';
+              if(mutation==='reverse')wrappers[4].className='-cv-page mode-loading';
+              if(mutation==='active-loading')wrappers[1].className='-cv-page mode-loading';
+            }""", mutation)
+        return result
+
+    monkeypatch.setattr(adapter, "capture_page", capture_with_pending_preload)
+    monkeypatch.setattr(adapter, "_materialize_native_targets", complete_preload)
+    run = CrawlerRunner(_run_config(tmp_path, EPISODE_A, max_pages=6))
+    if mutation != "preload":
+        with pytest.raises(UnknownPageStateError, match="body canvas changed"):
+            await run.run(browser_page, adapter)
+        assert not list((tmp_path / "crawl-output").glob("page-*"))
+        assert adapter._captured_slots == []
+        return
+    result = await run.run(browser_page, adapter)
+    assert result.stop_state is PageState.END and len(result.pages) == 6
+    assert adapter._capture_diagnostics["offscreen_preload_completions"] == 2
+    assert [p.mime_type for p in result.pages] == ["image/webp" if native_source else "image/png"] * 6
+    package = package_crawl_output(
+        tmp_path / "crawl-output", adapter.get_output_metadata(), library_dir=tmp_path / "library",
+    )
+    with zipfile.ZipFile(package.archive_path) as archive:
+        assert archive.testzip() is None and len(archive.namelist()) == 6
+
+
 @pytest.mark.parametrize("draw_on_capture", [False, True])
 async def test_herosweb_png_fallback_recaptures_only_a_navigation_close(
     browser_page: Page,

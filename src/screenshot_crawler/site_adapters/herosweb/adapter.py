@@ -2496,6 +2496,29 @@ class HeroswebAdapter(SiteAdapter):
         ]
         return self._observation_signature(normalized)
 
+    def _normalize_completed_offscreen_preloads(
+        self, before: dict[str, object], after: dict[str, object],
+    ) -> tuple[dict[str, object], tuple[int, ...]]:
+        """Compare only the observed empty, zero-area loading -> loaded change."""
+        active = set(self._active_slots(before)) | set(self._active_slots(after))
+        wrappers = list(after["wrappers"])
+        completed: list[int] = []
+        for slot in self._layout.body_slots:
+            prior, current = before["wrappers"][slot], wrappers[slot]
+            if (
+                slot not in active
+                and prior.get("intersection") == current.get("intersection") == 0
+                and prior.get("canvases") == current.get("canvases") == []
+                and set(prior.get("classTokens", [])) == {"-cv-page", "mode-loading"}
+                and set(current.get("classTokens", [])) == {"-cv-page", "mode-loaded"}
+            ):
+                # All other signature fields, including offscreen node and
+                # geometry, are still compared by the caller. Neither snapshot
+                # has a canvas whose bytes could be used for this capture.
+                wrappers[slot] = {**current, "classTokens": prior["classTokens"]}
+                completed.append(slot)
+        return {**after, "wrappers": wrappers}, tuple(completed)
+
     def _require_first_body_state(self, raw: dict[str, object]) -> None:
         if self._layout is None:
             raise UnknownPageStateError("HERO'S WEB first-body layout is missing")
@@ -2772,8 +2795,11 @@ class HeroswebAdapter(SiteAdapter):
         signature = self._capture_observation_signature(
             before, fully_verified_native_group=fully_verified_native_group
         )
+        comparison_after, completed_preloads = self._normalize_completed_offscreen_preloads(
+            before, after,
+        )
         after_signature = self._capture_observation_signature(
-            after, fully_verified_native_group=fully_verified_native_group
+            comparison_after, fully_verified_native_group=fully_verified_native_group
         )
         if signature != after_signature:
             # A PNG made across the observed automatic toolbar close is never
@@ -2800,6 +2826,11 @@ class HeroswebAdapter(SiteAdapter):
             raise UnknownPageStateError("HERO'S WEB episode changed while capture bytes were materialized")
         await self._validate_episode_entry(page)
         self._raise_if_route_guard_failed()
+        if completed_preloads:
+            self._capture_diagnostics["offscreen_preload_completions"] = (
+                int(self._capture_diagnostics.get("offscreen_preload_completions", 0))
+                + len(completed_preloads)
+            )
         self._captured_slots.extend(active)
         self._last_capture = {
             "slots": list(active),

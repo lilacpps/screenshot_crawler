@@ -212,14 +212,28 @@ rules. The default is read-only. Explicit `--apply` uses the shared validated
 backup/pending flow and preserves Source grants and Run history. Synthetic
 coverage includes HERO's format classifications, CLI output and apply/no-op.
 
+Capture comparison permits the observed empty offscreen preload completion:
+a body wrapper outside the active slots in both snapshots, with exactly zero
+intersection and no canvases in either snapshot, may change exactly from
+`-cv-page mode-loading` to `-cv-page mode-loaded`. Only that class difference
+is normalized. All wrapper identities and geometry, active content, canvases,
+seek, URL and other modes retain their existing comparisons. Reverse loading,
+partial visibility, added canvases and pixel changes still stop capture.
+`capture.offscreen_preload_completions` counts accepted slot transitions.
+This site-local comparison applies to both native and rendered PNG output;
+it does not change native pixel proof, retries, access or terminal checks.
+The real-site timing probe and verification are recorded in `note/16_herosweb.md`.
+
 The A05 trace showed only root token `mode-nav-open` disappearing. Its reviewed
 exception masks that token only for a fully verified native group; global and
-END/readiness signatures, PNG fallback and all other fields remain strict.
+END/readiness signatures and PNG fallback remain strict; capture comparison
+also permits only the empty offscreen preload transition described above.
 For PNG, if this sole automatic close occurs during materialization while every
 other signature field is identical, the entire group is discarded and one
 fresh capture is allowed on the same Page. The fresh capture must pass the
 strict comparison again; canvas, seek, route or any other mode change still
-stops. `capture.navigation_close_recaptures` records this bounded recovery.
+stops, apart from that exact offscreen preload completion.
+`capture.navigation_close_recaptures` records this bounded recovery.
 No entry/right/navigation operation is replayed. A same-episode shared-CDP
 probe that reproduced the reported failure with a four-second first-capture
 delay subsequently captured all 20 bodies, reached END and packaged a ZIP
