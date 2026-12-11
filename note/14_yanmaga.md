@@ -1,5 +1,38 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## 最終本文と次話案内画像の読み込み競合（2026-12-12）
+
+12月11日夜の通常Batchでは、12件が最終本文1枚を残して
+`Yanmaga reader changed while page pixels were captured` で停止していた。
+各diagnosticには `next-note` の画像を含む終端カードがあり、撮り直しは0回だった。
+過去runの取得前後snapshotは保存されていないため、12件すべての変更fieldを
+後から断定することはできない。サタノファニ第121話（Source 50548）は有効レンタルの
+再確認失敗、妹は知っている第70話（Source 51015）は入場後のmenu metadata待機失敗であり、
+この競合と同じ原因として扱わない。いずれも実サイトでの再確認が未完了で、権利確認や
+UNKNOWNの停止を緩める修正は行っていない。
+
+人工Chromiumで同じ `next-note > img` と終端タイトルの並びを再現したところ、
+最終capture中の画像読み込みで `rental_title_geometry` が変わり、同じエラーになった。
+既存の `rental_engagement_exact` だけのfalse→trueに限る撮り直しには該当しない。
+現在は単独の最終本文を取得するとき、終端の `#rental .next-note > img` が
+読み込み完了（成功または失敗）になるまで最大2秒（`PAGE_CHANGE_TIMEOUT_MS` が短い場合はその値）
+待ち、その後に安定snapshotを取り直してcaptureの基準にする。未完了はUNKNOWNで停止する。
+404で読み込みが完了してもENDとは判断せず、従来の同一話native応答・本文・終端検証を使う。
+読み込み後の本文/source変更や状態不一致は従来どおり停止し、取得済みとして保存しない。
+capture前後の不一致エラーには、変わったsnapshotのfield名だけを付記する。
+本文、source URL、fingerprintやその他のfield値はエラーメッセージに含めない。
+既存の厳密な終端撮り直し条件、entry GETの再試行禁止、権利確認は変更しない。
+CLI/config/output形式の追加はない。通常Catalog/Watchlist/既存ZIPは変更していない。
+
+成功/画像404/読み込み未完了/本文source差替えを人工Chromiumで検証し、既存の
+終端note撮り直しとsource差替え拒否を含むtargeted 10件がpass、skip 0。
+Adapter UnitとAdapter browser Integrationは295件、Discovery/Policy Unitは98件がpassし、
+合計393 unique cases、skip 0。変更箇所Ruffとdiff checkはpass。
+全体 `ruff check src tests` は今回未変更のマンガPark関連のDTZ001が2件残っている。
+Full pytest/Research suite/他サイトIntegrationはsite-localの変更のため未実施。
+証拠とテストログは `.tmp/yanmaga-20261212/`。実サイトでの再取得は共有Chromeの
+通常Batch実行中につき未実施であり、過去12件の解消を実サイト確認済みとは扱わない。
+
 ## 最終本文と終端カード画像の読み込み競合（2026-12-10）
 
 12月9日の妹は知っている第30話（Item 50748 / Source 51055）は15/16枚、

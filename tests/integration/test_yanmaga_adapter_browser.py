@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -2673,6 +2674,92 @@ async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_sa
     assert manifest['pages'][-1]['metadata']['terminal_capture_recaptures'] == 1
 
 
+@pytest.mark.parametrize("case", ["loaded", "failed", "never-finishes", "body-change"])
+async def test_yanmaga_waits_for_final_next_note_before_capturing_pixels(
+    browser_page, tmp_path, monkeypatch, case,
+) -> None:
+    note_url = "https://viewer-assets.yanmaga.jp/viewer/assets/img/next_note-synthetic.png"
+    html = _viewer_html
+
+    def with_note(**kwargs):
+        return html(**kwargs).replace(
+            '<div id="rental" style="display:none">',
+            '<div id="rental" style="display:none">'
+            f'<div class="next-note"><img src="{note_url}"></div>',
+        )
+
+    monkeypatch.setattr(sys.modules[__name__], "_viewer_html", with_note)
+    await _set_routes(browser_page, monkeypatch, native_capture=True,
+                      terminal_control="wait_countdown")
+    monkeypatch.setattr(adapter_module, "PAGE_CHANGE_TIMEOUT_MS", 500)
+    release = asyncio.Event()
+
+    async def delayed_note(route):
+        await release.wait()
+        await asyncio.sleep(0.08)
+        if case == "failed":
+            await route.fulfill(status=404, body="missing image")
+        else:
+            image = io.BytesIO()
+            Image.new("RGB", (100, 100), "white").save(image, format="PNG")
+            await route.fulfill(content_type="image/png", body=image.getvalue())
+
+    await browser_page.route(note_url, delayed_note)
+    adapter = YanmagaAdapter()
+    in_capture = False
+    capture = adapter.capture_page
+
+    async def capture_scope(*args, **kwargs):
+        nonlocal in_capture
+        in_capture = True
+        try:
+            return await capture(*args, **kwargs)
+        finally:
+            in_capture = False
+
+    monkeypatch.setattr(adapter, "capture_page", capture_scope)
+    stable = adapter._wait_for_stable_snapshot
+
+    async def snapshot_then_release(*args, **kwargs):
+        snapshot = await stable(*args, **kwargs)
+        if in_capture and adapter._captured_indices == [1, 2, 3] and case != "never-finishes":
+            release.set()
+        return snapshot
+
+    monkeypatch.setattr(adapter, "_wait_for_stable_snapshot", snapshot_then_release)
+    native = adapter_module.capture_yanmaga_native_webp
+    final_calls = 0
+
+    async def capture_final(page, page_id):
+        nonlocal final_calls
+        outcome = await native(page, page_id)
+        if page_id == "content-p4":
+            final_calls += 1
+            await page.wait_for_function(
+                "() => document.querySelector('.next-note img').complete", timeout=2_000,
+            )
+            if case == "body-change":
+                await page.locator('#content-p4 img').first.evaluate(
+                    '(image,source)=>{image.src=source}', _segment_data('#f000ff', 1),
+                )
+        return outcome
+
+    monkeypatch.setattr(adapter_module, "capture_yanmaga_native_webp", capture_final)
+    try:
+        if case in {"never-finishes", "body-change"}:
+            with pytest.raises((UnknownPageStateError, PageChangeTimeoutError)):
+                await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+            assert adapter._captured_indices == [1, 2, 3]
+            assert final_calls == (0 if case == "never-finishes" else 1)
+            return
+        result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+        assert result.stop_state is PageState.END and len(result.pages) == 4
+        assert final_calls == 1 and adapter._terminal_capture_recaptures == 0
+        assert all(page.mime_type == "image/webp" for page in result.pages)
+    finally:
+        release.set()
+
+
 async def test_yanmaga_rejects_same_geometry_source_replacement_during_capture(
     browser_page, tmp_path, monkeypatch
 ) -> None:
@@ -2695,7 +2782,7 @@ async def test_yanmaga_rejects_same_geometry_source_replacement_during_capture(
     monkeypatch.setattr(adapter_module, "capture_locator", capture_then_replace_source)
     with pytest.raises(
         UnknownPageStateError,
-        match="reader changed while page pixels were captured",
+        match="reader changed while page pixels were captured: .*body_pages",
     ):
         await CrawlerRunner(_config(tmp_path)).run(browser_page, YanmagaAdapter())
 

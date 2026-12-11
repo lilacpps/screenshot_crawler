@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import pairwise
@@ -68,6 +68,7 @@ PAGE_CHANGE_TIMEOUT_MS = 15_000
 INITIALIZE_TIMEOUT_MS = 90_000
 RENDER_POLL_MS = 100
 FIRST_FREE_ACCESS_PROOF_TIMEOUT_MS = 2_000
+TERMINAL_NOTE_LOAD_TIMEOUT_MS = 2_000
 STABLE_READS_REQUIRED = 3
 MAX_BODY_PAGES = 2_000
 MAX_REWIND_TURNS = MAX_BODY_PAGES
@@ -2514,6 +2515,28 @@ class YanmagaAdapter(SiteAdapter):
         snapshot = await self._wait_for_stable_snapshot(
             page, timeout_ms=PAGE_CHANGE_TIMEOUT_MS
         )
+        if (
+            snapshot.current == snapshot.total
+            and tuple(item.index for item in snapshot.visible_pages) == (snapshot.total,)
+        ):
+            # Loading the native next-note image can move the end-card
+            # title/controls while the final body is encoded.
+            # Let this request finish before taking the capture's baseline;
+            # every normal snapshot/source/pixel comparison still applies.
+            try:
+                await page.wait_for_function(
+                    """() => [...document.querySelectorAll('#rental .next-note > img')]
+                      .every(image => image.complete)""",
+                    timeout=min(TERMINAL_NOTE_LOAD_TIMEOUT_MS, PAGE_CHANGE_TIMEOUT_MS),
+                    polling=RENDER_POLL_MS,
+                )
+            except PlaywrightError as exc:
+                raise UnknownPageStateError(
+                    "Yanmaga final next-note image did not finish loading"
+                ) from exc
+            snapshot = await self._wait_for_stable_snapshot(
+                page, timeout_ms=PAGE_CHANGE_TIMEOUT_MS
+            )
         by_index = {item.index: item for item in snapshot.visible_pages}
         target_indices_list: list[int] = []
         for target in targets:
@@ -2624,7 +2647,13 @@ class YanmagaAdapter(SiteAdapter):
                 return await self._capture_page_impl(
                     page, recapture_after_terminal_settle=False,
                 )
-            raise UnknownPageStateError("Yanmaga reader changed while page pixels were captured")
+            changed_fields = ", ".join(
+                field.name for field in fields(snapshot)
+                if getattr(snapshot, field.name) != getattr(after, field.name)
+            )
+            raise UnknownPageStateError(
+                f"Yanmaga reader changed while page pixels were captured: {changed_fields}"
+            )
         if native_group and not await self._native_group_proof_is_current(
             page, target_indices, native_outcomes
         ):

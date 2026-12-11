@@ -10,6 +10,15 @@ Shared Core exposes only site-neutral access-grant and entry-only hooks.
 
 ## Direct episode entry (2026-11-21)
 
+Before capturing a single final body, wait at most two seconds (capped by the
+page-change timeout) for the terminal card's `.next-note > img` requests to finish, then take
+a fresh stable capture baseline. These images can move the end-card title while
+loading. An unfinished request stops; a failed image is not END evidence. All
+normal body/source/pixel and terminal-response checks remain in force. The
+capture mismatch error names changed snapshot fields without their values. The
+layout change was reproduced in synthetic Chromium from the observed card
+structure; the December 11 failures have not yet been reverified live.
+
 For a single final body, the same native terminal response's note image may
 finish loading during capture. Only `rental_engagement_exact` changing from
 false to true, with the entire remaining ReaderSnapshot identical and both
