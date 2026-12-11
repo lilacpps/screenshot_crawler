@@ -2,6 +2,17 @@
 
 ## Premium / すぐ無料チケット (2026-11-21)
 
+The observed authenticated `memberOnlyFree/hasAccess=true` episode response can
+omit all three ticket fields (`isDisableBonus`, `timeRemainingInSeconds`, and
+series `waitAndFreeRecoveryTime`). Exact episode/access/work IDs remain required.
+This shape supplies only an already-readable state: stock resolution remains
+bounded to the original first target and fresh stock, while both normal Premium
+entry and grant-only report `AlreadyAccessible` with the existing Discovery
+refresh request. They do not spend a ticket, invent a grant, or capture the free
+episode within the Premium attempt. Missing fields in other access states,
+explicit null/contradictory fields, and identity drift still fail closed.
+Native-state errors identify the failed observation kind without API values.
+
 Implemented through explicit `work_ticket -> premium_ticket` passes. Normal
 Batch and `--grant-only all` replan after Work Ticket;
 `--grant-only premium_ticket` is also supported. Only Premium uses guarded

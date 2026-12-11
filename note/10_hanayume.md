@@ -1,3 +1,39 @@
+## Premium候補の会員無料化とnative応答（2026-12-12）
+
+06:01 JSTのgrant-only allは、キャンペーンを正常に閉じ、ガチャ後の残数を
+再取得した後、最初の候補「コレットは死ぬことにした」第38話①（Source 41447）の
+`Hanayume Premium native state is invalid or ambiguous` で停止した。
+metricsにcheckoutはなく、popup closeの失敗ではない。後の同一話APIのread-only GETは
+HTTP 200、作品/話/accessの3 ID一致、`memberOnlyFree/hasAccess=true` を示し、
+`isDisableBonus`、`timeRemainingInSeconds`、seriesの `waitAndFreeRecoveryTime` は省略されていた。
+従来はチケット用項目をすべてのaccess種別へ要求していたため、この形式を拒否した。
+
+現在は3 IDが一致し、厳密なboolの `hasAccess=true` と既知の `memberOnlyFree` があり、
+上記3項目がすべて省略された形式だけを、既に閲覧可能な状態として受け入れる。
+省略値は `None` のまま保持し、未消費チケット・回復時間・レンタル期限を推定しない。
+他のaccess種別やdeny、ID不一致、明示null/不正なチケット項目は従来どおりUNKNOWN。
+既存の完全なチケット応答とcheckout後の消費/15日期限の検証条件は維持する。
+
+残数resolverは既存の最初の候補だけを確認し、fresh stock以内の既存候補を選ぶ。
+会員無料応答の省略値でWork Ticketの優先判定を行わない。各入場は認証と対象identityを
+独立確認し、会員無料なら通常Premium取得・grant-onlyの両方で既存の
+`AlreadyAccessible(refresh_discovery=True)` を返す。ticket/coin操作、grant保存、
+そのPremium attemptでの本文取得は行わない。元Page/guard終了後のFull Discoveryと
+別quota候補への再計画は既存の共通処理・回数上限に従う。別resourceへ切り替えない。
+native不正エラーには `episode` / `stock` 等の種別だけを付記し、API値は出力しない。
+CLI/config/Catalog schemaと共通Batch/Coreは変更していない。
+
+人工Chromiumで旧コードの4件の失敗を再現し、修正後のtargeted 20件がpass。
+Premium/optional gachaのbrowser IntegrationとHanayume Adapter/Policy Unitは213件pass、skip 0。
+共通のquota Discovery復旧Unit 36件もpassし、計249 unique cases、skip 0。
+通常Premiumで会員無料話をcaptureしないことは最終targeted 4件でも再確認した。
+変更箇所Ruffとdiff checkはpass。全体Ruffには未変更のマンガPark関連DTZ001が2件残る。
+read-only APIの最新応答をproduction schema readerへ渡して受理も確認した。
+これは実Pageの入場/自動Full再計画全体のlive成功を意味しない。通常Catalog/Watchlist/ZIPは
+変更せず、新しいガチャ・チケット消費は行っていない。他ジョブが共有Chromeを使用中のため
+新しいPageによる入場確認は未実施。証拠・ログは `.tmp/hanayume-20261212/`。
+Full pytest/Researchはsite-local変更で共通契約と調査helperを変更していないため未実施。
+
 ## quota候補の公開無料化からの自動復旧（2026-12-09）
 
 Adapterの既存の肯定的な「対象話が操作前から読める」判定は、共通Batchへ

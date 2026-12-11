@@ -120,15 +120,26 @@ class PremiumObserver:
                         s = e.get("series") if isinstance(e, dict) else None
                         if (isinstance(a, dict) and isinstance(s, dict) and e.get("id") == self.episode
                                 and a.get("episodeId") == self.episode and s.get("id") == self.work
-                                and type(a.get("hasAccess")) is bool and isinstance(a.get("accessType"), str)
-                                and type(a.get("isDisableBonus")) is bool
-                                and _integer(s.get("waitAndFreeRecoveryTime"), maximum=23 * 3600)
-                                and (a.get("timeRemainingInSeconds") is None
-                                     or _integer(a["timeRemainingInSeconds"], maximum=PREMIUM_SECONDS))):
-                            reduced = {"access": a["hasAccess"], "type": a["accessType"],
-                                       "remaining": a.get("timeRemainingInSeconds"),
-                                       "disabled": a["isDisableBonus"],
-                                       "recovery": s["waitAndFreeRecoveryTime"]}
+                                and type(a.get("hasAccess")) is bool
+                                and isinstance(a.get("accessType"), str)):
+                            if (a["hasAccess"] is True and a["accessType"] == "memberOnlyFree"
+                                    and "isDisableBonus" not in a
+                                    and "timeRemainingInSeconds" not in a
+                                    and "waitAndFreeRecoveryTime" not in s):
+                                # The observed already-readable member-free response
+                                # omits ticket fields. Preserve that absence; it can
+                                # only skip/replan, never authorize a ticket or grant.
+                                reduced = {"access": True, "type": "memberOnlyFree",
+                                           "remaining": None, "disabled": None, "recovery": None}
+                            elif (type(a.get("isDisableBonus")) is bool
+                                  and _integer(s.get("waitAndFreeRecoveryTime"), maximum=23 * 3600)
+                                  and (a.get("timeRemainingInSeconds") is None
+                                       or _integer(a["timeRemainingInSeconds"],
+                                                   maximum=PREMIUM_SECONDS))):
+                                reduced = {"access": a["hasAccess"], "type": a["accessType"],
+                                           "remaining": a.get("timeRemainingInSeconds"),
+                                           "disabled": a["isDisableBonus"],
+                                           "recovery": s["waitAndFreeRecoveryTime"]}
                     else:
                         g = data.get("gacha") if isinstance(data, dict) else None
                         if (isinstance(g, dict) and type(g.get("canRollGacha")) is bool
@@ -151,7 +162,9 @@ class PremiumObserver:
             return None
         latest = [r for r in rows if r[0] == at]
         if len(latest) != 1 or latest[0][1] is None:
-            raise UnknownPageStateError("Hanayume Premium native state is invalid or ambiguous")
+            raise UnknownPageStateError(
+                f"Hanayume Premium native state is invalid or ambiguous ({kind})"
+            )
         return latest[0]
 
     async def wait(self, kind: str, *, after: datetime | None = None) -> tuple[datetime, dict]:
@@ -346,6 +359,10 @@ async def resolve_ticket_candidates(page: Page, candidates: tuple[object, ...], 
             count = stock["count"]
             if count == 0:
                 return _selection(candidates, 0)
+            if native["access"] is True and native["type"] == "memberOnlyFree":
+                # Keep stock-bounded selection. Entry independently confirms the
+                # selected identity and reports AlreadyAccessible for Discovery.
+                return _selection(candidates, count)
             if native["recovery"] == 0:
                 return _selection(candidates, count, reason="work_ticket_priority", limit=0)
             if (native["disabled"] or (not native["access"] and native["type"] != "waitAndFree")):
@@ -437,7 +454,7 @@ class PremiumEntry:
             _, native = await observer.wait("episode")
             _, stock = await observer.wait("stock")
             if native["access"]:
-                if entry_only:
+                if entry_only or native["type"] == "memberOnlyFree":
                     raise AlreadyAccessible()
                 return
             if stock["count"] == 0:

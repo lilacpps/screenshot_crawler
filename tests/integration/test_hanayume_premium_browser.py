@@ -39,7 +39,7 @@ def short_waits(monkeypatch):
     monkeypatch.setattr(adapter, "INITIAL_CANVAS_POLL_INTERVAL_MS", 10)
 
 
-async def install(page, *, count=3, case="ok", initial=False):
+async def install(page, *, count=3, case="ok", initial=False, native_case="default"):
     state = {"count": count, "access": initial, "checkouts": 0, "paths": [], "gacha": 0}
     html = _episode_html(current=1, episode_rows=[(NOW_ID, "")], episode_history_rows=[(NOW_ID, "")])
     html = html.replace('<header id="xHeader">', '<header id="xHeader" class="ep-h">')
@@ -99,14 +99,37 @@ async def install(page, *, count=3, case="ok", initial=False):
         elif path == "/api/userPoint":
             await r.fulfill(json={"bonusValue": state["count"], "paidCoin": 0})
         elif path == f"/api/episodes/{EPISODE_ID}":
-            await r.fulfill(json={"episode": {
+            episode = {
                 "id": NOW_ID if case == "wrong-id" else EPISODE_ID,
                 "series": {"id": WORK_ID, "waitAndFreeRecoveryTime": 0 if case == "work-ready" else 60000},
                 "access": {"episodeId": EPISODE_ID, "hasAccess": state["access"],
                            "accessType": "purchased" if state["access"] else "waitAndFree",
                            "timeRemainingInSeconds": 1295999 if state["access"] else None,
                            "isDisableBonus": case == "coin-only"},
-            }})
+            }
+            if native_case != "default":
+                episode["access"] = {
+                    "episodeId": EPISODE_ID, "hasAccess": True,
+                    "accessType": "memberOnlyFree", "isCampaign": False, "read": False,
+                }
+                episode["series"].pop("waitAndFreeRecoveryTime")
+                if native_case == "free-denied":
+                    episode["access"]["hasAccess"] = False
+                elif native_case == "free-unknown-type":
+                    episode["access"]["accessType"] = "unknown"
+                elif native_case == "free-wrong-episode":
+                    episode["id"] = NOW_ID
+                elif native_case == "free-wrong-access-episode":
+                    episode["access"]["episodeId"] = NOW_ID
+                elif native_case == "free-wrong-work":
+                    episode["series"]["id"] = "f" * 13
+                elif native_case == "free-null-disabled":
+                    episode["access"]["isDisableBonus"] = None
+                elif native_case == "free-null-recovery":
+                    episode["series"]["waitAndFreeRecoveryTime"] = None
+                elif native_case == "free-null-remaining":
+                    episode["access"]["timeRemainingInSeconds"] = None
+            await r.fulfill(json={"episode": episode})
         elif path == "/api/checkout/rental":
             state["checkouts"] += 1
             state["access"] = True
@@ -190,11 +213,15 @@ async def test_unknown_stock_stops_without_trying_a_ticket(browser_page, count):
 
 
 @pytest.mark.parametrize("entry_only", [True, False])
-async def test_preexisting_grant_does_not_spend_or_invent_consumption(browser_page, entry_only):
-    adapter, state = await install(browser_page, initial=True)
-    if entry_only:
+@pytest.mark.parametrize("native_case", ["default", "member-free"])
+async def test_preexisting_grant_does_not_spend_or_invent_consumption(
+    browser_page, entry_only, native_case,
+):
+    adapter, state = await install(browser_page, initial=True, native_case=native_case)
+    if entry_only or native_case == "member-free":
         with pytest.raises(premium.AlreadyAccessible) as error:
-            await adapter.initialize_entry_only(browser_page)
+            initialize = adapter.initialize_entry_only if entry_only else adapter.initialize
+            await initialize(browser_page)
         assert error.value.stop_work is False
         assert error.value.refresh_discovery is True
     else:
@@ -202,10 +229,27 @@ async def test_preexisting_grant_does_not_spend_or_invent_consumption(browser_pa
     assert state["checkouts"] == 0 and not adapter.get_access_consumption().consumed
 
 
+@pytest.mark.parametrize("native_case", [
+    "free-denied", "free-unknown-type", "free-wrong-episode", "free-wrong-access-episode",
+    "free-wrong-work", "free-null-disabled", "free-null-recovery", "free-null-remaining",
+])
+async def test_member_free_native_contradictions_stop_before_any_ticket_action(
+    browser_page, native_case,
+):
+    adapter, state = await install(browser_page, native_case=native_case)
+    with pytest.raises(UnknownPageStateError):
+        await adapter.initialize_entry_only(browser_page)
+    assert state["checkouts"] == 0 and not adapter.get_access_consumption().consumed
+    assert await browser_page.evaluate("[entryClicks,confirmClicks,paidClicks]") == [0, 0, 0]
+
+
 @pytest.mark.parametrize("count", [0, 2])
 @pytest.mark.parametrize("adapter_hook", [False, True])
-async def test_stock_resolver_never_walks_large_quota_pool(browser_page, monkeypatch, count, adapter_hook):
-    adapter, state = await install(browser_page, count=count)
+@pytest.mark.parametrize("native_case", ["default", "member-free"])
+async def test_stock_resolver_never_walks_large_quota_pool(
+    browser_page, monkeypatch, count, adapter_hook, native_case,
+):
+    adapter, state = await install(browser_page, count=count, native_case=native_case)
     async def daily(page, observer, **kwargs):
         if adapter_hook:
             assert not resolver._batch_route_guard_enabled
