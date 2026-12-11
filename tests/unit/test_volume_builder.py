@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -24,12 +25,21 @@ from screenshot_crawler.maintenance.finalization_cleanup import (
     preview_cleanup,
     recover_cleanup,
 )
+from screenshot_crawler.maintenance.png_webp import (
+    _encode_png,
+    apply_webp,
+    converted_items,
+    preview_webp,
+)
 from screenshot_crawler.maintenance.recrawl import PrepareRecrawlError, scan_catalog
 from screenshot_crawler.maintenance.recrawl_apply import (
     RecrawlPaths,
     apply_archive_adoption,
     decisions,
     preview_archive_adoption,
+    recover_recrawl,
+    recovery_needed,
+    save_decisions,
 )
 from screenshot_crawler.maintenance.volume_builder import export
 from screenshot_crawler.maintenance.volume_builder.inventory import (
@@ -115,6 +125,380 @@ def library(tmp_path):
 
     configure(("chapters", "mangaone", None))
     return catalog, watchlist, root, work, configure, add
+
+
+def _webp_test_png(mode="RGBA", **options):
+    from PIL import Image
+
+    image = Image.new(mode, (96, 128))
+    if mode == "P":
+        image.putpalette([n for n in range(256) for _ in range(3)])
+        options["transparency"] = 0
+    elif mode == "RGBA":
+        # Hidden RGB under zero alpha must survive as well.
+        image.putpixel((1, 1), (123, 45, 67, 0))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG", compress_level=0, **options)
+    return buffer.getvalue()
+
+
+def _webp_paths(library):
+    catalog, watchlist, root, _, _, _ = library
+    return RecrawlPaths(catalog.path, watchlist, root, root.parent / "reimport-backup",
+                        root.parent / "crawl-status", root.parent / "management")
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "L", "LA", "P"])
+def test_png_webp_requires_lossless_bitstream_and_exact_rgba(mode):
+    from PIL import Image
+
+    original = _webp_test_png(mode)
+    converted, reason, proof = _encode_png(original)
+    assert converted and converted[12:16] == b"VP8L" and len(converted) < len(original)
+    assert reason == "RGBA完全一致" and proof["width"] == 96 and proof["height"] == 128
+    with Image.open(io.BytesIO(original)) as source, Image.open(io.BytesIO(converted)) as target:
+        assert source.convert("RGBA").tobytes() == target.convert("RGBA").tobytes()
+
+
+def test_png_webp_keeps_color_metadata_and_rejects_false_codec_success(monkeypatch):
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+
+    info = PngInfo()
+    info.add(b"gAMA", (45455).to_bytes(4, "big"))
+    assert _encode_png(_webp_test_png(pnginfo=info))[0] is None
+    save = Image.Image.save
+    original = _webp_test_png()
+
+    def wrong_pixels(image, destination, format=None, **kwargs):
+        image = Image.new("RGBA", image.size, "red")
+        return save(image, destination, format, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", wrong_pixels)
+    encoded, reason, _ = _encode_png(original)
+    assert encoded is None and "画素不一致" in reason
+
+
+@pytest.mark.parametrize("site", ["mangaone", "comicdays"])
+def test_webp_adoption_keeps_history_and_can_export_and_finalize(library, site):
+    from screenshot_crawler.maintenance.recrawl_apply import quality_approved
+    from screenshot_crawler.maintenance.volume_builder.storage import read_json, work_file
+
+    catalog, watchlist, root, work, configure, add = library
+    configure(("chapters", site, None))
+    png = _webp_test_png()
+    unchanged_name = "page-0002.webp" if site == "mangaone" else "page-0002.jpg"
+    item, source, path = add(1, site=site, members=(("page-0001.png", png),
+                                                  (unchanged_name, b"unchanged-page-bytes")))
+    before = path.read_bytes()
+    before_watchlist = watchlist.read_bytes()
+    paths = _webp_paths(library)
+    report = scan_catalog(catalog, work_key=work.work_key)
+    old_run = report.results[0].run
+    old_item = catalog.get_item(item.id)
+    preview = preview_webp(paths, work.work_key, report.results)
+    assert path.read_bytes() == before and catalog.get_item(item.id) == old_item
+    assert preview.results[0]["converted"] == 1
+    assert apply_webp(paths, preview) == 1
+    assert Path(preview.plans[0]["backup_locator"]).read_bytes() == before
+    with ZipFile(path) as archive:
+        assert archive.namelist() == ["page-0001.webp", unchanged_name]
+        assert archive.read(unchanged_name) == b"unchanged-page-bytes"
+    assert catalog.get_item(item.id) == old_item and catalog.get_crawl_run(old_run.id) == old_run
+    assert watchlist.read_bytes() == before_watchlist
+    after = scan_catalog(catalog, work_key=work.work_key)
+    saved = decisions(paths, work.work_key, after)
+    assert saved == {item.id: "accept"} and quality_approved(after.results[0], saved[item.id])
+    # Comicdays still classifies by its capture formats, not by post-processing success.
+    assert after.results[0].classification.value == (
+        "PREFERRED_ONLY" if site == "mangaone" else "UNEXPECTED_FORMAT"
+    )
+    assert converted_items(paths, work.work_key, after.results) == {item.id}
+    review = read_json(work_file(paths.management, "recrawl_review", work.work_key))
+    proof, = review["webp_conversions"]
+    assert proof["previous_artifact"]["sha256"] == hashlib.sha256(before).hexdigest()
+    assert proof["pages"][0]["input_member"] == "page-0001.png"
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    draft = MappingDraft((Boundary(source.id, 1),), last_episode=source.id)
+    save_draft(paths.management, inventory, draft, None)
+    plan = build_plan(inventory, draft)
+    generated = export.apply_export(plan, catalog=catalog.path, watchlist=watchlist, library=root,
+                                    management=paths.management, root=root.parent / "final")
+    assert generated.status == "generated"
+    completion = WorkCompletion(work.work_key, catalog.path, watchlist, root,
+                                paths.management, paths.status)
+    finalization = preview_finalization(completion, paths)
+    assert finalization.ready, finalization.blockers
+    assert apply_finalization(completion, paths, finalization)
+
+
+@pytest.mark.parametrize("stop", ["recorded", "original_moved", "converted_installed", "catalog_committed"])
+def test_webp_restart_recovers_batch_files_catalog_and_decisions(library, stop):
+    from screenshot_crawler.maintenance.work_deletion_gate import (
+        WorkDeletionGateError,
+        check_work_deletion_gate,
+    )
+
+    catalog, _, _, work, _, add = library
+    paths = _webp_paths(library)
+    originals = [add(n, members=(("page-0001.png", _webp_test_png()),))[2] for n in (1, 2)]
+    before = [path.read_bytes() for path in originals]
+    report = scan_catalog(catalog, work_key=work.work_key)
+    save_decisions(paths, work.work_key, report.results, "hold")
+    preview = preview_webp(paths, work.work_key, report.results)
+
+    def interrupt(stage):
+        if stage == stop:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_webp(paths, preview, checkpoint=interrupt)
+    assert recovery_needed(paths, work.work_key)
+    assert "recrawl_recovery_required" in check_work_deletion_gate(catalog.path)
+    with pytest.raises(WorkDeletionGateError):
+        save_decisions(paths, work.work_key, report.results, "accept")
+    committed = stop == "catalog_committed"
+    assert recover_recrawl(paths, work.work_key) == ("committed" if committed else "rolled_back")
+    fresh = scan_catalog(catalog, work_key=work.work_key)
+    assert decisions(paths, work.work_key, fresh) == {
+        row.item.id: "accept" if committed else "hold" for row in report.results
+    }
+    for path, original, row in zip(originals, before, fresh.results, strict=True):
+        assert path.is_file() and catalog.get_item(row.item.id).status == "completed"
+        assert row.artifact.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+        if not committed:
+            assert path.read_bytes() == original
+    assert not check_work_deletion_gate(catalog.path)
+    assert not tuple(paths.library.rglob(".png-webp-*.zip"))
+
+
+@pytest.mark.parametrize("fault", ["input", "scope", "stage_collision", "backup_collision", "cancel"])
+def test_webp_rejects_changed_input_and_collisions_before_any_replacement(library, fault):
+    from screenshot_crawler.maintenance.png_webp import _stage_path
+
+    catalog, watchlist, _, work, configure, add = library
+    _, _, path = add(1, members=(("page-0001.png", _webp_test_png()),))
+    paths = _webp_paths(library)
+    preview = preview_webp(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key).results)
+    if fault == "input":
+        path.write_bytes(path.read_bytes() + b"outside edit")
+    elif fault == "scope":
+        configure(("chapters", "mangaone", 1))
+    elif fault in {"stage_collision", "backup_collision"}:
+        occupied = (_stage_path(preview.entries[0], preview.operation) if fault == "stage_collision"
+                    else Path(preview.plans[0]["backup_locator"]))
+        occupied.parent.mkdir(parents=True, exist_ok=True)
+        occupied.write_bytes(b"protected")
+    before = (path.read_bytes(), catalog.path.read_bytes(), watchlist.read_bytes())
+
+    def check():
+        if fault == "cancel":
+            raise FinalizationStale("cancel")
+
+    with pytest.raises((PrepareRecrawlError, FinalizationStale)):
+        apply_webp(paths, preview, check=check)
+    assert before == (path.read_bytes(), catalog.path.read_bytes(), watchlist.read_bytes())
+    assert not paths.journal.exists()
+    if fault.endswith("collision"):
+        assert occupied.read_bytes() == b"protected"
+
+
+def test_webp_unsupported_png_stays_byte_identical_but_is_explicitly_accepted(library):
+    catalog, _, _, work, _, add = library
+    png = _webp_test_png(icc_profile=b"synthetic-unsupported-profile")
+    item, _, path = add(1, members=(("page-0001.png", png),))
+    original = path.read_bytes()
+    paths = _webp_paths(library)
+    preview = preview_webp(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key).results)
+    assert preview.results[0]["converted"] == 0 and "PNGは保持" in preview.results[0]["pages"][0]["reason"]
+    apply_webp(paths, preview)
+    assert path.read_bytes() == original
+    assert not Path(preview.plans[0]["backup_locator"]).exists()
+    assert decisions(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key)) == {item.id: "accept"}
+
+
+@pytest.mark.parametrize("fault", ["codec", "corrupt_png", "second_move", "catalog", "review"])
+def test_webp_failures_preserve_originals_or_finish_an_already_committed_adoption(library, monkeypatch, fault):
+    from screenshot_crawler.maintenance import png_webp
+
+    catalog, _, _, work, _, add = library
+    paths = _webp_paths(library)
+    originals = [add(n, members=(("page-0001.png", _webp_test_png()),))[2] for n in (1, 2)]
+    before = [path.read_bytes() for path in originals]
+    preview = preview_webp(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key).results)
+    if fault == "codec":
+        monkeypatch.setattr(png_webp, "_encode_png", lambda _: (None, "encoder unavailable", {}))
+    elif fault == "corrupt_png":
+        # It must fail before preparing a preview, even when CRC/Catalog are valid.
+        add(3, members=(("page-0001.png", b"not an image"),))
+        with pytest.raises(OSError):
+            preview_webp(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key).results)
+        assert before == [path.read_bytes() for path in originals]
+        return
+    elif fault == "catalog":
+        def fail_catalog(*_, **__):
+            raise OSError("simulated catalog failure")
+        monkeypatch.setattr(CatalogService, "adopt_archive_fingerprints", fail_catalog)
+    elif fault == "review":
+        write = png_webp.write_json
+        def fail_review(path, record):
+            if path.parent.name == "recrawl_review":
+                raise OSError("simulated review failure")
+            return write(path, record)
+        monkeypatch.setattr(png_webp, "write_json", fail_review)
+
+    moves = 0
+    def checkpoint(stage):
+        nonlocal moves
+        if stage == "converted_installed":
+            moves += 1
+            if fault == "second_move" and moves == 2:
+                raise OSError("simulated file failure")
+
+    with pytest.raises((PrepareRecrawlError, OSError)):
+        apply_webp(paths, preview, checkpoint=checkpoint)
+    if fault == "review":
+        assert recovery_needed(paths, work.work_key)
+        monkeypatch.undo()
+        assert recover_recrawl(paths, work.work_key) == "committed"
+        assert decisions(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key)) == {
+            row.item.id: "accept" for row in preview.entries
+        }
+    else:
+        assert before == [path.read_bytes() for path in originals]
+        assert not decisions(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key))
+    assert not paths.journal.exists()
+
+
+def test_webp_recovery_refuses_modified_backup_and_retains_the_gate(library):
+    catalog, _, _, work, _, add = library
+    paths = _webp_paths(library)
+    _, _, path = add(1, members=(("page-0001.png", _webp_test_png()),))
+    preview = preview_webp(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key).results)
+    def interrupt(stage):
+        if stage == "converted_installed":
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        apply_webp(paths, preview, checkpoint=interrupt)
+    backup = Path(preview.plans[0]["backup_locator"])
+    backup.write_bytes(b"outside edit")
+    installed = path.read_bytes()
+    with pytest.raises(PrepareRecrawlError, match="退避ZIP"):
+        recover_recrawl(paths, work.work_key)
+    assert path.read_bytes() == installed and backup.read_bytes() == b"outside edit"
+    assert recovery_needed(paths, work.work_key)
+
+
+@pytest.mark.parametrize("sidecar_kind", ["legacy", "structured", "foreign"])
+def test_webp_keeps_owned_status_and_rejects_foreign_status(library, sidecar_kind):
+    from datetime import datetime
+
+    catalog, _, root, work, _, add = library
+    paths = _webp_paths(library)
+    item, source, path = add(1, members=(("page-0001.png", _webp_test_png()),))
+    report = scan_catalog(catalog, work_key=work.work_key)
+    run = report.results[0].run
+    status = paths.status / path.relative_to(root).with_suffix(".json")
+    status.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"status": "completed", "archive_path": path.as_posix(), "page_count": 1}
+    if sidecar_kind == "structured":
+        stamp = datetime.fromisoformat(run.started_at).strftime("%Y%m%dT%H%M%S%f%z")
+        payload["source_output_dir"] = (
+            f"old-output/{source.site}/item-{item.id}-source-{source.id}-{stamp}-{'a' * 32}"
+        )
+    elif sidecar_kind == "foreign":
+        payload["archive_path"] = "foreign.zip"
+    status.write_text(json.dumps(payload), encoding="utf-8")
+    before = (path.read_bytes(), status.read_bytes())
+    if sidecar_kind == "foreign":
+        with pytest.raises(ValueError, match="status"):
+            preview_webp(paths, work.work_key, report.results)
+        assert before == (path.read_bytes(), status.read_bytes())
+    else:
+        preview = preview_webp(paths, work.work_key, report.results)
+        apply_webp(paths, preview)
+        assert status.read_bytes() == before[1]
+        assert not paths.journal.exists()
+
+
+def test_webp_does_not_delete_a_stage_path_that_appears_during_apply(library, monkeypatch):
+    from screenshot_crawler.maintenance import png_webp
+
+    catalog, _, _, work, _, add = library
+    _, _, path = add(1, members=(("page-0001.png", _webp_test_png()),))
+    paths = _webp_paths(library)
+    preview = preview_webp(paths, work.work_key, scan_catalog(catalog, work_key=work.work_key).results)
+    convert = png_webp._convert_archive
+    stage = png_webp._stage_path(preview.entries[0], preview.operation)
+    original = path.read_bytes()
+
+    def collide(row, destination, check, **kwargs):
+        destination.write_bytes(b"protected concurrent file")
+        return convert(row, destination, check, **kwargs)
+
+    monkeypatch.setattr(png_webp, "_convert_archive", collide)
+    with pytest.raises(FileExistsError):
+        apply_webp(paths, preview)
+    assert stage.read_bytes() == b"protected concurrent file" and path.read_bytes() == original
+    assert not paths.journal.exists()
+
+
+def test_offscreen_webp_selection_preview_cancel_and_adopt(library, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from time import monotonic, sleep
+
+    from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    catalog, watchlist, root, work, _, add = library
+    chosen, _, path = add(1, members=(("page-0001.png", _webp_test_png()),))
+    other, _, other_path = add(2, members=(("page-0001.webp", b"untouched"),))
+    originals = (path.read_bytes(), other_path.read_bytes())
+    app = QApplication.instance() or QApplication([])
+    dialog = WorkFinalizationDialog(work.work_key, catalog_path=catalog.path,
+                                    watchlist_path=watchlist, library_root=root,
+                                    management_root=root.parent / "management")
+
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    wait()
+    dialog._scan_quality()
+    wait()
+    dialog.quality_table.selectRow(1)
+    assert not dialog.convert_webp_button.isEnabled()
+    dialog.quality_table.selectRow(0)
+    assert dialog.convert_webp_button.isEnabled()
+
+    def confirmation(preview_dialog):
+        assert preview_dialog.windowTitle() == "ロスレスWebP化して採用"
+        text = preview_dialog.findChild(QPlainTextEdit).toPlainText()
+        assert f"Item {chosen.id}" in text and "退避先" in text
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", confirmation)
+    dialog.convert_webp_button.click()
+    wait()
+    assert originals == (path.read_bytes(), other_path.read_bytes())
+    assert not dialog.quality_decisions
+    monkeypatch.setattr(QDialog, "exec", lambda _: QDialog.DialogCode.Accepted)
+    dialog.convert_webp_button.click()
+    wait()
+    assert dialog.quality_decisions == {chosen.id: "accept"}
+    assert "WebP化して採用" in dialog.quality_table.item(0, 6).text()
+    assert dialog.requires_reload and other_path.read_bytes() == originals[1]
+    assert catalog.get_item(other.id).status == "completed"
+    dialog.show()
+    dialog.tabs.setCurrentWidget(dialog.quality_page)
+    app.processEvents()
+    dialog.grab().save(str(root.parent / "webp-adoption-gui.png"))
+    dialog.reject()
 
 
 def test_inventory_reads_the_exact_work_and_preserves_inputs(library):

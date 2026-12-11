@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -39,6 +40,12 @@ from screenshot_crawler.maintenance.finalization_cleanup import (
     cleanup_recovery_needed,
     preview_cleanup,
     recover_cleanup,
+)
+from screenshot_crawler.maintenance.png_webp import (
+    apply_webp,
+    can_convert,
+    converted_items,
+    preview_webp,
 )
 from screenshot_crawler.maintenance.recrawl import (
     AMBIGUOUS_ARTIFACT,
@@ -443,18 +450,26 @@ class WorkFinalizationDialog(QDialog):
         self.hold_quality_button = self._button(choices, "選択を保留", lambda: self._save_quality("hold"))
         self.prepare_recrawl_button = self._button(choices, "選択を再取得準備…", self._preview_recrawl)
         choices.addStretch()
+        conversion = QHBoxLayout()
+        body.addLayout(conversion)
+        self.convert_webp_button = self._button(
+            conversion, "選択をロスレスWebP化して採用…", self._preview_webp,
+        )
+        conversion.addWidget(QLabel("小さくなるPNGだけ変換し、元ZIPは退避します。"))
+        conversion.addStretch()
         recovery = QHBoxLayout()
         body.addLayout(recovery)
         self.recrawl_operations = QComboBox()
         self.recrawl_operations.currentIndexChanged.connect(self._refresh_actions)
         recovery.addWidget(self.recrawl_operations, 1)
         self.undo_recrawl_button = self._button(recovery, "選択した退避を元に戻す…", self._undo_recrawl)
-        self.recover_recrawl_button = self._button(recovery, "中断した準備を復旧…", self._recover_recrawl)
+        self.recover_recrawl_button = self._button(recovery, "中断した処理を復旧…", self._recover_recrawl)
         self.quality_summary = QPlainTextEdit()
         self.quality_summary.setReadOnly(True)
         self.quality_summary.setMaximumHeight(92)
         body.addWidget(self.quality_summary)
         self.quality_decisions = {}
+        self.webp_converted_items = set()
         self.recrawl_needs_recovery = False
 
     def _end_tab(self, tabs):
@@ -721,7 +736,8 @@ class WorkFinalizationDialog(QDialog):
                 watchlist=WatchlistService(self.watchlist_path), library_dir=self.library_root,
                 check=check,
             )
-            return report, decisions(self.recrawl_paths, self.work_key, report), history, pending
+            return (report, decisions(self.recrawl_paths, self.work_key, report), history, pending,
+                    converted_items(self.recrawl_paths, self.work_key, report.results))
 
         def scanned(value):
             self._quality_scanned(value)
@@ -731,7 +747,8 @@ class WorkFinalizationDialog(QDialog):
         self._start(scan, scanned, "ZIPの形式、CRC、保存状態を検査中…")
 
     def _quality_scanned(self, value):
-        self.quality_report, self.quality_decisions, history, self.recrawl_needs_recovery = value
+        (self.quality_report, self.quality_decisions, history, self.recrawl_needs_recovery,
+         self.webp_converted_items) = value
         self.recrawl_operations.clear()
         self.recrawl_operations.addItem("復元する退避を選択")
         for operation in reversed(history):
@@ -768,6 +785,8 @@ class WorkFinalizationDialog(QDialog):
             access = (source.access_mode if source.available else "unavailable") if source else "unknown"
             saved = self.quality_decisions.get(row.item.id)
             judgement = {"accept": "現状採用", "hold": "保留"}.get(saved)
+            if saved == "accept" and row.item.id in self.webp_converted_items:
+                judgement = "WebP化して採用（取得時PNG）"
             if judgement is None and row.classification is ArchiveClassification.PREFERRED_ONLY:
                 judgement = "正常"
             formats = ", ".join(
@@ -787,7 +806,7 @@ class WorkFinalizationDialog(QDialog):
                 self.quality_table.setItem(index, column, QTableWidgetItem(str(value)))
         self.quality_summary.setPlainText(
             "検査対象は取得済みの現役ZIPです。再取得準備後は通常のBatchを別途実行してください。"
-            + ("\n復旧待ちの再取得準備があります。" if self.recrawl_needs_recovery else "")
+            + ("\n復旧待ちの再取得準備／WebP変換があります。" if self.recrawl_needs_recovery else "")
         )
 
     def _selected_quality(self):
@@ -813,6 +832,61 @@ class WorkFinalizationDialog(QDialog):
         self._start(
             lambda _progress: preview_recrawl(self.recrawl_paths, rows),
             self._confirm_recrawl, "選択したZIPの退避先を確認中…",
+        )
+
+    def _preview_webp(self):
+        rows = self._selected_quality()
+        if self.busy or not rows:
+            return
+        check = self._cancellable_check()
+        self._start(
+            lambda _progress: preview_webp(self.recrawl_paths, self.work_key, rows, check=check),
+            self._confirm_webp, "PNGのロスレス変換と画素一致・削減量を検証中…",
+        )
+
+    def _confirm_webp(self, preview):
+        converted = sum(result["converted"] for result in preview.results)
+        old_size = sum(row.artifact.byte_size for row in preview.entries)
+        new_size = sum(result["byte_size"] for result in preview.results)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("ロスレスWebP化して採用")
+        dialog.resize(800, 500)
+        layout = QVBoxLayout(dialog)
+        summary = QLabel(
+            f"{len(preview.entries)}件を採用 ／ PNG→WebP {converted}枚\n"
+            f"ZIP合計 {old_size:,} → {new_size:,} bytes（{old_size - new_size:,} bytes削減）\n"
+            "変換する画像は寸法と全画素のRGBA一致を検証済みです。取得時の画質・解像度は変わりません。\n"
+            "変換できないPNGは保持して採用します。変更する元ZIPは退避します。",
+        )
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        lines = []
+        for row, plan, result in zip(preview.entries, preview.plans, preview.results, strict=True):
+            lines.extend((
+                f"Item {row.item.id} · {row.item.item_title or row.item.order_label}",
+                (f"{row.archive_locator}\n{row.artifact.byte_size:,} → {result['byte_size']:,} bytes"
+                 f" ／ 変換 {result['converted']}枚"),
+            ))
+            if result["converted"]:
+                lines.append(f"元ZIPの退避先: {plan['backup_locator']}")
+            kept = Counter(page["reason"] for page in result["pages"]
+                           if Path(page["input_member"]).suffix.lower() == ".png" and not page["converted"])
+            lines.extend(f"PNG保持 {count}枚: {reason}" for reason, count in kept.items())
+            lines.append("")
+        details.setPlainText("\n".join(lines))
+        layout.addWidget(details)
+        buttons = QHBoxLayout()
+        layout.addLayout(buttons)
+        self._button(buttons, "変換結果を採用する", dialog.accept).setAutoDefault(False)
+        self._button(buttons, "キャンセル", dialog.reject).setAutoDefault(False)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            self.status.setText("WebP変換をキャンセルしました。")
+            return
+        self._start(
+            lambda _progress: apply_webp(self.recrawl_paths, preview),
+            self._adoption_applied, "PNGを変換し、元ZIPを退避して採用記録を更新中…",
         )
 
     def _preview_adoption(self):
@@ -923,7 +997,7 @@ class WorkFinalizationDialog(QDialog):
     def _recover_recrawl(self):
         if not self.recrawl_needs_recovery or self.busy:
             return
-        if QMessageBox.question(self, "再取得準備の復旧", "記録とファイルを照合して復旧しますか？",
+        if QMessageBox.question(self, "再取得準備／WebP変換の復旧", "記録とファイルを照合して復旧しますか？",
                                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
@@ -1201,6 +1275,9 @@ class WorkFinalizationDialog(QDialog):
         self.cancel_event = None
         if isinstance(error, FinalizationStale):
             self.requires_reload = True
+        self.recrawl_needs_recovery = recovery_needed(self.recrawl_paths, self.work_key)
+        if self.recrawl_needs_recovery:
+            self._invalidate_after_recrawl()
         self.status.setText(str(error))
         self._refresh_actions()
 
@@ -1291,6 +1368,7 @@ class WorkFinalizationDialog(QDialog):
         quality_rows = self._selected_quality()
         can_review = bool(quality_rows and not self.recrawl_needs_recovery)
         self.accept_quality_button.setEnabled(can_review and all(can_accept(row) for row in quality_rows))
+        self.convert_webp_button.setEnabled(can_review and all(can_convert(row) for row in quality_rows))
         self.adopt_zip_button.setEnabled(can_review and all(
             row.reason == CATALOG_FINGERPRINT_MISMATCH for row in quality_rows
         ))

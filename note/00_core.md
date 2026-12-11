@@ -98,6 +98,36 @@ JPEG/WebPを優先形式とする。アーカイブ済み作品のZIPは通常�
 品質確認の一覧は `PREFERRED_ONLY`、それ以外の集約、個別判定で絞り込める。
 検査全件の分類別集約と、終了確定と同じ品質条件で算出した要確認件数を表示する。
 
+品質確認の「選択をロスレスWebP化して採用…」は `maintenance/png_webp.py` を使う
+明示的な保守操作。選択したPNG入りの現役ZIPについて、プレビューで変換枚数、
+変換前後のZIP容量、PNG保持理由と元ZIPの退避先を確認する。既存の「現状採用」は判断の保存のみ。
+変換対象は8bit以下の静止PNG（最大辺16383、1600万画素以下）。`lossless=True`、
+`exact=True`、`method=4` でencodeし、単一VP8L、寸法と全画素RGBA（透明部分のRGBを含む）を検証する。
+画像単体が小さくなる場合だけ変換し、ZIP全体が小さくならない場合はそのZIPを元のまま採用する。
+ICC/gamma/sRGB/chromaticity/EXIF、16bit、アニメーション、寸法上限超過、encoder検証失敗等は
+理由付きでPNG保持とする。不正画像の読取失敗は採用前に停止する。画像metadataの完全保存は保証しない。
+PNG以外の画像バイト、ページ順、Item completed状態、成功Run、Watchlistは保持する。
+取得時の形式ポリシーを広げず、取得時PNGの経緯を `recrawl_review/` の `webp_conversions` に
+旧Artifact、元/変換後メンバー名・SHA・容量、RGBA証拠とともに保存する。対応する現役ZIPには
+GUIで「WebP化して採用（取得時PNG）」を表示する。JPEG優先サイトでは変換後WebPが
+UNEXPECTED_FORMATでも、指紋に結び付いた明示採用により巻統合・終了確定を許可する。
+
+適用はCatalog/Watchlist排他下で範囲、ZIP、status、プレビュー結果を再検証し、全変更ZIPを
+先にステージする。元ZIPは同一ボリュームの `output/reimport-backup/png-webp-<operation>/`
+以下へ退避し、Catalogは全選択のArtifact SHA・サイズ・検証日時を一つのCAS付きtransactionで更新する。
+変換不要ZIPはバイトを変更せず採用し、退避は作らない。所有確認済みstatusはtokenless/structuredとも保持。
+`recrawl-pending.json` の `kind=png_webp` が通常書き込みを止め、GUIの「中断した処理を復旧…」
+または既存CLI `prepare_recrawl.py --recover --work-key KEY` で復旧する。commit前は全選択を
+巻き戻し、commit後は採用記録を完成させる。退避ZIP・status・品質判断等の外部変更はfail-closed。
+journal作成前の強制終了では元ZIPは保持されるが隠しステージZIPが残り得る。自動削除・再利用しない。
+完成品へ反映する場合は入力を再読込して再生成する。変換完了後の元ZIPは退避先に保持するが、
+再取得準備用の「選択した退避を元に戻す」履歴には混ぜない。GUIからの変換専用の取り消しは未提供。
+人工PNG/ZIPでRGBA一致、容量削減、元ZIP退避、変更検出、途中停止復旧、status保持、GUIキャンセル/採用、
+JPEG/WebP優先サイトの巻統合から終了確定まで検証済み。関連回帰368件と最終targeted29件
+（一部重複、skip 0）が成功。変更ファイルのRuffは成功、全体Ruffは既存Mangaparkのtimezone関連2件が残る。
+実運用ZIP/Catalogへの変換や実サイト操作は行っていない。Browser Integration、Research/Probe、
+Live、full suiteは未実行。変更はローカルの品質確認・保守操作に限定し、capture/browserの契約は変更していない。
+
 終了処理のタブは左から「取得状況」「品質確認・再取得準備」「採番整理」
 「巻統合・完成品生成」「終了確定」「元ZIP整理」。未アーカイブWorkは取得状況から開く。
 品質確認の「不一致のZIPを確認して採用…」は、現役ZIPのサイズまたはSHA-256が

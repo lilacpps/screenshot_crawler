@@ -988,6 +988,21 @@ and execution controls retain their existing order and meaning.
 最新成功Run・旧ArtifactとのCASで一つのSQLiteトランザクションとして更新する。
 採用判断は通常のZIP検査に合格し、Catalogの検証日時とWork/範囲・入力・
 ポリシーが承認記録に一致したときに有効になる。
+`maintenance/png_webp.py` は品質確認の独立したPNG→ロスレスWebP採用操作を提供する。
+プレビューは一時ZIPで容量とページごとのRGBA完全一致を検証し、適用時は同じ入力と結果を
+再検証する。8bit以下の単一フレームPNG（最大辺16383、1600万画素以下）のうち、色管理・
+EXIF解釈を伴わず、単一VP8LとRGBA一致を確認でき、小さくなるものだけを変換する。
+未対応・encoder検証失敗・容量増加はPNG保持として理由を表示する。不正PNGの読取失敗は停止する。
+変更するZIPの全ステージを先に作り、`recrawl-pending.json` の `kind=png_webp` として
+旧Artifact、Item/Source/Run、元ZIP・退避先・ステージ、新旧品質判断をdurableに保存する。
+元ZIPをno-clobber退避し、全ZIPの配置後に既存 `adopt_archive_fingerprints()` のCAS付き
+単一トランザクションで全選択を更新し、`recrawl_review/` に採用と変換証拠を保存する。
+status sidecarは所有・内容を検証してstructured/tokenlessとも保持し、取得履歴を変更しない。
+既存のCatalog gateと再取得準備の復旧入口を共有し、commit前は元ZIPへ戻し、commit後は
+採用記録を完了する。ファイルや記録の外部変更ではgateを保持して停止する。
+PNG以外の画像はデコードせずバイトを保持する。画像metadataの完全保存は保証せず、
+ICC/gamma/sRGB/chromaticity/EXIFを持つPNGは安全側に保持する。ステージ作成中の強制終了は
+元ZIPを変更しないが、journal作成前の隠し一時ZIPが残る場合がある（暗黙削除・再利用しない）。
 公開話・巻一覧と作品名検索の読み取りは `site_adapters/` に置く。
 `maintenance/volume_builder/reference_service.py` は取得元と検索の優先順位を
 管理し、接続と専用Pageには既存のBrowserSession、AccessGuard、サイト設定を使う。

@@ -569,6 +569,10 @@ def recover_recrawl(paths: RecrawlPaths, work_key: str) -> str:
         state = read_json(paths.journal)
         if state is None or state.get("work", {}).get("work_key") != work_key:
             raise PrepareRecrawlError("このWorkの復旧待ちの再取得準備がありません")
+        if state.get("kind") == "png_webp":
+            from screenshot_crawler.maintenance.png_webp import recover_webp
+
+            return recover_webp(paths, state)
         return _finish(paths, state, _state(CatalogService(paths.catalog), state))
 
 
