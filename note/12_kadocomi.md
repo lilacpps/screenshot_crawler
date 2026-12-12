@@ -1,3 +1,46 @@
+## PRペア2枚と最終本文・ENDの4構成（2026-12-12）
+
+通常Batch `63da0eaf-1f2f-4cf3-a728-82ddf2c3aae1` のカドコミは、
+『くらいあの子としたいこと』`KC_003002_S` の60件が本文保存前に停止した。
+metricsは `20261212T210709315408+0900-kadocomi-normal-dc153f41e68846b68c5404f250525db3.jsonl`。
+保存診断60件を分類すると、既存よりPRペアが1枚多い次の4構成だった。
+
+| 現行profile | 件数 | 本文後の構成 |
+| --- | ---: | --- |
+| `direct_first_final_pr_two_pairs_double_end` | 1 | 最終本文1枚とPR n=2、空のPR n=1/2を2枚、main ENDペアを2枚 |
+| `direct_first_two_pr_pairs_end_bridge` | 21 | 空のPR n=1/2を2枚、空のPR n=1・main END n=2、main ENDペア |
+| `direct_first_final_pr_two_pairs_recommendation` | 36 | 最終本文1枚とPR n=2、空のPR n=1/2を2枚、main ENDペア、番号なしsecondary END |
+| `paired_first_final_pr_two_pairs_recommendation` | 2 | 前項と同じ末尾で、最初の本文も見開き |
+
+direct-firstは最初のbeginning root配下の直接canvas1枚を検証し、paired-firstは
+beginningなしの本文2枚を要求する。中間本文は見開き、最終本文のsingletonは指定位置のみ。
+PR/ENDの個数・番号・クラス・所有スライド・正の内包geometryをすべて照合する。
+全本文を右→左の順に保存後、空のPRスライドごとに安定・metadata・focusを確認し、
+通常ArrowLeftを1回送って直後のスライドだけを認める。main ENDペアで停止し、
+PR・推奨は保存しない。二重ENDでも最初のペアで完了する。
+未確認のpaired-first二重END等は対応範囲へ一般化しない。
+
+CLI・設定・出力は既存の `crawl --site kadocomi --access-strategy direct`、
+Batchおよびnative WebP ZIPを使う。Core・Catalog・native Blob/RGBA証拠・
+max_pages・same-content guard・アクセス判定は変更していない。
+共通CDPの専用ページで4構成と短編2例（Sources 64097/64098/64099/64106/64149/64157）を
+確認し、6件とも初期化に成功した。検証出力は `work/kadocomi/dec12-60fail/` に隔離する。
+同じ6件を通常Runner→packagingでdirect実行し、16/15/16/15/3/2ページ、計67ページで
+すべて `end` に到達した。本文inventory数と保存数、END位置、全WebPのデコード・寸法、
+ZIP CRC・格納数・保存前後SHA-256一致、6件のcompleted statusを確認した。
+証拠はproductionのnative Blob/WebP・全RGBA照合によるもので、独立observerによる再取得ではない。
+通常CatalogとBooksは更新しておらず、失敗60件の通常Batch全体の再実行は未実施。
+新構成・短編のRunner/Batch/ZIP成功と、不正PR/END・本文混入・所有違い・余剰スライド・
+ページ飛ばし・停止のChromium testsは76 passed、関連Unitは28 passed、skipは0。
+さらに保存診断で確認済みの本文1枚だけのbridge構成（Source 64142）も、通常Runnerと
+packagingで1ページ・END到達・ZIP CRC/デコード/バイト一致を確認した。
+この短編を既存のRunner/Batch parameterへ追加し5 passed、skip 0。
+実サイト検証は合計7件68ページであり、通常Batchの60件すべての再実行ではない。
+既存PRペア・mixed bridge・二重END・3枚bridgeのChromium回帰は75 passed、skip 0。
+変更PythonのRuffとdiff checkはpass。全体Ruffには変更外のmangaparkに既存DTZ001が2件ある
+（discovery.py:170 / test_mangapark_policy.py:122）。
+Research/full suiteはsite-localな構造判定と既存遷移の再利用のため実行対象外。
+
 ## 本文見開きからPRペア2枚が続く構成（2026-12-08）
 
 前回Batch `6f098ffc-2391-4a2c-b2c2-868897515dca` のRun 37787

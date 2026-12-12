@@ -2,6 +2,20 @@
 
 ## Current phase
 
+The December 12 maintenance supports four observed five-PR-marker profiles on
+`KC_003002_S`: direct-first final singleton + two empty PR pairs + double main
+END; the same tail with recommendation END for direct-first or paired-first;
+and direct-first body + two PR pairs + mixed PR/END bridge + main END.
+Each has a distinct immutable layout identity. Exact body shape, marker roles,
+numbers, ownership, geometry and trailing slide count remain mandatory.
+Existing bounded PR navigation checks each empty bridge and advances exactly
+one slide, stopping on the first main END pair only after all body slots have
+been captured. Source WebP/Blob/RGBA proof and access behavior are unchanged.
+Saved diagnostics account for all 60 failures; live evidence covers the four
+profiles and three short variants (seven completed direct runs, 68 WebP pages).
+Evidence and validation are recorded in
+`note/12_kadocomi.md` and `work/kadocomi/dec12-60fail/`.
+
 The direct-first double-END layout also accepts exactly one body canvas under
 the first beginning root before two consecutive main END pairs. The verified
 turn stops on the first END pair after capture. Live Work `KC_008463_S`, episode

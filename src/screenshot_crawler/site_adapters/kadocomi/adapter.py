@@ -82,6 +82,10 @@ _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT = "direct_first_two_pr_pairs"
 _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT = "paired_first_two_pr_pairs"
 _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "direct_first_final_pr_two_bridges"
 _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT = "paired_first_final_pr_two_bridges"
+_DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT = "direct_first_two_pr_pairs_end_bridge"
+_DIRECT_FIRST_FINAL_PR_TWO_PAIRS_DOUBLE_END_LAYOUT = "direct_first_final_pr_two_pairs_double_end"
+_DIRECT_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT = "direct_first_final_pr_two_pairs_recommendation"
+_PAIRED_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT = "paired_first_final_pr_two_pairs_recommendation"
 _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT = "content_first_pr_pair_end_bridge"
 _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT = "content_first_two_pr_pairs_end_bridge"
 _BEGINNING_END_PR_PAIR_END_BRIDGE_LAYOUT = "beginning_end_pr_pair_end_bridge"
@@ -104,6 +108,9 @@ _EMPTY_BEGINNING_LAYOUTS = {
 }
 _TWO_BRIDGE_FINAL_PR_LAYOUTS = {
     _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT, _PAIRED_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT,
+    _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_DOUBLE_END_LAYOUT,
+    _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
+    _PAIRED_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
 }
 _SINGLE_BRIDGE_FINAL_PR_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
@@ -122,9 +129,10 @@ _TWO_PR_BRIDGE_LAYOUTS = {
     _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT,
     *_TWO_BRIDGE_FINAL_PR_LAYOUTS,
 }
-_PR_SEQUENCE_LAYOUTS = {
-    *_SINGLE_PR_BRIDGE_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS, _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
+_THREE_PR_BRIDGE_LAYOUTS = {
+    _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT, _DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
 }
+_PR_SEQUENCE_LAYOUTS = {*_SINGLE_PR_BRIDGE_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS, *_THREE_PR_BRIDGE_LAYOUTS}
 
 
 def _pr_sequence_bridge_indexes(layout: str, end_index: int) -> tuple[int, ...]:
@@ -132,7 +140,7 @@ def _pr_sequence_bridge_indexes(layout: str, end_index: int) -> tuple[int, ...]:
         return (end_index - 1,)
     if layout in _TWO_PR_BRIDGE_LAYOUTS:
         return (end_index - 2, end_index - 1)
-    if layout == _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT:
+    if layout in _THREE_PR_BRIDGE_LAYOUTS:
         return (end_index - 3, end_index - 2, end_index - 1)
     return ()
 
@@ -145,6 +153,9 @@ _DIRECT_FIRST_LAYOUTS = {
     _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT,
     _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT,
+    _DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_DOUBLE_END_LAYOUT,
+    _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
 }
 _PR_END_LAYOUTS = {
     _PAIRED_FIRST_PR_END_LAYOUT, _DIRECT_FIRST_PR_END_LAYOUT,
@@ -1277,6 +1288,51 @@ class KadocomiAdapter(SiteAdapter):
         first_slots_for_profile = rows[0].get("contentSlots") if isinstance(rows[0], dict) else None
         direct_first = snapshot.get("directFirstContent") is True
         if (
+            len(pr_markers) == 5 and direct_first
+            and marker_count == 3 and marker_numbers == ["2", "1", "2"]
+            and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2] >= 4
+            and len(rows) == marker_indexes[1] + 1
+        ):
+            # Two empty PR pairs precede a PR n=1 / END n=2 bridge.
+            layout = _DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT
+            end_index = marker_indexes[1]
+            expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = []
+            expected_prs = [
+                ("1", end_index - 3), ("2", end_index - 3),
+                ("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1),
+            ]
+        elif (
+            len(pr_markers) == 5
+            and (direct_first or (
+                isinstance(first_slots_for_profile, list) and len(first_slots_for_profile) == 2
+            ))
+            and marker_count in (2, 4) and marker_numbers == ["1", "2"] * (marker_count // 2)
+            and marker_indexes[0] == marker_indexes[1] >= 4
+            and (marker_count == 2 or (
+                direct_first and marker_indexes[2] == marker_indexes[3] == marker_indexes[0] + 1
+            ))
+            and len(rows) == marker_indexes[0] + 2
+        ):
+            # A final body singleton beside PR n=2, two empty PR pairs,
+            # then either two main END pairs or main END plus recommendation END.
+            end_index = marker_indexes[0]
+            if marker_count == 4:
+                layout = _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_DOUBLE_END_LAYOUT
+            else:
+                layout = (
+                    _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT if direct_first
+                    else _PAIRED_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT
+                )
+            expected_main_markers = [("1", end_index), ("2", end_index)]
+            if marker_count == 4:
+                expected_main_markers.extend([("1", end_index + 1), ("2", end_index + 1)])
+            expected_secondary_indexes = [end_index + 1] if marker_count == 2 else []
+            expected_prs = [
+                ("2", end_index - 3), ("1", end_index - 2), ("2", end_index - 2),
+                ("1", end_index - 1), ("2", end_index - 1),
+            ]
+        elif (
             len(pr_markers) == 4 and marker_count == 3 and marker_numbers == ["2", "1", "2"]
             and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2] >= 4
             and (
@@ -2188,6 +2244,7 @@ class KadocomiAdapter(SiteAdapter):
         if self._reader_layout in {
             _PAIRED_FIRST_DOUBLE_END_LAYOUT, _DIRECT_FIRST_DOUBLE_END_LAYOUT,
             _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _PAIRED_SHORT_DOUBLE_END_LAYOUT,
+            _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_DOUBLE_END_LAYOUT,
         }:
             return (
                 indexes == [end_index, end_index, end_index + 1, end_index + 1]
@@ -2257,6 +2314,8 @@ class KadocomiAdapter(SiteAdapter):
             _DIRECT_FIRST_FINAL_PR_LAYOUT,
             *_NO_PR_PAIRED_LAYOUTS, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
             _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT,
+            _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
+            _PAIRED_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
         }:
             return indexes == [end_index, end_index] and numbers == ["1", "2"]
         return (
@@ -2265,7 +2324,7 @@ class KadocomiAdapter(SiteAdapter):
             and (
                 bool(slide_slots[end_index - 1])
                 or self._reader_layout in {
-                    *_PR_END_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS,
+                    *_PR_END_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS, _DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
                     _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
                 }
             )
