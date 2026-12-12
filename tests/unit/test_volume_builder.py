@@ -2192,14 +2192,82 @@ def test_cross_site_start_matches_only_the_unique_leading_part(library, labels, 
         assert 2 not in matches and 2 in draft.unresolved_volumes
         if any(chapter(label) and chapter(label).number == 30 for label in labels):
             assert any("第2巻" in issue and "開始話の候補（手動確認）" in issue for issue in issues)
-    assert draft.last_episode is None and not build_plan(inventory, draft).ready
+    assert draft.last_episode == (rows[-1][1].id if draft.boundaries else None)
+    assert draft.last_episode_is_auto == bool(draft.boundaries)
+    assert build_plan(inventory, draft).ready == found
 
 
 @pytest.mark.parametrize("label", [
     "番外編 第30話", "第30話 特典", "第30.5話", "第30巻", "第30話 11/27", "第30話～第31話",
+    "第30話 2.5", "第30話 2026/11/27", "第30話 11-27",
 ])
 def test_matcher_refuses_extras_ranges_dates_and_decimal_chapters(label):
     assert chapter(label) is None
+
+
+@pytest.mark.parametrize("site", ["piccoma", "zeblack"])
+@pytest.mark.parametrize("compound", [
+    "第30話 (2)／第31話 (1)",
+    "第30話 (3)／第31話 (1)",
+    "第30話 (2)／第32話 (1)",
+    "第30話 (2)／第31話 (2)",
+])
+def test_cross_site_reference_compound_rows_preserve_only_proven_starts(library, site, compound):
+    catalog, watchlist, root, work, _, add = library
+    labels = ("第29話", "第30話 2.5次元の教室", "第31話", "第32話", "第33話")
+    rows = [add(index, label=label) for index, label in enumerate(labels, 1)]
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    reference = _split_reference(work)
+    titles = ("第29話", "第30話 (1)", compound, "第31話 (2)", "第32話", "第33話")
+    episodes = tuple(replace(episode, title=title)
+                     for episode, title in zip(reference.episodes, titles, strict=True))
+    if site == "piccoma":
+        reference = make_reference("98", (work.title, work.author, episodes),
+                                   (work.title, reference.books))
+    else:
+        reference = native_reference(
+            site, "98", "https://zebrack-comic.shueisha.co.jp/title/98/chapter/list",
+            work.title, work.author,
+            [(book, [(str(episode.position), episode.title) for episode in episodes[start:end]])
+             for book, (start, end) in zip(reference.books, ((0, 1), (1, 5), (5, 6)), strict=True)],
+        )
+    draft, _ = match_reference(inventory, MappingDraft(), reference)
+    starts = {entry.volume: entry.source_id for entry in draft.boundaries}
+    valid = compound == "第30話 (2)／第31話 (1)"
+    assert (starts.get(2) == rows[1][1].id) == valid
+    assert (2 in draft.unresolved_volumes) != valid
+    # A later part cannot start a volume, even when its leading part is in a compound row.
+    if site == "piccoma":
+        assert 3 in draft.unresolved_volumes
+    assert chapter(labels[1]).number == 30
+
+
+@pytest.mark.parametrize("tail", [
+    "ready", "missing", "volume", "unknown", "excluded", "excluded_by_draft", "manual", "supplement",
+])
+def test_cross_site_last_episode_defaults_only_to_a_ready_episode_tail(library, tail):
+    catalog, watchlist, root, work, _, add = library
+    rows = [add(index, label=f"第{number}話") for index, number in enumerate(range(29, 34), 1)]
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    last = inventory.rows[-1]
+    if tail in {"missing", "excluded"}:
+        inventory = replace(inventory, rows=(*inventory.rows[:-1], replace(last, status=tail)))
+    elif tail in {"volume", "unknown"}:
+        inventory = replace(inventory, rows=(*inventory.rows[:-1], replace(last, kind=tail, volume=9)))
+    base = MappingDraft(last_episode=rows[2][1].id) if tail == "manual" else MappingDraft()
+    if tail == "excluded_by_draft":
+        base = replace(base, excluded=(rows[-1][1].id,))
+    reference = _split_reference(work)
+    if tail == "supplement":
+        reference = make_reference(
+            "98", (work.title, work.author, reference.episodes),
+            (work.title, (*reference.books[:-1], replace(reference.books[-1], number=None))),
+        )
+    draft, _ = match_reference(inventory, base, reference)
+    expected = {"ready": rows[-1][1].id, "excluded": rows[-2][1].id,
+                "excluded_by_draft": rows[-2][1].id, "manual": rows[2][1].id}.get(tail)
+    assert draft.last_episode == expected
+    assert draft.last_episode_is_auto == (tail in {"ready", "excluded", "excluded_by_draft"})
 
 
 def test_matching_never_overwrites_manual_boundaries(library):
@@ -2387,7 +2455,8 @@ def test_work_row_search_match_manual_override_and_export(library, monkeypatch, 
         wait()
         dialog.match_button.click()
         assert len(dialog.draft.boundaries) == 3
-        assert not dialog.generate_button.isEnabled()
+        assert dialog.draft.last_episode == dialog.inventory.rows[-1].source.id
+        assert dialog.draft.last_episode_is_auto and dialog.generate_button.isEnabled()
         dialog.table.selectRow(1)
         dialog.number.setValue(2)
         dialog.start_button.click()

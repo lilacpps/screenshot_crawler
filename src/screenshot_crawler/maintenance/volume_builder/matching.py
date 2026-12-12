@@ -25,7 +25,10 @@ _CHAPTER = re.compile(
     r"(?=\s|[（(]|$)\s*(.*)$", re.IGNORECASE,
 )
 _PART = re.compile(r"\(\s*([1-9][0-9]*)\s*\)$|\(?\s*(前編|中編|後編)\s*\)?$")
-_SPECIAL = re.compile(r"番外|外伝|特典|おまけ|試し読み|[0-9]+[./-][0-9]+|(?:第|#)\s*[0-9]+\s*話")
+_SPECIAL = re.compile(
+    r"番外|外伝|特典|おまけ|試し読み|[0-9]+[/-][0-9]+|(?<![0-9])[0-9]+\.[0-9]+(?!\w)"
+    r"|(?:第|#)\s*[0-9]+\s*話",
+)
 _CIRCLED = re.compile("[①-⑳]$")
 
 
@@ -59,6 +62,32 @@ def _group_index(labels: list[Chapter | None]) -> dict[int, list[tuple[int, Chap
     for index, label in enumerate(labels):
         if label is not None:
             groups[label.number].append((index, label))
+    return dict(groups)
+
+
+def _reference_groups(
+    episodes: tuple[ReferenceEpisode, ...], last_position: int,
+) -> dict[int, list[tuple[int, Chapter]]]:
+    groups: dict[int, list[tuple[int, Chapter]]] = defaultdict(list)
+    for index, episode in enumerate(episodes):
+        if episode.position > last_position:
+            continue
+        label = chapter(episode.title)
+        if label is not None:
+            groups[label.number].append((index, label))
+            continue
+        # A listing row may finish one chapter and start the next. Expand only
+        # this explicit split notation; local combined ZIPs remain ambiguous.
+        parts = normalized(episode.title).split("/")
+        if len(parts) != 2:
+            continue
+        left, right = (chapter(part.strip()) for part in parts)
+        if (left is not None and right is not None
+                and not left.subtitle and not right.subtitle
+                and type(left.part) is int and left.part >= 2
+                and right.number == left.number + 1 and right.part == 1):
+            groups[left.number].append((index, left))
+            groups[right.number].append((index, right))
     return dict(groups)
 
 
@@ -157,7 +186,8 @@ def match_reference(
         chapter(episode.title) if episode.position <= last_numbered.position else None
         for episode in reference.episodes
     ]
-    actual_groups, reference_groups = _group_index(episode_labels), _group_index(reference_labels)
+    actual_groups = _group_index(episode_labels)
+    reference_groups = _reference_groups(reference.episodes, last_numbered.position)
     copied = {
         (classes[row.source.id].volume if row.source.id in classes else row.volume): index
         for index, (row, kind) in enumerate(zip(active, kinds, strict=True))
@@ -246,6 +276,10 @@ def match_reference(
         if sources:
             separate_sources.extend(sources)
             issues.append(f"『{area.label}』の入力があります。本編の出力範囲を確認してください。")
+    if (last is None and not exclusively_exact and (matched or base.boundaries) and active
+            and all(area.volume is not None for area in reference.ranges)
+            and kinds[-1] == "episode" and active[-1].status == "ready"):
+        last = active[-1].source.id
     if last is None and (matched or unresolved):
         issues.append("最終収録話をGUIで指定してください。")
     return replace(

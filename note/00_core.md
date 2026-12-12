@@ -145,6 +145,34 @@ Catalogと異なる選択行を再検査する。所有、ZIP構造、CRC、通�
 手前の巻に入る。設定は `output/management/volume_mapping/` の管理JSON。
 Workの同一性や取得順序が変わると古い境界は失効する。
 
+`maintenance/volume_builder/matching.py` は、別サイトの巻開始を話番号、分割話の連続性、
+近隣話と副題の整合で照合する。副題の「2.5次元」のように数字が語へ続く表記は許容し、
+小数の話番号、単独の小数表記、日付、番外編、複数話入り入力ZIPは自動開始にしない。
+公開参照だけにある「第N話 (k)／第N+1話 (1)」（副題なし・k>=2）は、同じ掲載位置で
+両話の分割情報へ展開し、各話の分割番号が1から連続することを確認する。
+複合参照行自体を巻開始とする場合や、分割不足・飛び番号・重複・順序矛盾は手動確認を維持する。
+別サイト照合で開始位置を提案でき、最終収録話が未指定なら、除外後の一覧末尾がreadyな
+話ZIPのときだけ初期選択する。手動指定は優先し、末尾の未取得・種別不明・巻ZIPを飛ばさない。
+参照に巻番号のない別冊区間があればこの初期選択はしない。同一商品のID照合は従来どおり。
+初期選択は`last_episode_is_auto`として保存され、再照合で再計算する。未解決巻は生成を止める。
+GUIでは「開始話を照合」後のプレビューを確認し、必要なら「最終収録話に指定」で変更する。
+Catalog・Watchlist・入力ZIP・完成品は照合だけでは変更しない。
+2026-12-13に「2.5次元の誘惑」の保存済みピッコマ公開参照と実ローカル入力を読み取り検証した。
+旧処理の22境界・未解決3/4/13巻を再現し、修正後は25境界・未解決0・生成プランreadyを確認。
+2巻は第8〜16話（10ZIP/180ページ）、3巻は第17話〜第24話後のイラスト2（11ZIP/169ページ）、
+4巻は第25〜32話（11ZIP/167ページ）、13巻は第97〜104話（13ZIP/155ページ）。
+最終入力の第201話「にごリリ外伝」を初期選択した。巻設定の保存・完成品の生成は行っていない。
+公開サイトの再取得やviewer操作は未実施で、保存参照と現役ZIPによるローカル検証である。
+検証は`test_volume_builder.py`・`test_native_volume_references.py`・`test_piccoma_volume_mapping.py`
+の195件がpass。追加の`test_frontmatter.py`・`test_frontmatter_mapping.py`・
+`test_frontmatter_matching.py`・`test_finalized_output_lifecycle.py`・Chromiumの
+`test_{piccoma,native}_finalization_browser.py`・末尾指定8ケースは102件で、
+完成品履歴の11件が長い一時パスによるWinError 3となった。短い`.tmp/vm13`で
+`test_finalized_output_lifecycle.py`全42件を再実行してpassし、重複除外291ケースで通過、skip 0。
+変更PythonのRuffと`git diff --check`はpass。全体Ruffは変更外のManga Parkで既存DTZ001が2件。
+Full suiteとResearch/Probeは未実行（巻照合parserと末尾選択に限定し、影響する生成・GUI・
+公開一覧Integrationを検証済み。共通Runner・Catalog schema・viewerは変更なし）。
+
 手動確認から既定の `output/Books-finalized/<ジャンル>/<作品>/` に公開する。
 設定は画面で出力ルートを変更できる。巻ZIPは全バイトを保持し、話ZIPは
 ページ順・画像のハッシュとCRCを検証して統合する。既存品の再生成は
