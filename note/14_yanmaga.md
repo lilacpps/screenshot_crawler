@@ -30,8 +30,15 @@ Adapter UnitとAdapter browser Integrationは295件、Discovery/Policy Unitは98
 合計393 unique cases、skip 0。変更箇所Ruffとdiff checkはpass。
 全体 `ruff check src tests` は今回未変更のマンガPark関連のDTZ001が2件残っている。
 Full pytest/Research suite/他サイトIntegrationはsite-localの変更のため未実施。
-証拠とテストログは `.tmp/yanmaga-20261212/`。実サイトでの再取得は共有Chromeの
-通常Batch実行中につき未実施であり、過去12件の解消を実サイト確認済みとは扱わない。
+証拠とテストログは `.tmp/yanmaga-20261212/`。修正時点では他Batchが共有Chromeを
+使用しており、実サイトでの再取得は未確認だった。後の07:17 JSTの通常Batchは
+パラレルパラダイス第119話（Item 49895 / Source 50202、CrawlRun 39486）を本文18枚で
+ENDまで完了した。指定metricsはcompleted 1 / failed 0、stop reason=endであり、
+`metrics:` の出力自体はエラーではない。CatalogのRunはsucceeded、Itemはcompleted、
+Artifact 28608はpresentだった。読み取り専用の監査で18枚の連番WebP（1127×1600）、
+全画像のデコード、18 unique hashes、ZIP CRC、Catalogのbyte size/SHA-256との一致を確認した。
+監査は `.tmp/yanmaga-0717-audit-20261212/audit.json`。新しいviewer操作やCatalog/ZIP変更はない。
+この記録に追加の実装修正は不要であり、他の過去失敗すべての解消を証明するものではない。
 
 ## 最終本文と終端カード画像の読み込み競合（2026-12-10）
 
