@@ -1,5 +1,72 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## タイトル全体の空白・全半角正規化と区切りなし巻番号（2026-12-12）
+
+『さらば、佳き日』7巻（Item 60831 / Source 61138、`A002794566`）は、一覧captionの
+`さらば、佳き日（7）` と、同一商品の表紙alt/Readerの `さらば、佳き日7` の違いで
+本文取得前に停止していた。失敗ReaderのHTMLと、既存sessionによる同一一覧のGETで、
+その表記差および同じA-IDの静的購入済み証拠を確認した。旧cover resolverがbaseと巻番号の
+間に空白を要求していたため、従来からある全文正規化の前段でaliasを作れなかった。
+
+現在は明示的な `作品名(N)` のcaptionと同一商品coverから、既知のbare-number/kan-volume/
+kan-volume＋特典形式を、全文のNFKC＋Unicode空白除去後に照合してaliasを作る。
+作品名を個別ハードコードしない。数字で終わる作品名の区切りなし表記は境界が曖昧なため、
+既存の明確な区切りによる証拠がないと受け入れない。別巻・ゼロ埋め巻・異なる作品や
+未確認の特典・cover欠落は従来どおり拒否する。
+
+タイトルの比較は位置を問わず半角/全角空白、Unicode空白、tab/改行を除去し、
+全角英数字や半角カナ等をNFKCで正規化する。巻番号、括弧、特典の内容は勝手に削除しない。
+一覧の安定化signature（rights tuple内のtitleを含む）とclick直前のcover alias比較に
+残っていたraw比較も同じ正規化へ統一した。保存metadataは元の表記を保持する。
+購入済みbadge、認証、商品path、Reader route、slot/画素/ENDの条件は変更していない。
+
+旧コードのhelper/Chromium失敗5件を再現し、空白・全半角だけが変わる安定化/直前再確認も
+追加で旧コードの失敗2件を再現した。検証は `.tmp/ebookjapan-saraba-20261212/`。
+修正後の隔離Runnerでは同じ購入済み商品で `さらば、佳き日7` をpinして1ページを保存し、
+`max_pages=1` で意図的に停止した。全巻のEND/ZIPは未検証。通常Catalog/Watchlist/既存ZIPは
+変更せず、新規購入・basket操作も行っていない。
+1ページは1440×2048 WebPで、Pillowデコードとmanifest SHA-256一致を独立確認した。
+安定化/直前再確認を含む最終targeted 41件がpass、skip 0。
+Adapter Unitと生成Reader browser Integrationの最終affected 382件もpass、skip 0。
+変更箇所Ruffとdiff checkはpass。全体Ruffは未変更のマンガPark関連DTZ001が2件残る。
+Full pytest/Research/他サイトIntegrationは未実施。Discovery/source-capture独立Integrationの
+再実行も、変更が取得時のタイトル照合に限定され、Discovery/画素処理を変えていないため省略した。
+
+## 特典付きの巻タイトルと同一カードの表紙証拠（2026-12-12）
+
+『雑貨店とある』4巻（Item 60829 / Source 61136、`A002800126`）は、
+購入済み一覧の `雑貨店とある（4）` と、同じ商品の表紙alt/Readerの
+`雑貨店とある　４巻【特典付き】` の違いで、本文保存前に停止していた。
+共有CDPの専用Pageで、静的購入済み証拠・認証・安定したカードと通常の読む操作を
+通して同じエラーを再現し、Reader `1/167` を確認した。
+表紙タイトルに含まれる特典表記に従来の巻タイトルparserが対応せず、cover aliasが
+`None` になっていた。Catalogのタイトル変更や別商品の選択で回避する問題ではない。
+
+現在は既存の同一カードcover resolverで、既知の ` N巻【特典付き】` を扱う。
+exactな `【特典付き】` を巻番号の構文解析時だけ取り除き、作品名と巻番号が
+短いcaptionに一致するときだけ、特典表記を残した完全な表紙altをaliasとして返す。
+Reader照合時に特典表記は取り除かない。実タイトルはその完全なaliasと正規化後に
+一致する必要があり、その後は実Readerタイトルをpinして全文一致を維持する。
+別作品/別巻/ゼロ埋め巻/異なる特典/特典欠落/重複suffixや不一致coverは拒否する。
+他の特典suffixへの一般化、商品固有タイトルのハードコード、購入・trial fallbackはない。
+静的所有・認証・カード安定/直前再確認・商品/Reader route・本文/画素/ENDの検証条件は維持する。
+CLI/config/output/metadata形式とDiscovery/Coreは変更していない。
+
+人工Unit/Chromiumで旧コードの2件の失敗を再現し、修正後のtitle対象31件はpass、skip 0。
+生成Readerでは購入済み入場、本文取得、END、ZIPに加え、別巻・別特典・特典欠落・
+cover不一致で保存/完成しないことを検証した。実サイトの再現は0ページ保存で、
+通常Catalog/Watchlist/既存ZIPは変更していない。証拠は `.tmp/ebookjapan-title-20261212/`。
+
+修正後は同じ実サイトの購入済み商品を隔離した通常Runnerで実行し、完全な特典付きタイトルを
+pinして最初の1ページ（1350×1920 WebP）を保存した。`max_pages=1` による意図的な停止であり、
+全167ページのEND/ZIPは未検証。PillowのデコードとmanifestのfingerprintへのSHA-256一致を
+独立確認した。必要な既存Readerのuser/購入済み確認/connect/open_book POSTだけを許可し、
+新規購入・basket操作は行っていない。通常Catalog/Watchlist/既存ZIPへの書込みはない。
+実サイトのbefore/afterと1ページ監査は同じ証拠rootに保存している。
+ebookjapanの全Unit/生成Chromium Integrationは610件pass、skip 0。
+変更箇所Ruffとdiff checkはpass。全体Ruffには既存のマンガPark関連DTZ001が2件残る。
+Full pytest/Research/他サイトIntegrationはsite-localのタイトルhelper修正のため未実施。
+
 ## Author/new-arrival terminal without i2i (2026-12-10)
 
 Both attempts of the 06:23 normal Batch for 『よぅ、アクアリスト』3巻
@@ -610,7 +677,9 @@ Reader's own title to check for drift. Missing, ambiguous or conflicting
 evidence prevents entry. Discovery keeps using the visible caption.
 
 The short caption `作品名（2）` also supports the observed cover title forms
-`作品名 2`, `作品名 2 副題` and `作品名 2巻`, with whitespace before the number. The unique
+`作品名 2`, `作品名 2 副題` and `作品名 2巻`. Plain bare-number/kan-volume forms
+use whole-title NFKC/whitespace normalization and do not require a separator
+when the work/volume boundary is unambiguous. The unique
 cover inside the exact product link must supply the same normalized work name
 and volume number (1–999, no leading zeroes). The full alternate title
 participates in owned-card stabilization and the pre-click recheck. The Reader
@@ -618,8 +687,10 @@ must exactly match the normalized full title to use this alias. The adapter
 retains the listing caption as its content-context title in this case.
 There is no general parenthesized-to-bare-number or kan-volume alias without
 cover evidence. CLI/config, output format and Discovery behavior are unchanged.
-Missing cover evidence, mismatched work/volume, leading zeroes or an absent
-separator do not authorize the new kan-volume form.
+Missing cover evidence, mismatched work/volume, leading zeroes or an ambiguous
+joined numeric work name do not authorize the alternate form. Card stabilization
+and the pre-click alias check also compare normalized titles, preserving raw
+metadata and literal non-title ownership signals.
 
 On 2026-12-09, Item 60666 / Source 60973 failed before saving any pages because
 the caption was `アネモネは熱を帯びる（9）` while the Reader used

@@ -48,9 +48,23 @@ def resolve_owned_subtitled_title(caption: str, cover_alt: object) -> str | None
     if short_title is None or not isinstance(cover_alt, str):
         return None
     full_title = unicodedata.normalize("NFKC", cover_alt).strip()
+    # The card's explicit (N) fixes the volume boundary. Match known plain
+    # cover forms after the same whole-title width/whitespace normalization
+    # used for Reader equality, without requiring an artificial separator.
+    base_and_volume = short_title["base"] + short_title["number"]
+    if (
+        not short_title["base"][-1:].isdigit()
+        and normalize_title(full_title) in {
+            base_and_volume, base_and_volume + "巻", base_and_volume + "巻【特典付き】",
+        }
+    ):
+        return cover_alt.strip()
     # A parenthesized caption may use " N巻" in the Reader only when its own
     # cover proves the same base and volume; keep the complete cover title.
-    match = _COVER_KAN_VOLUME_SUFFIX.fullmatch(full_title) or re.fullmatch(
+    # The observed " N巻【特典付き】" cover uses the same volume syntax.
+    # Remove that exact marker only for parsing; Reader equality still requires
+    # the full cover title, including its bonus-edition marker.
+    match = _COVER_KAN_VOLUME_SUFFIX.fullmatch(full_title.removesuffix("【特典付き】")) or re.fullmatch(
         r"(?P<base>.+?)\s+(?P<number>[1-9][0-9]{0,2})(?:\s+\S.*)?", full_title
     )
     if (

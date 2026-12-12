@@ -557,6 +557,12 @@ def test_native_page_counter_parser_is_bounded(value: str | None, expected: obje
 
 def test_title_normalization_only_folds_width_and_whitespace() -> None:
     assert normalize_title(" エンジェル伝説（１０） ") == "エンジェル伝説(10)"
+    assert normalize_title("\tＮｅｕ　ｔｒａｌ\nＦｉｘ\tｔｕｒｅ　（ ２ ）\u00a0") == "NeutralFixture(2)"
+    assert normalize_title("\u2003ｶﾞｲﾄﾞ\tＡ　Ｂ\n７\u3000") == "ガイドAB7"
+    adapter = EbookJapanAdapter()
+    adapter._reader_title = "ガイド AB７"
+    assert adapter._reader_title_matches("\tｶﾞｲﾄﾞ\nＡ　Ｂ 7\u00a0")
+    assert not adapter._reader_title_matches("ガイドAB8")
 
 
 @pytest.mark.parametrize(
@@ -613,12 +619,23 @@ def test_abbreviated_card_title_requires_a_complete_consistent_cover_title(
         ("Different Fixture 2 Subtitle!", None),
         ("Neutral Fixture Extra 2 Subtitle!", None),
         ("Neutral Fixture 2", "Neutral Fixture 2"),
-        ("Neutral Fixture2", None),
+        ("Neutral Fixture2", "Neutral Fixture2"),
+        ("Nｅｕ　ｔｒａｌ\nＦｉｘｔｕｒｅ２", "Nｅｕ　ｔｒａｌ\nＦｉｘｔｕｒｅ２"),
+        ("Neutral Fixture02", None),
+        ("Neutral Fixture20", None),
+        ("Different Fixture2", None),
         ("Neutral Fixture 3", None),
         ("Different Fixture 2", None),
         ("Neutral Fixture 2巻", "Neutral Fixture 2巻"),
         ("Neutral Fixture　２巻", "Neutral Fixture　２巻"),
-        ("Neutral Fixture2巻", None),
+        ("Neutral Fixture　２巻【特典付き】", "Neutral Fixture　２巻【特典付き】"),
+        ("Neutral Fixture　３巻【特典付き】", None),
+        ("Different Fixture　２巻【特典付き】", None),
+        ("Neutral Fixture　０２巻【特典付き】", None),
+        ("Neutral Fixture　２巻【別の特典】", None),
+        ("Neutral Fixture　２巻【特典付き】【特典付き】", None),
+        ("Neutral Fixture2巻", "Neutral Fixture2巻"),
+        ("Neutral Fixture２ 巻【 特典付 き 】", "Neutral Fixture２ 巻【 特典付 き 】"),
         ("Neutral Fixture 3巻", None),
         ("Different Fixture 2巻", None),
         ("Neutral Fixture 02巻", None),
@@ -633,6 +650,11 @@ def test_subtitled_cover_requires_the_exact_card_base_and_volume(
     cover_alt: str | None, expected: str | None,
 ) -> None:
     assert resolve_owned_subtitled_title("Neutral Fixture（2）", cover_alt) == expected
+
+
+@pytest.mark.parametrize("cover", ["Series210", "Series２１０", "Series21 0"])
+def test_joined_cover_volume_does_not_guess_a_numeric_work_name(cover: str) -> None:
+    assert resolve_owned_subtitled_title("Series2(10)", cover) is None
 
 
 def test_toolbar_shortcut_frame_guard_binds_viewport_nodes_and_paint() -> None:
@@ -684,9 +706,13 @@ async def test_entry_waits_for_delayed_live_owned_badge_before_returning(monkeyp
         "visible": True,
     }
 
-    def snapshot(ownership: str) -> Mapping[str, object]:
+    def snapshot(ownership: str, index: int) -> Mapping[str, object]:
         payload = {"pageUrl": "https://ebookjapan.yahoo.co.jp/books/all/134336/", "accountAuthenticated": True}
-        return {"payload": payload, "row": row, "title": row["title"], "ownership": ownership}
+        captions = ["エンジェル伝説（１０）", "エン ジェル\n伝説 (10)", "エンジェル伝説（10）"]
+        covers = ["エンジェル伝説 １０巻", "エン ジェル伝説\n10 巻", "エンジェル伝説　10巻"]
+        observed_row = dict(row, title=captions[index % 3])
+        return {"payload": payload, "row": observed_row, "title": observed_row["title"],
+                "subtitledTitle": covers[index % 3], "ownership": ownership}
 
     states = ["explicitly_not_owned", "unknown", "owned", "owned", "owned"]
     calls = 0
@@ -695,7 +721,7 @@ async def test_entry_waits_for_delayed_live_owned_badge_before_returning(monkeyp
         nonlocal calls
         state = states[min(calls, len(states) - 1)]
         calls += 1
-        return snapshot(state)
+        return snapshot(state, calls)
 
     class Page:
         async def wait_for_timeout(self, _ms: int) -> None:
@@ -703,6 +729,7 @@ async def test_entry_waits_for_delayed_live_owned_badge_before_returning(monkeyp
 
     monkeypatch.setattr(adapter, "_owned_listing_snapshot", next_snapshot)
     monkeypatch.setattr("screenshot_crawler.site_adapters.ebookjapan.adapter._OWNERSHIP_POLL_SECONDS", 0)
+    monkeypatch.setattr("screenshot_crawler.site_adapters.ebookjapan.adapter._OWNERSHIP_SETTLE_SECONDS", 0.1)
     result = await adapter._wait_for_owned_card(Page())
 
     assert result["ownership"] == "owned"

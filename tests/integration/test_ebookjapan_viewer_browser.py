@@ -420,6 +420,18 @@ def _runner_listing_html(*, account_mode: str = "present", mode: str = "normal")
         cover = '<img class="lazy-img" alt="Neutral Fixture　２巻">'
         if mode == "kan-volume-unproven-wrong-title":
             cover = '<img class="lazy-img" alt="Other Fixture　２巻">'
+    elif mode.startswith("kan-bonus-"):
+        title = "Neutral Fixture (2)"
+        cover = '<img class="lazy-img" alt="Neutral Fixture　２巻【特典付き】">'
+        if mode == "kan-bonus-unproven-wrong-title":
+            cover = '<img class="lazy-img" alt="Other Fixture　２巻【特典付き】">'
+    elif mode.startswith("joined-volume-"):
+        title = "Neutral Fixture (2)"
+        cover = '<img class="lazy-img" alt="Neutral Fixture２">'
+        if mode == "joined-volume-unproven-wrong-title":
+            cover = '<img class="lazy-img" alt="Other Fixture２">'
+        elif mode == "joined-volume-missing-cover-wrong-title":
+            cover = ""
     account_markup = (
         '<div class="account__user"><a href="/mypage/">signed-in</a></div>'
         if account_mode == "present"
@@ -619,6 +631,15 @@ async def _run_neutral_core_flow(
                 "kan-volume-title": "Neutral Fixture　２巻",
                 "kan-volume-wrong-title": "Neutral Fixture　３巻",
                 "kan-volume-unproven-wrong-title": "Neutral Fixture　２巻",
+                "kan-bonus-volume-title": "Neutral Fixture　２巻【特典付き】",
+                "kan-bonus-wrong-title": "Neutral Fixture　３巻【特典付き】",
+                "kan-bonus-missing-bonus-wrong-title": "Neutral Fixture　２巻",
+                "kan-bonus-different-bonus-wrong-title": "Neutral Fixture　２巻【別の特典】",
+                "kan-bonus-unproven-wrong-title": "Neutral Fixture　２巻【特典付き】",
+                "joined-volume-title": "Neutral Fixture2",
+                "joined-volume-wrong-title": "Neutral Fixture3",
+                "joined-volume-unproven-wrong-title": "Neutral Fixture2",
+                "joined-volume-missing-cover-wrong-title": "Neutral Fixture2",
             }.get(mode, TITLE)
             reader_body = (
                 _runner_multi_slot_reader_html(mode=mode, total=total_slots)
@@ -652,11 +673,25 @@ async def _run_neutral_core_flow(
 
 @pytest.mark.parametrize(
     ("mode", "total"),
-    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7), ("kan-volume-title", 7)],
+    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7), ("kan-volume-title", 7), ("kan-bonus-volume-title", 7), ("joined-volume-title", 7)],
 )
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
-    browser_page: Page, tmp_path, mode: str, total: int,
+    browser_page: Page, tmp_path, monkeypatch, mode: str, total: int,
 ) -> None:
+    if mode == "joined-volume-title":
+        recheck = EbookJapanAdapter._recheck_target_before_click
+
+        async def reformat_before_click(adapter, page, **kwargs):
+            card = kwargs["card"]
+            await card.locator(".book-caption__title").evaluate(
+                "node => node.textContent='Ｎｅｕ　ｔｒａｌ Fixture （ ２ ）'"
+            )
+            await card.locator("img.lazy-img").evaluate(
+                "node => node.alt='Ｎｅｕ　ｔｒａｌ\\tFixture ２'"
+            )
+            await recheck(adapter, page, **kwargs)
+
+        monkeypatch.setattr(EbookJapanAdapter, "_recheck_target_before_click", reformat_before_click)
     adapter, result = await _run_neutral_core_flow(
         browser_page, tmp_path, mode=mode, total_slots=total, max_pages=10
     )
@@ -673,6 +708,15 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
     if mode == "kan-volume-title":
         assert adapter._reader_title == "Neutral Fixture　２巻"
         assert adapter._reader_title_matches("Neutral Fixture (2)") is False
+    if mode == "kan-bonus-volume-title":
+        assert adapter._reader_title == "Neutral Fixture　２巻【特典付き】"
+        assert adapter._reader_title_matches("Neutral Fixture　２巻") is False
+        assert adapter._reader_title_matches("Neutral Fixture　２巻【別の特典】") is False
+    if mode == "joined-volume-title":
+        assert adapter._reader_title == "Neutral Fixture2"
+        assert adapter._reader_title_matches("Ｎｅｕ　ｔｒａｌ\tFixture ２") is True
+        assert adapter._reader_title_matches("Neutral Fixture(2)") is False
+        assert adapter._reader_title_matches("Neutral Fixture3") is False
     output = tmp_path / "catalog-isolated" / "run"
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert [page["sequence"] for page in manifest["pages"]] == list(range(1, total + 1))
@@ -969,6 +1013,13 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("bare-volume-unproven-wrong-title", 5, UnknownPageStateError),
         ("kan-volume-wrong-title", 5, UnknownPageStateError),
         ("kan-volume-unproven-wrong-title", 5, UnknownPageStateError),
+        ("kan-bonus-wrong-title", 5, UnknownPageStateError),
+        ("kan-bonus-missing-bonus-wrong-title", 5, UnknownPageStateError),
+        ("kan-bonus-different-bonus-wrong-title", 5, UnknownPageStateError),
+        ("kan-bonus-unproven-wrong-title", 5, UnknownPageStateError),
+        ("joined-volume-wrong-title", 5, UnknownPageStateError),
+        ("joined-volume-unproven-wrong-title", 5, UnknownPageStateError),
+        ("joined-volume-missing-cover-wrong-title", 5, UnknownPageStateError),
         ("half-spread", 5, UnknownPageStateError),
     ],
 )

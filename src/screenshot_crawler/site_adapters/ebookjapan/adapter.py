@@ -471,14 +471,19 @@ class EbookJapanAdapter(SiteAdapter):
             # entitlement. Wait through a transient client price/basket state;
             # never click until the visible card independently says owned.
             if snapshot["ownership"] == "owned" and snapshot["title"] is not None:
+                # Compare title formatting consistently, including the title
+                # inside the rights tuple; retain the original output metadata
+                # and every non-title ownership signal.
+                normalized_row = dict(row, title=normalize_title(row["title"]))
                 signature = (
                     payload.get("pageUrl"),
                     payload.get("accountAuthenticated"),
                     row.get("path"),
-                    row.get("title"),
-                    snapshot["title"],
-                    snapshot.get("subtitledTitle"),
-                    _rights_signature({"rows": [row]}),
+                    normalized_row["title"],
+                    normalize_title(snapshot["title"]),
+                    normalize_title(snapshot["subtitledTitle"])
+                    if isinstance(snapshot.get("subtitledTitle"), str) else None,
+                    _rights_signature({"rows": [normalized_row]}),
                 )
                 if signature == previous:
                     stable_reads += 1
@@ -581,11 +586,17 @@ class EbookJapanAdapter(SiteAdapter):
     ) -> None:
         snapshot = await self._owned_listing_snapshot(page)
         title = snapshot["title"]
+        alias = snapshot.get("subtitledTitle")
+        normalized_alias = normalize_title(alias) if isinstance(alias, str) else None
+        expected_alias = (
+            normalize_title(self._owned_subtitled_title)
+            if self._owned_subtitled_title is not None else None
+        )
         if (
             snapshot["ownership"] != "owned"
             or not isinstance(title, str)
             or normalize_title(title) != normalize_title(self._owned_title or "")
-            or snapshot.get("subtitledTitle") != self._owned_subtitled_title
+            or normalized_alias != expected_alias
         ):
             raise UnknownPageStateError(
                 "ebookjapan owned card changed immediately before Reader entry"

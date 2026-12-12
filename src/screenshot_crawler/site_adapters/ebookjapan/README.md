@@ -108,11 +108,27 @@ pre-click recheck. Discovery continues to use the visible listing caption.
 For a caption of the form `作品名（2）`, the same product link's unique cover
 can also prove a kan-volume title, bare-number title or subtitle. Its title must have the exact
 normalized work name and the same volume in the form `作品名 2` or
-`作品名 2 副題` or `作品名 2巻`, with whitespace separating the name and number. The full cover title
+`作品名 2 副題` or `作品名 2巻`. Plain bare-number and kan-volume forms may
+omit whitespace when the caption proves an unambiguous work name and volume.
+The full cover title
 must stabilize with the owned card, survive the pre-click recheck and match
 the complete normalized Reader title. This is not a general conversion from
 parentheses to bare digits: missing or inconsistent cover evidence is rejected.
 The Reader title is then pinned.
+
+The observed `作品名 N巻【特典付き】` cover title is also supported for that
+same parenthesized card caption. The exact `【特典付き】` suffix is set aside
+only while parsing the cover's work name and volume. Entry and the pinned
+Reader title must still match the full cover title, including the bonus marker.
+Different volumes, works, bonus text, missing bonus text or unproven covers
+cannot use this alias; other suffixes are not inferred.
+
+Title comparisons use NFKC and remove Unicode whitespace throughout, including
+spaces within the work name, full/half-width spaces, tabs and line breaks.
+Owned-card stabilization, the immediate pre-click alias check and the pinned
+Reader title use that same normalization; raw output metadata is preserved.
+Volume numbers, subtitle/bonus content, product paths and ownership signals
+retain their existing checks. Ambiguous joined numeric work names remain unsupported.
 
 Shared-CDP verification on 2026-12-09 confirmed the last form for
 『アネモネは熱を帯びる』9巻: caption `（9）`, same-card cover alt and Reader
