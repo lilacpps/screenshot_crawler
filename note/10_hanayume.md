@@ -1,3 +1,25 @@
+## 直近通常Batchの接続timeoutと自動復旧確認（2026-12-12）
+
+Batch `63da0eaf-1f2f-4cf3-a728-82ddf2c3aae1` のはなゆめ実行
+（20:22:44〜20:50:04 JST、metrics
+`20261212T202244768164+0900-hanayume-normal-fe9721c0a44144fd9a2f10e7606bcf9f.jsonl`）は
+60 started / 60 completed / 0 failed / 6270 skipped / retry 1。
+403・429・5xx・challenge・captchaはすべて0。直前12:42の通常Batchも60/60完了、retry 0。
+
+再試行対象は「コレットは死ぬことにした」第60話③、Item/Source 41395、episode
+`2881f2c420a65`。Run 40141は最初の `Page.goto(..., wait_until="commit")` の
+10秒timeoutで失敗し、診断URLは `about:blank`、capture未開始、保存数0。
+Work/Premiumのclick・checkout・消費確認もすべてfalseだった。
+初期接続のtimeoutという観測までで、サーバー/回線/ブラウザのどれが原因かは未特定。
+
+既存の上限1回のfresh Page/Adapter再試行により、Run 40142が同じ話を非消費directで
+10ページ取得し、20:49:07 JSTに `end` で完了した。Itemはcompleted、Artifact 29199はpresent。
+生成済みZIPをread-onlyで再監査し、CatalogのSHA-256・byte_size一致、ZIP CRC正常、
+10枚すべてのWebPデコード成功を確認した。初回失敗の履歴と診断は保持されている。
+未解決の候補失敗はなく、この調査でtimeout値・retry回数・実装・設定は変更していない。
+通常Catalog/Booksへの書き込み、再crawl、ガチャ、チケット利用は行っていない。
+今回はログ・Catalog・既存成果物の照合のみで、追加Unit/Integration/Research/Live/full suiteは実行対象外。
+
 ## Premium候補の会員無料化とnative応答（2026-12-12）
 
 06:01 JSTのgrant-only allは、キャンペーンを正常に閉じ、ガチャ後の残数を
