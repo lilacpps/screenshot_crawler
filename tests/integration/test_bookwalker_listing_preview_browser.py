@@ -44,8 +44,13 @@ def html(fault=None, layout='legacy'):
         card = 'article' if layout == 'current' else 'li'
         card_class = 't-c-tile-card' if layout == 'current' else 'm-tile'
         label = 'Other Label' if fault == 'conflicting_labels' and i == 1 else 'Synthetic Label'
+        sample = {
+            'sample2': '?sample=2', 'sample3': '?sample=3',
+            'sample_extra_query': '?sample=2&tracking=1',
+            'sample_fragment': '?sample=2#reader',
+        }.get(fault, '?sample=1')
         cards.append(f'<{card} class="{card_class}"{hidden}><h3>Synthetic {i}</h3><a href="{link}">cover</a>'
-            f'<a href="{link}">title</a><a href="https://bookwalker.jp/de{identity}/?sample=1">trial</a>{second}'
+            f'<a href="{link}">title</a><a href="https://bookwalker.jp/de{identity}/{sample}">trial</a>{second}'
             f'<p class="t-c-tile-card__info --label">{label}</p></{card}>')
     count = '1～4件目/全5件' if fault == 'partial' else '1～4件目/全4件'
     footer = '1～4件目/全6件' if fault == 'counts' else count
@@ -113,7 +118,9 @@ def upstream(monkeypatch, request):
     thread.join()
 
 
-async def test_preview_deduplicates_links_only_inside_each_card_without_product_or_store_io(browser_page, upstream, tmp_path):
+@pytest.mark.parametrize('sample', [1, 2])
+async def test_preview_deduplicates_links_only_inside_each_card_without_product_or_store_io(browser_page, upstream, tmp_path, sample):
+    upstream['fault'] = 'sample2' if sample == 2 else None
     before = tuple(tmp_path.iterdir())
     preview = await ListingPreviewService(registry()).preview_complete_listing(browser_page, target())
     assert preview.ready and preview.listing_identity == 'bookwalker-series:900'
@@ -126,7 +133,9 @@ async def test_preview_deduplicates_links_only_inside_each_card_without_product_
     assert upstream['calls'] == [('GET', URL)]
 
 
-async def test_frontmatter_public_reference_reads_only_series_and_selected_product(browser_page, upstream):
+@pytest.mark.parametrize('sample', [1, 2])
+async def test_frontmatter_public_reference_reads_only_series_and_selected_product(browser_page, upstream, sample):
+    upstream['fault'] = 'sample2' if sample == 2 else None
     adapter = bw.BookWalkerDiscoveryAdapter()
     preview, products, title = await adapter.preview_frontmatter_series(browser_page, target())
     assert preview.ready and title == 'Synthetic'
@@ -149,6 +158,7 @@ async def test_series_title_preserves_parentheses_without_matching_label_proof(b
 
 
 @pytest.mark.parametrize('fault', ['duplicate', 'two_ids', 'hidden', 'query', 'fragment', 'credentials', 'port',
+    'sample3', 'sample_extra_query', 'sample_fragment',
     'partial', 'counts', 'no_count', 'one_count', 'sort', 'no_sort', 'pagination', 'canonical', 'redirect', 'http'])
 async def test_partial_ambiguous_or_unsafe_series_is_blocked_before_writes(browser_page, upstream, tmp_path, fault):
     upstream['fault'] = fault

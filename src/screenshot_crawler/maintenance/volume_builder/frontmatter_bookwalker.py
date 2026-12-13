@@ -24,7 +24,10 @@ from screenshot_crawler.core.runner import CrawlerRunner
 from screenshot_crawler.core.state import PageState
 from screenshot_crawler.runtime_settings import load_runtime_settings
 from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerStrictEntryError
-from screenshot_crawler.site_adapters.bookwalker.frontmatter import BookWalkerFrontmatterAdapter
+from screenshot_crawler.site_adapters.bookwalker.frontmatter import (
+    BookWalkerFrontmatterAdapter,
+    trial_redirect_content_id,
+)
 
 from .frontmatter import (
     DEFAULT_MATERIAL_PAGES,
@@ -112,8 +115,9 @@ async def _capture(url, directory, count, runtime, check, progress):
                 # Access stops remain mandatory for this isolated preparation.
             )
             runner = _PrefixRunner(config, count, check, progress)
+            adapter = BookWalkerFrontmatterAdapter()
             try:
-                result = await _run_checked(runner, page, BookWalkerFrontmatterAdapter(), check)
+                result = await _run_checked(runner, page, adapter, check)
             except _PrefixComplete:
                 reason = "limit_reached"
             else:
@@ -125,6 +129,13 @@ async def _capture(url, directory, count, runtime, check, progress):
             files = tuple(checked_path(directory / entry["file"]) for entry in entries)
             if not files or any(path.parent != directory for path in files):
                 raise FinalizationError("試し読みの先頭画像を確認できませんでした")
+            proof = getattr(adapter, 'trial_redirect', None)
+            if proof is not None:
+                if trial_redirect_content_id(proof, url) is None:
+                    raise FinalizationError("試し読みの公式転送を検証できませんでした")
+                (directory / 'entry-provenance.json').write_text(
+                    json.dumps(proof, ensure_ascii=False), encoding='utf-8',
+                )
             return files, reason
         finally:
             await session.close_page(page)
@@ -154,8 +165,12 @@ async def prepare_bookwalker_volume(
                       "product_id": mapping["product_id"], "capture_policy": SOURCE_NATIVE_CAPTURE_POLICY}
         previous = load_material(root, plan.inventory.work.work_key, volume, allow_stale=True,
                                  expected_volume_start_source_id=starts[volume])
+        previous_source = dict(previous.get('source') or {}) if previous else {}
+        previous_redirect = previous_source.pop('trial_redirect', None)
         if (not replace and previous and not previous.get("stale")
-                and previous.get("source") == provenance
+                and previous_source == provenance
+                and (previous_redirect is None
+                     or trial_redirect_content_id(previous_redirect, mapping['url']) is not None)
                 and previous.get("requested_count") == count):
             material_page_paths(root, plan.inventory.work.work_key, volume, check)
             return {**previous, "skipped": True}
@@ -167,6 +182,12 @@ async def prepare_bookwalker_volume(
                 _capture(mapping["url"], directory, count, runtime, check, progress),
                 timeout=180 + count * 60,
             )
+            entry_file = directory / 'entry-provenance.json'
+            if entry_file.is_file():
+                redirect = json.loads(entry_file.read_text(encoding='utf-8'))
+                if trial_redirect_content_id(redirect, mapping['url']) is None:
+                    raise FinalizationError("試し読み素材の公式転送を検証できませんでした")
+                provenance['trial_redirect'] = redirect
             check()
             current = fresh_plan() if fresh_plan is not None else plan
             if current.draft != plan.draft or current.inventory.layout_revision != plan.inventory.layout_revision:

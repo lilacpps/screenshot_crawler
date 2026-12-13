@@ -9,15 +9,13 @@ from threading import Event
 from zipfile import BadZipFile
 
 from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Slot
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QGraphicsScene,
-    QGraphicsView,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -58,6 +56,8 @@ from screenshot_crawler.maintenance.volume_builder.inventory import (
     FinalizationStale,
 )
 
+from .frontmatter_comparison import _ImagePreviewDialog, comparison_input
+
 
 def _preview_png(image, size):
     with image:
@@ -72,57 +72,6 @@ def _pixmap(data):
     if data:
         pixmap.loadFromData(data)
     return pixmap
-
-
-class _ImagePreviewDialog(QDialog):
-    """Keep original pixels and zoom the view without resizing the source."""
-
-    def __init__(self, owner, number, images):
-        super().__init__(owner)
-        self.setWindowTitle(f"第{number}巻の画像拡大・比較")
-        self.resize(1280, 850)
-        layout = QVBoxLayout(self)
-        controls = QHBoxLayout()
-        layout.addLayout(controls)
-        for text, action in (("拡大 ＋", lambda: self._zoom(1.25)),
-                             ("縮小 −", lambda: self._zoom(0.8)),
-                             ("原寸 100%", self._original), ("全体表示", self._fit)):
-            button = QPushButton(text)
-            button.clicked.connect(action)
-            controls.addWidget(button)
-        controls.addWidget(QLabel("画像をドラッグして移動できます"))
-        controls.addStretch()
-        panes = QHBoxLayout()
-        layout.addLayout(panes, 1)
-        self.views = []
-        for title, data in zip(("選択した巻頭素材", "本編の照合ページ"), images):
-            column = QVBoxLayout()
-            column.addWidget(QLabel(title))
-            scene = QGraphicsScene(self)
-            scene.addPixmap(_pixmap(data))
-            view = QGraphicsView(scene)
-            view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-            view.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            column.addWidget(view, 1)
-            panes.addLayout(column, 1)
-            self.views.append(view)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        QTimer.singleShot(0, self._fit)
-
-    def _zoom(self, factor):
-        if all(0.05 <= view.transform().m11() * factor <= 8 for view in self.views):
-            for view in self.views:
-                view.scale(factor, factor)
-
-    def _original(self):
-        for view in self.views:
-            view.resetTransform()
-
-    def _fit(self):
-        for view in self.views:
-            view.fitInView(view.scene().itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
 
 class FrontmatterDialog(QDialog):
@@ -170,7 +119,7 @@ class FrontmatterDialog(QDialog):
         self.filter.currentIndexChanged.connect(self._render)
         review_actions.addWidget(self.filter)
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["実巻・紐付け", "状態・照合結果", "巻頭素材（挿入する最後の画像をクリック）"])
+        self.table.setHorizontalHeaderLabels(["実巻・紐付け", "状態・照合結果", "巻頭素材（保存ZIPの1枚目と同じ画像をクリック）"])
         self.table.setColumnWidth(0, 170)
         self.table.setColumnWidth(1, 300)
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -270,7 +219,7 @@ class FrontmatterDialog(QDialog):
             "巻を選び「BOOK☆WALKERから準備…」を押してください。未紐付けの場合は公開巻の選択から始めます。"
             f"試し読みの先頭から既定{DEFAULT_MATERIAL_PAGES}枚（最大20枚）準備します。"
             if self.prepare_bookwalker else
-            "自動照合した追加候補を確認し、ずれた巻だけ画像または0枚で修正して「全巻を一括確定」を押してください。"
+            "青枠は先頭3枚の連続一致、橙の点線は照合NGの参考位置です。保存ZIPの1枚目と同じ素材を指定し、追加範囲を確認して確定してください。"
         )
 
     def _render(self):
@@ -283,10 +232,13 @@ class FrontmatterDialog(QDialog):
         self.table.setRowCount(0)
         self.table.setRowCount(len(self.visible))
         for index, row in enumerate(self.visible):
-            self.table.setRowHeight(index, 120)
+            self.table.setRowHeight(index, 168)
             label = row.mapping and (row.mapping.get("title") or row.mapping.get("source_label"))
             self.table.setItem(index, 0, QTableWidgetItem(f"第{row.number}巻\n{label or '—'}"))
-            self.table.setItem(index, 1, QTableWidgetItem(self._description(row)))
+            description = self._description(row)
+            item = QTableWidgetItem(description)
+            item.setToolTip(description)
+            self.table.setItem(index, 1, item)
             if selected is not None and selected.number == row.number:
                 self.table.selectRow(index)
         if self.table.currentRow() < 0 and self.visible:
@@ -333,16 +285,21 @@ class FrontmatterDialog(QDialog):
             parts.append("入力変更により承認失効")
         if row.suggestion is not None:
             match = row.suggestion
-            confidence = {"high": "高確信度", "review": "要確認", "unknown": "判定不能"}[match.status]
-            parts.append(f"{confidence} {match.reason}")
+            parts.append(match.reason)
             if match.material_page is not None:
                 if match.count is not None:
                     parts.append(f"追加候補 {match.count} 枚")
-                parts.append(f"素材 {match.material_page} ↔ 本編 {match.body_page} ／距離 {match.distance} ／連続 {match.sequence}")
+                label = '連続一致の開始' if match.status == 'high' else '参考位置'
+                parts.append(f"{label}：素材 {match.material_page} ↔ 本編 {match.body_page} ／先頭から連続 {match.sequence}/3")
                 if match.body_page and match.body_page > 1:
-                    parts.append(f"位置の差 {match.material_page - match.body_page} 枚")
+                    parts.append("途中ページの一致では追加範囲を自動指定しません")
                 if match.runner_up is not None and match.runner_up < 256:
                     parts.append(f"次点距離 {match.runner_up}")
+            for evidence in match.matches:
+                if evidence.material_page is not None:
+                    method = '中央' if evidence.method == 'center' else '全体/余白除去'
+                    parts.append(f"本編{evidence.body_page} → 素材{evidence.material_page} 距離{evidence.distance}"
+                                 f" / 次点{evidence.runner_up if evidence.runner_up is not None else 'なし'} ({method})")
         if row.confirmed is not None:
             parts.append(f"確定 {row.confirmed} 枚")
         choice = self.choices.get(row.number)
@@ -428,13 +385,22 @@ class FrontmatterDialog(QDialog):
             data = self.thumbnail_cache.get((row.number, row.material["generation"], index - 1))
             if data:
                 button.setIcon(QIcon(_pixmap(data)))
-            anchor = row.suggestion and row.suggestion.material_page == index
-            if anchor:
-                button.setStyleSheet("QToolButton { border: 2px solid #cc8f24; }")
-                button.setToolTip("照合の一致アンカー")
-            elif index <= chosen:
-                button.setStyleSheet("QToolButton { border: 2px solid #3f9b7b; }")
-            button.clicked.connect(lambda _, number=row.number, page=index: self._choose(number, page))
+            match = row.suggestion
+            references = [item for item in match.matches if item.material_page == index and item.within_limit] if match else []
+            strong = bool(match and match.status == 'high')
+            labels = [str(index)]
+            if index <= chosen:
+                labels.append('追加')
+            if references:
+                labels.append('本編' + '/'.join(str(item.body_page) for item in references)
+                              + (' 一致' if strong else ' 参考'))
+            button.setText('\n'.join(labels))
+            border = '2px solid #2677bb' if strong and references else (
+                '2px dashed #cc8f24' if references else '2px solid #3f9b7b' if index <= chosen else '1px solid #999')
+            button.setStyleSheet(f'QToolButton {{ border: {border}; background: {"#e1f2e9" if index <= chosen else "#ffffff"}; color: #202020; }}')
+            button.setToolTip('この素材を保存ZIPの1枚目として指定します。追加するのはこの1枚前までです。'
+                              + ('\n照合NGの参考位置です。先頭ページかを必ず比較してください。' if references and not strong else ''))
+            button.clicked.connect(lambda _, number=row.number, page=index: self._choose(number, page - 1))
             layout.addWidget(button)
         layout.addStretch()
         scroll.setWidget(strip)
@@ -448,7 +414,7 @@ class FrontmatterDialog(QDialog):
         if self.worker is not None:
             return
         self.choices[number] = page
-        self.anchor[number] = page
+        self.anchor[number] = page + 1
         index = next(i for i, row in enumerate(self.visible) if row.number == number)
         self.table.selectRow(index)
         self.table.item(index, 1).setText(self._description(self.visible[index]))
@@ -465,24 +431,15 @@ class FrontmatterDialog(QDialog):
         row = self._selected()
         if row is None or not row.pages or self.worker is not None:
             return
-        anchor = row.suggestion
-        index = self.anchor.get(row.number) or (anchor.material_page if anchor else None) or 1
+        count = self._count(row)
         def load(check, _progress):
-            def full_preview(image):
-                return _preview_png(image, image.size)
+            return comparison_input(row, count, check)
 
-            images = [full_preview(decode_material_page(row.pages[index - 1]))]
-            check()
-            if row.body:
-                body_index = (anchor.body_page if anchor else None) or 1
-                images.append(full_preview(row.body[body_index - 1].preview()))
-            check()
-            return images
-
-        def show(images):
-            dialog = _ImagePreviewDialog(self, row.number, images)
+        def show(prepared):
+            dialog = _ImagePreviewDialog(self, row, count, prepared)
             self.status.setText("巻頭素材と本編の比較画像を表示しています。")
-            dialog.exec()
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self._choose(row.number, dialog.accepted_count)
 
         self._start(load, show, "比較画像を読込中…")
 

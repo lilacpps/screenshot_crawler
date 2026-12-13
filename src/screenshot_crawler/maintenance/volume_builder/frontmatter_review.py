@@ -25,6 +25,7 @@ from .frontmatter_matching import (
     CENTRAL_DISTANCE,
     MIN_CANDIDATE_GAP,
     PRIMARY_DISTANCE,
+    PageMatch,
     Suggestion,
     compare,
     describe,
@@ -130,8 +131,10 @@ def _saved_suggestion(previous, token, page_count, body_count):
     if previous.get("suggestion_input") != token or previous.get("algorithm") != _ALGORITHM:
         return None
     try:
-        value = Suggestion(**previous["suggestion"])
-    except (KeyError, TypeError):
+        data = dict(previous["suggestion"])
+        data['matches'] = tuple(PageMatch(**match) for match in data.get('matches', ()))
+        value = Suggestion(**data)
+    except (KeyError, TypeError, ValueError):
         return None
     if (value.status not in {"high", "review", "unknown"} or not isinstance(value.reason, str)
             or type(value.sequence) is not int or not 0 <= value.sequence <= body_count):
@@ -142,8 +145,30 @@ def _saved_suggestion(previous, token, page_count, body_count):
             return None
     if value.material_page == 0 or value.body_page == 0:
         return None
+    if len(value.matches) != body_count:
+        return None
+    for index, match in enumerate(value.matches, 1):
+        if (type(match.body_page) is not int or match.body_page != index
+                or type(match.qualified) is not bool or not isinstance(match.method, str)
+                or match.method not in {'page', 'center'}):
+            return None
+        for number, maximum in ((match.material_page, page_count), (match.distance, 255),
+                                (match.runner_up, 255)):
+            if number is not None and (type(number) is not int or not 0 <= number <= maximum):
+                return None
+        if match.material_page == 0:
+            return None
+        if match.qualified and (match.material_page is None or match.distance is None
+                               or match.distance > (CENTRAL_DISTANCE if match.method == 'center' else PRIMARY_DISTANCE)
+                               or match.runner_up is not None and match.runner_up - match.distance < MIN_CANDIDATE_GAP):
+            return None
     if value.status == "high" and (value.body_page != 1 or value.material_page is None
-                                   or value.count != value.material_page - 1 or value.sequence < 2):
+                                   or value.count != value.material_page - 1 or value.sequence != 3
+                                   or len(value.matches) != 3
+                                   or any(not match.qualified or match.material_page != value.material_page + index
+                                          for index, match in enumerate(value.matches))):
+        return None
+    if value.status != 'high' and value.count is not None:
         return None
     return value
 

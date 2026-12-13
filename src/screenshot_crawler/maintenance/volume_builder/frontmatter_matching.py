@@ -9,9 +9,9 @@ from statistics import median
 
 from PIL import Image, ImageChops, ImageOps, ImageStat
 
-ALGORITHM_VERSION = "phash256-v1"
-PRIMARY_DISTANCE = 24
-CENTRAL_DISTANCE = 22
+ALGORITHM_VERSION = "phash255-nearest-sequence-v2"
+PRIMARY_DISTANCE = 72
+CENTRAL_DISTANCE = 72
 MIN_CANDIDATE_GAP = 12
 _SIZE = 32
 _COS = tuple(
@@ -28,6 +28,21 @@ class Signature:
 
 
 @dataclass(frozen=True, slots=True)
+class PageMatch:
+    body_page: int
+    material_page: int | None
+    distance: int | None
+    runner_up: int | None
+    method: str
+    qualified: bool
+
+    @property
+    def within_limit(self) -> bool:
+        limit = CENTRAL_DISTANCE if self.method == 'center' else PRIMARY_DISTANCE
+        return self.distance is not None and self.distance <= limit
+
+
+@dataclass(frozen=True, slots=True)
 class Suggestion:
     status: str
     count: int | None
@@ -37,6 +52,7 @@ class Suggestion:
     runner_up: int | None
     sequence: int
     reason: str
+    matches: tuple[PageMatch, ...] = ()
 
 
 def _hash(gray: Image.Image) -> int:
@@ -82,40 +98,46 @@ def _distances(first: Signature | None, second: Signature | None) -> tuple[int, 
     return primary, central
 
 
-def _ranked(distances: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
-    return sorted((0, primary, index) if primary <= PRIMARY_DISTANCE else (1, center, index)
-                  for index, (primary, center) in enumerate(distances)
-                  if primary <= PRIMARY_DISTANCE or center <= CENTRAL_DISTANCE)
+def _nearest(distances: list[tuple[int, int]], body_page: int) -> PageMatch:
+    ranked = sorted((primary, index, 'page') if primary <= center else (center, index, 'center')
+                    for index, (primary, center) in enumerate(distances)
+                    if min(primary, center) < 256)
+    if not ranked:
+        return PageMatch(body_page, None, None, None, 'page', False)
+    score, index, method = ranked[0]
+    runner_up = ranked[1][0] if len(ranked) > 1 else None
+    limit = CENTRAL_DISTANCE if method == 'center' else PRIMARY_DISTANCE
+    qualified = score <= limit and (runner_up is None or runner_up - score >= MIN_CANDIDATE_GAP)
+    return PageMatch(body_page, index + 1, score, runner_up, method, qualified)
 
 
 def compare(material: list[Signature | None], body: list[Signature | None]) -> Suggestion:
     distances = [[_distances(page, anchor) for page in material] for anchor in body[:3]]
-    ranked = _ranked(distances[0]) if distances else []
-    if not ranked:
-        for offset, row in enumerate(distances[1:], 2):
-            later = _ranked(row)
-            if later:
-                _, score, index = later[0]
-                return Suggestion("review", None, index + 1, offset, score, None, 1,
-                                  "本編途中だけが一致しました。境界を確認してください")
-        return Suggestion("unknown", None, None, None, None, None, 0,
-                          "先頭に一致する画像がありません。素材不足・版違い・白紙を確認してください")
-
-    tier, score, index = ranked[0]
-    runner_up = min((primary if tier == 0 else center for other, (primary, center)
-                     in enumerate(distances[0]) if other != index), default=256)
-    sequence = 1
-    for offset in range(1, min(len(distances), len(material) - index)):
-        if distances[offset][index + offset][0] > PRIMARY_DISTANCE:
-            break
-        sequence += 1
-    if len(ranked) > 1 or runner_up - score < MIN_CANDIDATE_GAP:
-        reason = "先頭ページの候補が競合しています"
-    elif tier == 1:
-        reason = "中央領域だけが一致しました"
-    elif sequence < 2 or sequence < len(distances):
-        reason = "後続との一致を確認できません。素材不足またはページ差が考えられます"
+    matches = tuple(_nearest(row, index + 1) for index, row in enumerate(distances))
+    first = matches[0] if matches else None
+    sequence = 0
+    if first is not None and first.material_page is not None:
+        for offset, match in enumerate(matches):
+            if not match.qualified or match.material_page != first.material_page + offset:
+                break
+            sequence += 1
+    if sequence == 3:
+        return Suggestion('high', first.material_page - 1, first.material_page, 1,
+                          first.distance, first.runner_up, sequence,
+                          '照合OK：本編1〜3枚目の一意な最良候補が素材内で3枚連続しています', matches)
+    if len(matches) < 3:
+        reason = '照合NG：本編の比較画像が3枚揃っていません'
+    elif any(match.material_page is None for match in matches):
+        reason = '照合NG：白紙・単調な画像・素材不足により3枚の最良候補を確認できません'
+    elif any(not match.qualified for match in matches):
+        reason = '照合NG：距離上限超過、または最良候補と次点の差が12未満です'
     else:
-        return Suggestion("high", index, index + 1, 1, score, runner_up, sequence,
-                          "本編先頭から連続して一致しました")
-    return Suggestion("review", index, index + 1, 1, score, runner_up, sequence, reason)
+        reason = '照合NG：本編1〜3枚目それぞれの最良候補が素材内で連続していません'
+    hints = [match for match in matches if match.within_limit]
+    anchor = hints[0] if hints else None
+    if anchor is not None and anchor.body_page > 1:
+        reason += f'。本編{anchor.body_page}枚目の途中一致は参考情報です（先頭未確認）'
+    return Suggestion('review' if anchor else 'unknown', None,
+                      anchor.material_page if anchor else None, anchor.body_page if anchor else None,
+                      anchor.distance if anchor else None, anchor.runner_up if anchor else None,
+                      sequence, reason, matches)

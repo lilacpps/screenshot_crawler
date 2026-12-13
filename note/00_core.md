@@ -183,8 +183,23 @@ Full suiteとResearch/Probeは未実行（巻照合parserと末尾選択に限�
 locatorだけの変更は内容・同一性・巻順・除外の再照合を通ったときに既存完成品を利用できる。
 `MappingDraft.output_naming`に公開作品名・著者・通常巻数・完結チェックとURL/digestを保存できる。
 公開巻の数値番号が不明・欠番・重複の場合は、保存済みの手動BOOK☆WALKER商品対応を使える。
-同じ最新のシリーズURL/digest、各巻の開始話binding、通常商品全件の一意な網羅、1から連続する実巻を必須とし、
+同じ最新のシリーズURL/digest、各巻の開始話binding、通常商品全件（下記の無料重複を除く）の一意な網羅、1から連続する実巻を必須とし、
 著者の読取後も対応を再検証する。上下巻の文字や掲載順は自動採番しない。素材の取得は不要。
+未選択の商品に実確認済みの`【期間限定無料】`が一つだけあり、その表記だけを除いて空白正規化した
+タイトルが確定済み通常版1商品と完全一致する場合は、その無料版を巻数の重複から除外する。
+`output_naming.py`が全実巻の有効な対応と残り全商品の網羅を検証し、無料版混在時は保存済み対応を必須にする。
+他の版表記は消さず、別版・未対応通常巻・7.5巻・通常版がない無料商品・旧一覧・対応不足を無視しない。
+BookWalkerのpure helper`bookwalker_temporary_free_counterpart_title()`だけで既知表記を扱い、
+Discoveryのspecial/access分類やCatalogの同一性は変えない。著者取得後も同じ判定を再実行する。
+2026-12-13に通常サービスでseries218542の公開一覧と通常1巻の著者を読み、保存済み25巻の対応から
+`2.5次元の誘惑_橋本悠_全25巻(完結)`を取得できた。記録は`.tmp/free-edition-folder-name.json`。
+reader・素材取得・巻設定の保存・完成品の再生成は実行していない。
+今回の変更は`volume_builder/output_naming.py`、BookWalkerの`discovery.py`と
+`test_finalized_output_lifecycle.py`。SPEC/ARCHITECTURE/GUI_README/DECISIONS、BookWalker READMEと
+Core/BookWalker noteを同期した。対象24件と、完成品lifecycle・全巻対応・巻統合・BookWalker Discoveryの
+Unit/Qt回帰282件がpass（重複あり）、skip 0。変更PythonのRuffとdiff checkもpass。
+複数無料版、別作品・別版、無料版のみ選択、通常巻不足、7.5巻、旧digest、著者読取中の対応変更を検証した。
+追加のChromium Integration・Research/Probe・full suiteは未実行（公開DOM・reader・Core/Schemaは変更なし）。
 不完全・旧一覧・別シリーズ・読取中に変わった対応は使わず、全巻表で手動指定する案内を表示する。
 GUIはフォルダー名が未設定で、有効な保存済み商品対応または登録済みBOOK☆WALKERシリーズが
 一意なら、初回読込・設定保存・商品対応画面終了時に既存公開一覧・先頭通常巻の著者読取で
@@ -294,15 +309,46 @@ Catalog namespaceのjournalで復旧可。明示復元は退避時の有効な�
 単ページ、SHA-256を確認して世代を公開する。準備の既定13枚は巻別に1〜20枚へ変更可。
 同じ素材は再利用し、先頭画像の変更は利用者が再準備を指定する。現行素材の明示削除で承認は失効する。
 
-本編先頭最大3枚と素材を比較し、256ビットpHashの全体・余白トリム・中央距離、候補差と
-連続一致で提案する。0枚を含めて確定はGUIで明示する。開始話、素材、版や承認の変更を
+本編先頭3枚それぞれを素材全件と比較し、255ビットpHashの全体・余白トリム・中央距離の
+最小値で独立に順位を付ける。`phash255-nearest-sequence-v2`は各距離72以下、次点差12以上、
+3枚の最良候補が同じ開始位置から1枚ずつ連続する場合だけ追加枚数を提案する。
+3枚不足・白紙・競合・非連続・上限超過は照合NGで追加枚数はNone。途中だけの一致は参考に留める。
+`PageMatch`に各本編画像の最良位置・距離・次点・使用領域・条件通過を保存し、読込時も検証する。
+旧v1候補は再利用せず、入力snapshotが同じ明示承認は保持する。0枚を含めて確定はGUIで明示する。
+開始話、素材、版や承認の変更を
 巻単位で検知する。補完画面の起動時・素材準備後は全巻を自動照合する。追加候補を確認し、
 ずれた巻だけ修正して「全巻を一括確定」で保存する。全巻はフィルタ非表示の巻も含み、
 手動指定（0枚を含む）→保存済みの有効な確定→自動候補の順に採用する。
 候補なしや素材に問題のある正数指定は明示する。要確認候補も最後の確認画面で明示承認できる。
 全巻の再検証完了後に一度だけ承認JSONを書き込む。
-比較画像はWorkerで原寸PNGを読み込み、`QGraphicsView`で拡大・縮小・原寸・全体表示・ドラッグ移動する。
+一覧は3連続一致の3枚を青、照合NGの上限以内の参考位置を橙の点線、追加範囲を緑の背景と文字で表示する。
+保存ZIPの1枚目に相当する素材をクリックすると、その直前までを追加範囲にする。
+`gui/frontmatter_comparison.py`は素材順・保存ZIP先頭3枚を上下に表示し、対応番号と取り込み境界、
+完成品の「素材1〜N枚目 → 保存ZIP1枚目〜最後」を常時表示する。
+画像クリックは表示対象だけを変更し、「この素材を保存ZIPの1枚目として指定」でNを計算する。
+途中ページ表示中の先頭指定は禁止し、「手動：この素材まで追加」と0枚指定は残す。
+「この追加範囲を使う」で親画面に戻し、永続保存は既存の選択巻/全巻の明示承認で行う。
+原寸2枚だけをWorkerで遅延読込し、古い結果は採用しない。閉じる際はcancelを確認してから閉じる。
+`QGraphicsView`で拡大・縮小・原寸・全体表示・同期ドラッグ移動・簡易重ね合わせを提供する。
+順序一覧を畳むと比較画像を広く表示でき、最大化も可能。画像の順序と差分は原データを変更しない。
 行サムネイルは従来どおり可視範囲だけを48×64へ縮小する。
+2026-12-13にローカル「2.5次元の誘惑」25巻を読み取り比較した。上限48では4巻だけが候補となったが、
+3枚の最良位置は全25巻で連続し、最大距離68・最小次点差38だったため、上限72を採用した。
+72で全25巻が3連続候補となり、第1巻4枚・第2〜25巻6枚の追加候補を確認した。
+これは1作品の候補の整合確認であり、全サイトの判定精度や全巻の手動承認を保証するものではない。
+証拠は`.tmp/frontmatter48-audit.json`・`.tmp/frontmatter72-audit.json`。元画像・巻設定・承認は変更していない。
+合成画像の拡大画面を`.tmp/frontmatter-comparison-preview.png`で確認した（Meiryoを診断時だけ指定）。
+この閾値は巻頭境界の照合専用で、BookWalkerの元画像/JPEG採用の全画素検証やnative provenanceは変更しない。
+検証は`test_frontmatter_matching.py`・`test_frontmatter.py`・`test_frontmatter_mapping.py`・
+`test_volume_builder.py`・`test_finalized_output_lifecycle.py`・Chromiumの
+`test_bookwalker_frontmatter_browser.py`で295 passed、skip 0（再実行も同数pass）。
+最終の枠表示・境界・0枚・連続クリック時の最新結果・途中ページでの指定禁止・同期・重ね合わせ・
+順序一覧の折り畳みを含むQt/照合29件も再検証してpass（上記と重複）。変更PythonのRuffとdiff checkはpass。
+本変更のproductionは`gui/{frontmatter,frontmatter_comparison}.py`と
+`maintenance/volume_builder/{frontmatter_matching,frontmatter_review}.py`。対応テストは
+`tests/unit/{test_frontmatter_matching,test_volume_builder}.py`、SPEC/ARCHITECTURE/GUI_README/DECISIONSも同期した。
+Full suite・既存Research/Probe・実サイトでの追加取得は未実行。照合・ローカルGUI/候補保存と
+完成品の影響範囲を検証しており、Core Runner・Catalog schema・サイトのreader/captureは変更していない。
 CLIは `work frontmatter map/prepare/detect/status/cleanup`（ローカル素材）。GUIは終了処理の
 「巻統合・完成品生成」に「BOOK☆WALKERから巻頭素材を準備…」を持ち、全巻の対応・一括準備画面を開く。
 `gui/bookwalker_frontmatter.py` は全話統合巻と開始話、商品候補、対応状態、巻別枚数、結果を表示する。
@@ -334,6 +380,16 @@ Workの未登録・不一致や公開著者未取得は保存確認で警告表�
 同じ補完画面の「BOOK☆WALKERから準備…」で単巻準備も利用できる。
 未紐付けの話統合巻でも準備ボタンは有効とし、公開巻の選択・版確認と紐付けの保存後に
 同じ巻の素材準備へ進む。公開巻の選択を取り消した場合は取得しない。
+巻頭素材だけが、選択商品の`trial_reading`・同一UUID・正規`?sample=1`から始まる公式の
+2段302転送を検証して、期間限定無料版の実ビューアーCIDへ結び付けられる。
+主frame GETの連鎖・既知API/path・元商品へのbackUrl・同一の転送先CID・最終200を要求する。
+通常crawlのCID完全一致は保持し、転送後のnative capture/巻き戻しは実CIDに固定する。
+素材の`source.trial_redirect`に出所を保存し、再利用でも商品bindingを再検証する。
+2026-12-13「2.5次元の誘惑 1」で不一致停止を再現し、修正後は隔離出力で先頭13枚の
+844×1200 original JPEG・native全画素一致を確認した。詳細は`01_bookwalker.md`。
+通常サービスによる第1巻の素材準備・管理世代への13枚保存も完了した。
+商品対応と第2〜25巻の24素材世代は保持した。関連317ケース（Unit/Qt/Chromium）pass、skip 0、
+変更PythonのRuff/diff pass。Full suiteと既存Research/Probeテスト群は対象範囲に基づき未実行。
 処理中・選択なし・既存巻ZIPのコピー行では無効とし、tooltipに理由を示す。
 終了処理側の起動ボタンも、巻設定未保存・再読込必要・処理中等の無効理由をtooltipに表示する。
 `DEFAULT_MATERIAL_PAGES=13`をGUI単巻/全巻、CLI manifest省略時、素材サービスで共用する。
@@ -817,7 +873,15 @@ fixed episode metadata GETs to agree on Work/native ID/index and list membership
 the stored URL/key/work_key are retained. Present seeds make no API request.
 BookWalker supports only a single page with two matching native total/range
 counts, latest-release sort, canonical unique visible product cards and stable
-DOM order. Same-card image/title links collapse; trial links are never opened.
+DOM order. Same-card image/title links collapse; exact `?sample=1` trial and
+`?sample=2` free-reader controls are ignored and never opened. Each card must
+still identify a canonical product; other query/fragment links remain blocked.
+Temporary-free editions remain separate candidates for manual volume mapping.
+The 2026-12-13 live series218542 reference read passed with 26 products including
+one temporary-free edition. No mapping, material or operational data was written;
+239 related Unit/Chromium/Qt cases passed with no skips. Changed-file Ruff and
+diff checks passed; full suite and material-capture live verification were not
+run for this listing-only change. Details and limits are in `01_bookwalker.md`.
 Its site-local one-shot Page/target/30s/digest cache replays product identities;
 all selected static product metadata is validated by the existing account/control
 parser before any record yield. Unknown access fails closed; normal Discovery

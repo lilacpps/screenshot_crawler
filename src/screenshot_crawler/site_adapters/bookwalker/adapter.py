@@ -6123,6 +6123,9 @@ class BookWalkerAdapter(SiteAdapter):
             and actual.casefold() == expected.casefold()
         )
 
+    def _entry_content_ids_match(self, actual: object, expected: object) -> bool:
+        return self._content_ids_match(actual, expected)
+
     @staticmethod
     def parse_page_counter(text: str) -> tuple[int | None, str | None]:
         normalized = " ".join(text.split())
@@ -7207,7 +7210,7 @@ class BookWalkerAdapter(SiteAdapter):
         if (
             self._initial_content_id is not None
             and viewer_content_id is not None
-            and viewer_content_id.casefold() != self._initial_content_id.casefold()
+            and not self._entry_content_ids_match(viewer_content_id, self._initial_content_id)
         ):
             raise self._strict_entry_error(
                 expected_kind=expected_kind,
@@ -7357,7 +7360,7 @@ class BookWalkerAdapter(SiteAdapter):
             else:
                 await self._open_strict_reader_from_product(page)
             opened_content_id = self.content_id_from_url(page.url)
-            if not self._content_ids_match(opened_content_id, authorized_content_id):
+            if not self._entry_content_ids_match(opened_content_id, authorized_content_id):
                 raise UnknownPageStateError(
                     "BookWalker reader opened with a different content identity"
                 )

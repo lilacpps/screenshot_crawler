@@ -2009,6 +2009,10 @@ access controlを観測する。ただし**reader自体は開かない**。ま�
 timerをDiscoveryで開始してはいけない。
 
 BookWalker Discoveryはshared Crawler Chrome上のログイン済みsessionを前提とする。
+GUIの完全一覧preview／巻頭素材の公開巻参照では、正規商品リンクと同じカードにある
+`?sample=1`（試し読み）と`?sample=2`（無料で読む）を商品リンクから除外し、開かない。
+商品リンクの正規形必須、未知のquery／fragmentの拒否、巻候補が複数なら手動選択する契約は保持する。
+この一覧読取はreaderへのアクセス許可や素材取得を意味しない。
 ログアウト状態、login prompt、account状態不明等によりowned / quota判定を
 安全に行えない場合は、最初のrecordをyieldする前に
 `DiscoveryIncompleteError` とし、推測で `paid` や `unknown` を保存しない。

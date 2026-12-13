@@ -134,6 +134,14 @@ def is_bookwalker_special_title(title: str | None) -> bool:
     return bool(re.match(r"^(?:【(?:購入)?特典】|〖(?:購入)?特典〗)", normalized))
 
 
+def bookwalker_temporary_free_counterpart_title(title: str | None) -> str | None:
+    """Remove only the live-observed explicit temporary-free edition marker."""
+    marker = '【期間限定無料】'
+    if not title or title.count(marker) != 1:
+        return None
+    return ' '.join(title.replace(marker, '').split()) or None
+
+
 def _bookwalker_host(url: str) -> bool:
     parsed = urlparse(url)
     return parsed.scheme.lower() == "https" and parsed.hostname in {
@@ -492,9 +500,9 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
                 resolved = urljoin(page_url, href or '')
                 product = parse_bookwalker_product_url(resolved)
                 if product is not None:
-                    # A separate trial-reader control is not a product-list link.
-                    # Never follow it; the same card must supply a canonical link.
-                    if resolved == product.url + '?sample=1':
+                    # Separate trial/free-reader controls are not product-list links.
+                    # Never follow them; the same card must supply a canonical link.
+                    if resolved in (product.url + '?sample=1', product.url + '?sample=2'):
                         continue
                     if resolved != product.url:
                         raise DiscoveryIncompleteError('BookWalker product link is not canonical')

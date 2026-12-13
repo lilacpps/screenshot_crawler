@@ -38,7 +38,9 @@ on1..N/totalN and equal the visible card count (max5000); latest-release sort,
 unique heading/canonical, no next-page control and a second stable product read
 are required. One product GUID per visible card; repeated image/title links
 within that card collapse, cross-card duplicates and unsafe/ambiguous links
-block. The explicit same-product ?sample=1 control is ignored, never followed.
+block. Exact ?sample=1 trial and ?sample=2 free-reader controls are ignored,
+never followed; each card must still supply a canonical product link. Unknown
+sample values, additional query parameters and fragments remain blocked.
 Scripts/resources/POSTs/redirects are denied. Preview fetches no products and
 reports access unknown; latest-first DOM order supplies positionsN..1, never
 title-number guesses. Multi-page/filter/unknown-sort forms remain unsupported.
@@ -57,6 +59,26 @@ Two static product observations exercised paid and owned with existing parser;
 no reader control was clicked. This does not prove all products/accounts/sorts.
 Synthetic duplicate/count/sort/URL/cache/failure tests, normal Discovery and
 registration/GUI regression plus independent review are in PROGRESS.md.
+
+2026-12-13のseries218542の巻頭素材向け公開巻取得で、先頭の
+「2.5次元の誘惑【期間限定無料】 1」の「無料で読む」が
+`/de75b25218-bb13-4c74-a992-1e53f3e6665d/?sample=2`であることを確認した。
+同じカードの表紙・タイトルにはqueryなしの正規商品URLがある。
+旧処理はsample=1だけを除外していたため`BookWalker product link is not canonical`で停止した。
+sample=2も商品列挙から除外し、通常の共有CDP・専用Page・静的文書ガードで再確認すると、
+2回の安定読取と全件数の一致を通過し、26商品・title「2.5次元の誘惑」を取得できた。
+通常25巻と無料版1商品の併存であり、通常1巻と無料版1巻を同じ商品へmergeしない。
+第1巻が複数候補ならGUIで通常版を選ぶ。素材準備・対応保存・Catalog/Watchlist書込は未実施。
+reader、試し読み、無料で読む、購入操作は行っていない。最初のsandbox内Probeは
+静的GETの通信確認で失敗し、同じ処理を許可された環境で実行して上記挙動を確認した。
+診断スクリプトは`.tmp/bw218542_probe.py`（公開リンクと書誌だけ、認証情報・画像なし）。
+検証は`test_bookwalker_listing_preview_browser.py`が74 passed、既存の
+`test_bookwalker_discovery.py`・`test_bookwalker_discovery_browser.py`・
+`test_bookwalker_frontmatter_browser.py`・`test_frontmatter_mapping.py`が165 passed、合計239、skip 0。
+sample=1/2で正規商品だけが列挙されること、readerを開かないこと、未知sample値・追加query・
+fragmentは停止することを旧／現行一覧DOMで検証した。変更PythonのRuffとdiff checkはpass。
+Full suiteとResearch/Probeのテスト群、素材captureのliveは未実行（公開一覧読取に限定し、
+通常Discoveryと素材処理の関連Unit/Chromium/Qtを検証済み。viewer/captureの契約は変更なし）。
 
 ## Watchlist URL registration hook (Stage 06A, 2026-11-03)
 
@@ -4821,6 +4843,43 @@ strict guard. No proof or JPEG gate is weakened.
 
 ## 作品終了処理の巻頭紐付け・素材準備（2026-12-07）
 
+第1巻の試し読みが期間限定無料版へ公式転送される場合に対応する。
+`frontmatter.py`の`trial_redirect_content_id()`は、選択商品の正規URL・同一UUIDの
+`trial_reading`・`?sample=1`入口から始まる主frame GETの3文書だけを認める。
+302→`https://viewer.bookwalker.jp/browserWebApi/03/view?cid=<CID>&backUrl=<元商品URL>`→302→
+`https://viewer.bookwalker.jp/03/30/viewer.html?cid=<同一CID>&cty=2`→200を厳密に照合する。
+Location連続性・同じRequestのredirected_from・最終応答を要求し、Service Worker、POST、
+別frame、query/fragment追加、別host、JSだけの遷移、証拠欠落は停止する。
+通常Adapterの入口CID判定は完全一致のまま。巻頭Adapterだけが上記証拠で
+初回入口を受け入れ、`_initial_content_id`を実ビューアーCIDへ固定する。
+以後のnative描画/元画像・ページ変化・Home巻き戻しのCID証明はその実CIDに対して行う。
+選択済みの商品URL/IDは変えず、`entry-provenance.json`を再検証して素材の
+`source.trial_redirect`へ保存する。再利用時も証拠の形式・商品bindingを再検証する。
+購入済み・まる読み・読み放題・`sample=2`操作へのfallbackは行わない。
+
+2026-12-13「2.5次元の誘惑 1」の通常商品`1f89a4f6-8007-48e8-bbae-bff4ec52e939`で、
+実際の試し読みが無料版CID`75b25218-bb13-4c74-a992-1e53f3e6665d`へ上記経路で転送された。
+旧処理の`viewer content id does not match product content id`・0枚を再現した。
+修正後の隔離出力`.tmp/bw-volume1-20261213/capture-085319/`では先頭13枚をすべて
+844×1200のoriginal JPEGとして取得し、各ページのnative全画素一致・実CID一致を確認した。
+元の通常版に対する試し読みを使用しており、無料版の商品入口から全文を取得したものではない。
+診断scriptは`.tmp/bw_volume1_{entry,capture}_probe.py`、結果は同じ隔離rootの`result.json`。
+続いて通常の`prepare_bookwalker_volumes()`を実運用管理rootへ第1巻だけ実行し、
+`prepared / 13枚 / limit_reached`を確認した。世代は`34e9fa9753f54977848359471a9728ef`。
+元の通常版への商品対応は保持し、`source.trial_redirect`の出所を保存できた。
+第2〜25巻の24素材世代と全商品対応は処理前後で完全一致した。Catalog/Watchlistと完成品は変更しない。
+実行scriptは`.tmp/bw_volume1_prepare_verify.py`、結果は隔離rootの`prepare-result.json`。
+Unit/Qt/Chromiumの`test_bookwalker_adapter.py`・`test_bookwalker_reader_controls.py`・
+`test_frontmatter.py`・`test_frontmatter_mapping.py`・`test_frontmatter_matching.py`・
+`test_volume_builder.py`・`test_bookwalker_frontmatter_browser.py`で289 passed、通常Adapterの
+browser-backed入口/初期化/商品/CID関連で27 passed（他71ケースは選択対象外）。
+path parameter拒否の追加後にUnit/入口32件を再実行し、重複除外317ケースでpass、skip 0。
+変更PythonのRuffとdiff checkもpass。Full suiteと既存Research/Probeテスト群は未実行
+（BookWalkerの入口と素材サービスに限定。native captureの実装・共通Runnerは変更していない）。
+合成302をroute.fulfillで返す初期browser試験はsandboxのネットワーク制限で失敗したため、
+HTTP証拠の収集はbounded fake RequestのUnit、DOM選択と入口CID照合はChromiumで分けて検証した。
+実HTTP302のRequest連鎖とnative画像取得は上記共有CDPのlive検証で確認している。
+
 巻頭補完は既存Discoveryの正規シリーズ一覧を再利用する。全巻対応の著者は、
 実巻1の選択商品（対象外なら有効な保存済み実巻1対応、なければ公開第1巻の一意な候補）の
 静的な正規商品ページから一度だけ取得する。上下巻の2巻目だけの保存でも確定済みの先頭巻を使える。
@@ -4892,8 +4951,21 @@ UNKNOWNで止める。通常のBookWalker crawlのfallbackは変更していな�
 通常巻の一意な連続番号から全巻数、先頭通常巻の商品ページから公開著者を読み、公開作品名と
 出所URL/digestを巻設定へ保存する。特殊版は巻数に含めず、著者未取得は拒否する。
 番号不明・欠番・重複の場合は、同じ最新のシリーズURL/digestに対する保存済みの手動商品対応が
-通常商品全件を重複なく1から連続する実巻へ対応付けている場合だけ使える。開始話bindingを確認し、
+通常商品全件（下記の確認済み無料重複を除く）を重複なく1から連続する実巻へ対応付けている場合だけ使える。開始話bindingを確認し、
 公開著者読取後も同じ対応かを再検証する。素材取得は不要で、商品順から番号や巻数を補わない。
+未選択の無料商品に実確認済みの`【期間限定無料】`が一つだけある場合、その表記だけを除いて
+空白正規化したタイトルが、同じ最新一覧に対する確定済み通常版1商品と完全一致すれば、
+フォルダー名の巻数から重複として除外できる。全実巻の有効な対応と残り全商品の網羅を要求する。
+別の版表記は保持し、通常版が未確認・複数対応・別タイトル・別版・未対応の7.5巻等は除外しない。
+`bookwalker_temporary_free_counterpart_title()`はこの巻数確認にだけ使用し、Discoveryの
+special/accessや商品の同一性、素材の紐付けは変更しない。
+2026-12-13のseries218542は通常25巻＋無料版1商品で、旧処理は手動対応でも全26商品を要求して停止した。
+修正後の通常`read_output_naming()`で公開一覧・代表巻の著者を確認し、保存済み通常25巻の対応から
+`2.5次元の誘惑_橋本悠_全25巻(完結)`を取得した。証拠は`.tmp/free-edition-folder-name.json`。
+reader・素材取得、巻設定の保存、完成品の再生成は行っていない。
+関連Unit/Qtは282 passed、skip 0。無料重複の例外と、別版・小数巻・対応不足・旧一覧・読取中変更の
+拒否を確認し、変更PythonのRuff/diffもpassした。公開DOMとreaderは変更していないため、
+追加のChromium Integration・Research/Probe・full suiteは未実行。詳細な変更範囲は`00_core.md`を参照。
 GUIはフォルダー名未設定で、有効な保存済み商品対応またはWatchlistのシリーズが一意なら
 初回読込・設定保存・商品対応画面終了時に自動取得し、CAS付きで保存する。
 全巻対応画面の取得済み一覧と先頭巻の著者を使える場合は再取得しない。

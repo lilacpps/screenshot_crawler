@@ -1,5 +1,6 @@
 """Artificial all-volume review, atomic reassignment, and serial preparation."""
 
+import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
@@ -311,7 +312,9 @@ async def test_bulk_preparation_is_serial_and_stops_on_global_failure(library, m
 
 
 @pytest.mark.asyncio
-async def test_bulk_materials_persist_and_rerun_skips_without_capture(library, monkeypatch):
+@pytest.mark.parametrize('redirect', [False, True])
+async def test_bulk_materials_persist_and_rerun_skips_without_capture(library, monkeypatch, redirect):
+    from tests.helpers.bookwalker_trial_redirect import trial_redirect_proof
     plan, root, args, _, _ = multi_volume(library)
     confirmed(plan, root)
     calls = []
@@ -325,12 +328,18 @@ async def test_bulk_materials_persist_and_rerun_skips_without_capture(library, m
             path = directory / f"page-{index + 1:04d}.png"
             Image.new("RGB", (8, 8), (index, 50, 70)).save(path)
             files.append(path)
+        if redirect:
+            (directory / 'entry-provenance.json').write_text(
+                json.dumps(trial_redirect_proof(url)), encoding='utf-8',
+            )
         return tuple(files), "limit_reached"
 
     monkeypatch.setattr(preparation, "_capture", capture)
     requests = [VolumePreparation(number, number) for number in (1, 2, 3)]
     first = await preparation.prepare_bookwalker_volumes(root, plan, requests, authorization="Synthetic owned images", **args)
     assert [row.pages for row in first] == [1, 2, 3]
+    source = load_material(root, plan.inventory.work.work_key, 1)['source']
+    assert ('trial_redirect' in source) == redirect
     generations = [load_material(root, plan.inventory.work.work_key, number)["generation"] for number in (1, 2, 3)]
     second = await preparation.prepare_bookwalker_volumes(root, plan, requests, authorization="Synthetic owned images", **args)
     assert all(row.status == "skipped" for row in second) and len(calls) == 3

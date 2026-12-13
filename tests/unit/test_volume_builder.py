@@ -1726,11 +1726,40 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
     assert dialog.rows[0].suggestion.status == "high"
     assert dialog.rows[0].suggestion.count == 4 and dialog.rows[0].confirmed is None
     assert dialog.table.cellWidget(0, 2).findChildren(QToolButton)[3].icon().isNull() is False
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_matching import (
+        PageMatch,
+        Suggestion,
+    )
+
+    weak = replace(dialog.rows[0], number=99, suggestion=Suggestion(
+        'review', None, 6, 2, 20, 60, 0, '照合NG：本編途中だけの参考一致',
+        (PageMatch(1, None, None, None, 'page', False),
+         PageMatch(2, 6, 20, 60, 'page', True),
+         PageMatch(3, None, None, None, 'page', False)),
+    ))
+    weak_strip = dialog._strip(weak)
+    weak_buttons = weak_strip.findChildren(QToolButton)
+    assert 'dashed #cc8f24' in weak_buttons[5].styleSheet()
+    assert not any('#2677bb' in button.styleSheet() for button in weak_buttons)
+    assert dialog._count(weak) is None
+    assert '途中ページの一致' in dialog._description(weak)
+    weak_strip.deleteLater()
+    dialog.table.cellWidget(0, 2).findChildren(QToolButton)[4].click()
+    assert dialog.choices[3] == 4  # click the matching first body page, not its predecessor
+    assert read_reviews(args['management'], plan)[0].confirmed is None
     previews = []
     def show_comparison(preview):
         preview.show()
         app.processEvents()
         assert len(preview.views) == 2
+        assert len(preview.material_buttons) == 7 and len(preview.body_buttons) == 3
+        assert preview.boundary == 4 and preview.material_page == 5 and preview.body_page == 1
+        assert '5 / 7' in preview.pane_labels[0].text()
+        assert '1 / 3枚目' in preview.pane_labels[1].text()
+        assert '巻頭素材1〜4枚目を追加' in preview.summary.text()
+        assert '保存ZIPの1枚目 → 最後' in preview.summary.text()
+        assert preview.material_layout.indexOf(preview.boundary_marker) == 4
+        assert all('#2677bb' in button.styleSheet() for button in preview.material_buttons[4:7])
         view = preview.views[0]
         assert view.scene().itemsBoundingRect().width() == 220  # original pixels, not a thumbnail
         buttons = {button.text(): button for button in preview.findChildren(QPushButton)}
@@ -1741,14 +1770,54 @@ def test_frontmatter_gui_restores_confirmations_and_marks_changed_material_stale
         buttons['縮小 −'].click()
         assert view.transform().m11() == pytest.approx(1)
         buttons['全体表示'].click()
+        height = view.height()
+        preview.show_order.setChecked(False)
+        app.processEvents()
+        assert view.height() > height
+        assert '巻頭素材1〜4枚目を追加' in preview.summary.text()
+        preview.show_order.setChecked(True)
+        app.processEvents()
+        preview.body_buttons[1].click()
+        wait(preview)
+        assert preview.material_page == 6 and preview.body_page == 2
+        assert not preview.start_button.isEnabled()
+        assert preview.boundary == 4  # inspecting later pages never changes insertion count
+        preview.body_buttons[0].click()
+        wait(preview)
+        assert preview.material_page == 5 and preview.start_button.isEnabled()
+        preview.material_buttons[0].click()
+        preview.material_buttons[4].click()
+        wait(preview)
+        assert preview.loaded_pair == (5, 1) and preview.worker is None
+        preview.end_button.click()
+        assert preview.boundary == 5 and '素材5枚目まで追加' in preview.summary.text()
+        preview.start_button.click()
+        assert preview.boundary == 4
+        buttons['追加なし（0枚）'].click()
+        assert preview.boundary == 0 and '巻頭素材は追加しません' in preview.summary.text()
+        assert preview.material_layout.indexOf(preview.boundary_marker) == 0
+        preview.start_button.click()
+        assert preview.boundary == 4
+        preview.overlay.setChecked(True)
+        preview.opacity.setValue(35)
+        assert preview.overlay_item.opacity() == pytest.approx(.35)
+        preview.overlay.setChecked(False)
+        assert preview.overlay_item is None
+        buttons['原寸 100%'].click()
+        preview._zoom(4)
+        left_bar, right_bar = (view.horizontalScrollBar() for view in preview.views)
+        left_bar.setValue(left_bar.maximum())
+        assert right_bar.value() == right_bar.maximum()
+        buttons['全体表示'].click()
         preview.grab().save(str(args['management'].parent / 'zoom-preview.png'))
-        previews.append(True)
-        preview.reject()
+        preview.apply_button.click()
+        previews.append(preview.accepted_count)
+        return preview.result()
     with monkeypatch.context() as patch:
         patch.setattr(_ImagePreviewDialog, 'exec', show_comparison)
         dialog.compare_button.click()
         wait(dialog)
-    assert previews == [True]
+    assert previews == [4] and dialog.choices[3] == 4
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
     if second_merge:
         dialog._choose(4, 2)  # change only the incorrectly proposed volume

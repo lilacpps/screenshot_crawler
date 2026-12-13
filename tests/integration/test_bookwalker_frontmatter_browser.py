@@ -29,6 +29,7 @@ from screenshot_crawler.site_adapters.bookwalker.access import bookwalker_access
 from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerStrictEntryError
 from screenshot_crawler.site_adapters.bookwalker.frontmatter import BookWalkerFrontmatterAdapter
 from screenshot_crawler.site_adapters.bookwalker.original_capture import candidate_from_jpeg
+from tests.helpers.bookwalker_trial_redirect import TRIAL_VIEWER_ID, trial_redirect_proof
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 PRODUCT_ID = "6de7534d-7022-481d-b2d3-05f03f384454"
@@ -172,6 +173,61 @@ async def test_frontmatter_entry_selects_only_trial(browser_page, trial):
         with pytest.raises(BookWalkerStrictEntryError):
             await adapter._open_reader_from_product(browser_page)
     assert not any(url.endswith(("/spend", "/owned")) for url in calls)
+
+
+@pytest.mark.parametrize('fault', [None, 'backlink', 'no_proof', 'ordinary_adapter'])
+async def test_frontmatter_binds_official_trial_redirect_before_capture(browser_page, monkeypatch, fault):
+    proof = trial_redirect_proof(PRODUCT_URL)
+    if fault == 'backlink':
+        proof['documents'][1]['url'] = proof['documents'][1]['url'].replace('backUrl=', 'otherUrl=')
+    viewer = proof['viewer_url']
+    calls = []
+
+    async def route(route):
+        url = route.request.url
+        calls.append(url)
+        if url == PRODUCT_URL:
+            await route.fulfill(body=f'<div id="js-read-check"><a data-action-label="trial_reading" '
+                                f'data-uuid="{PRODUCT_ID}" href="{PRODUCT_URL}?sample=1">試し読み</a></div>')
+        elif url == viewer:
+            await route.fulfill(body='Synthetic official trial viewer')
+        else:
+            await route.abort()
+
+    await browser_page.route('**/*', route)
+    await browser_page.goto(PRODUCT_URL)
+    adapter = (adapter_module.BookWalkerAdapter() if fault == 'ordinary_adapter'
+               else BookWalkerFrontmatterAdapter())
+    adapter.resolve_initial_navigation_url(PRODUCT_URL)
+    adapter._initial_content_id = PRODUCT_ID
+    adapter.strict_entry_initial_settle_ms = 0
+    adapter.strict_candidate_poll_interval_ms = 1
+    adapter.read_link_wait_timeout_ms = 100
+    adapter.navigation_wait_timeout_ms = 1000
+    adapter._strict_expected_kind = lambda: adapter_module.ReaderControlKind.TRIAL
+
+    async def activate(page, link):
+        # Transport proof collection is exercised separately with bounded fake
+        # requests; here use the real DOM selection and both identity gates.
+        assert (await adapter._reader_control_metadata(link))['uuid'] == PRODUCT_ID
+        adapter.trial_redirect = None if fault == 'no_proof' else proof
+        await page.goto(viewer)
+
+    monkeypatch.setattr(adapter, '_activate_reader_control', activate)
+    if fault is None:
+        await adapter._open_reader_from_product(browser_page)
+        assert adapter.trial_redirect == proof
+        assert adapter._initial_content_id == TRIAL_VIEWER_ID
+        assert adapter._entry_content_ids_match(TRIAL_VIEWER_ID, PRODUCT_ID)
+        assert not adapter._entry_content_ids_match(PRODUCT_ID, TRIAL_VIEWER_ID)
+        assert not adapter._entry_content_ids_match('other', PRODUCT_ID)
+    else:
+        method = (adapter._open_strict_reader_from_product if fault == 'ordinary_adapter'
+                  else adapter._open_reader_from_product)
+        with pytest.raises(BookWalkerStrictEntryError):
+            await method(browser_page)
+        assert adapter._initial_content_id == PRODUCT_ID
+    assert not any('sample=2' in url for url in calls)
 
 
 @pytest.mark.parametrize("destination", [VIEWER_URL, "https://bookwalker.jp/de00000000-0000-4000-8000-000000000001/"])

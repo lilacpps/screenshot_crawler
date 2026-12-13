@@ -199,7 +199,7 @@ def test_named_publish_collision_preserves_other_folder_and_restores_old(library
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["normal", "gap", "duplicate", "unknown", "author_missing"])
+@pytest.mark.parametrize("case", ["normal", "gap", "duplicate", "unknown", "author_missing", "temporary_free"])
 async def test_name_reads_public_numbered_main_volumes_only(monkeypatch, case):
     products = (product(1), product(2), product(3), replace(product(4), special=True))
     if case == "gap":
@@ -208,6 +208,8 @@ async def test_name_reads_public_numbered_main_volumes_only(monkeypatch, case):
         products = (product(1), replace(product(2), title="Same Title 1"))
     elif case == "unknown":
         products = (replace(product(1), title="Unknown number"),)
+    elif case == "temporary_free":
+        products += (replace(product(7), title='Same Title【期間限定無料】 1'),)
     async def read(*_args, **_kwargs):
         return reference(*products)
     async def authors(*_args, **_kwargs):
@@ -282,6 +284,79 @@ async def test_folder_count_accepts_only_complete_current_reviewed_upper_lower_m
         with pytest.raises(export.FinalizationError, match="手動指定"):
             await request
         assert calls == ([{1: upper.external_id}] if case == "changed" else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', [
+    'normal', 'multiple_free', 'new_volume', 'fractional_volume', 'orphan_free', 'other_title',
+    'other_edition', 'unknown_free_marker', 'free_selected', 'incomplete', 'stale',
+    'duplicate_counterpart', 'changed',
+])
+async def test_folder_count_deduplicates_only_explicit_free_editions_of_reviewed_products(
+    library, monkeypatch, case,
+):
+    from screenshot_crawler.maintenance.volume_builder.frontmatter import (
+        load_frontmatter_state,
+        update_mappings,
+    )
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_reference import (
+        confirmed_product,
+    )
+
+    plan, root, args, _, _ = multi_volume(library)
+    regular = [product(number) for number in (1, 2, 3)]
+    free = replace(product(7), title='Same Title【期間限定無料】 1')
+    extras = []
+    if case == 'multiple_free':
+        extras = [replace(product(8), title='Same Title【期間限定無料】  1')]
+    elif case == 'new_volume':
+        extras = [product(4)]
+    elif case == 'fractional_volume':
+        extras = [replace(product(8), title='Same Title 7.5')]
+    elif case == 'orphan_free':
+        free = replace(free, title='Same Title【期間限定無料】 4')
+    elif case == 'other_title':
+        free = replace(free, title='Other Title【期間限定無料】 1')
+    elif case == 'other_edition':
+        free = replace(free, title='Same Title【特装版】【期間限定無料】 1')
+    elif case == 'unknown_free_marker':
+        free = replace(free, title='Same Title【無料】 1')
+    elif case == 'duplicate_counterpart':
+        regular[1] = replace(regular[1], title='Same Title 1')
+    ref = reference(free, *reversed(regular), *extras)
+    entries = {number: confirmed_product(plan.inventory, ref, number, item, 'Public Writer', 'Reviewed',
+                                         allow_volume_override=True)
+               for number, item in enumerate(regular, 1)}
+    if case == 'free_selected':
+        entries[1] = confirmed_product(plan.inventory, ref, 1, free, 'Public Writer', 'Reviewed')
+    elif case == 'incomplete':
+        del entries[3]
+    elif case == 'stale':
+        entries[3]['series_digest'] = 'old'
+    update_mappings(root, plan, entries, load_frontmatter_state(root, plan.inventory)[1])
+    calls = []
+
+    async def authors(_root, _reference, selections, **_kwargs):
+        calls.append(selections)
+        if case == 'changed':
+            changed = confirmed_product(plan.inventory, ref, 1, free, 'Public Writer', 'Changed')
+            update_mappings(root, plan, {1: changed}, load_frontmatter_state(root, plan.inventory)[1])
+        return {regular[0].external_id: 'Public Writer'}
+
+    monkeypatch.setattr(output_naming, 'read_mapping_authors', authors)
+    request = output_naming.read_output_naming(
+        root, plan, catalog=args['catalog'], watchlist=None, runtime=args['runtime'], url=ref.url,
+        check=lambda: None, progress=lambda _: None, reference=ref,
+    )
+    if case in {'normal', 'multiple_free'}:
+        result = await request
+        assert result.volume_count == 3 and result.author == 'Public Writer'
+        named = build_plan(plan.inventory, replace(plan.draft, output_naming=result))
+        assert export.output_names(named, root.parent / 'final')[0].name == 'Same Title_Public Writer_全03巻(完結)'
+    else:
+        with pytest.raises(export.FinalizationError, match='手動指定'):
+            await request
+    assert calls == ([{1: regular[0].external_id}] if case in {'normal', 'multiple_free', 'changed'} else [])
 
 
 def test_folder_name_gui_uses_public_metadata_and_saves_checkbox(library, monkeypatch):

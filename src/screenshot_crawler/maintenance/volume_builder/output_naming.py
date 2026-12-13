@@ -1,6 +1,9 @@
 """Read or reuse public bibliographic evidence for the default folder name."""
 
-from screenshot_crawler.site_adapters.bookwalker.discovery import parse_bookwalker_order
+from screenshot_crawler.site_adapters.bookwalker.discovery import (
+    bookwalker_temporary_free_counterpart_title,
+    parse_bookwalker_order,
+)
 
 from .frontmatter import current_mapping, load_frontmatter_state, merge_volume_starts
 from .frontmatter_mapping import read_mapping_authors, read_mapping_reference
@@ -21,11 +24,24 @@ def _reviewed_numbering(root, plan, reference):
                 and saved.get("product_id") in products):
             numbered[number] = products[saved["product_id"]]
     ids = [product.external_id for product in numbered.values()]
-    if (not numbered or sorted(numbered) != list(range(1, len(products) + 1))
-            or len(ids) != len(set(ids)) or set(ids) != set(products)):
+    selected = set(ids)
+    duplicates = {
+        product.external_id for product in products.values()
+        if product.external_id not in selected
+        and (counterpart := bookwalker_temporary_free_counterpart_title(product.title)) is not None
+        and sum(' '.join((chosen.title or '').split()) == counterpart
+                and bookwalker_temporary_free_counterpart_title(chosen.title) is None
+                for chosen in numbered.values()) == 1
+    }
+    required = products.keys() - duplicates
+    if (not numbered or len(numbered) != len(merge_volume_starts(plan))
+            or sorted(numbered) != list(range(1, len(required) + 1))
+            or len(ids) != len(selected) or selected != required):
         raise FinalizationError(
-            "公開巻番号が不明・欠番・重複です。上下巻などは「BOOK☆WALKER 全巻の対応・巻頭素材準備」で"
-            "各実巻の商品を手動指定・保存してから、フォルダー名を再取得してください"
+            "公開巻番号または保存済みの巻対応を確認できません。通常商品全件の対応・公開一覧の更新を"
+            "「BOOK☆WALKER 全巻の対応・巻頭素材準備」で確認し、各実巻の商品を手動指定・保存してから"
+            "フォルダー名を再取得してください。未選択の期間限定無料版は、表記を除いたタイトルが"
+            "確定済み通常版と一意に一致する場合だけ重複として扱います"
         )
     return numbered
 
@@ -44,6 +60,9 @@ async def read_output_naming(root, plan, *, catalog, watchlist, runtime, url, ch
     for product in reference.products:
         if product.special:
             continue
+        if bookwalker_temporary_free_counterpart_title(product.title) is not None:
+            automatic = False
+            break
         order, _ = parse_bookwalker_order(product.title)
         if order is None or not order.isdigit() or int(order) <= 0 or int(order) in numbered:
             automatic = False

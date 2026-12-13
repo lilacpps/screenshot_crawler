@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -22,6 +23,96 @@ from screenshot_crawler.maintenance.volume_builder.inventory import (
     FinalizationError,
     InputInventory,
 )
+from screenshot_crawler.site_adapters.bookwalker.adapter import BookWalkerAdapter
+from screenshot_crawler.site_adapters.bookwalker.frontmatter import (
+    BookWalkerFrontmatterAdapter,
+    trial_redirect_content_id,
+)
+from tests.helpers.bookwalker_trial_redirect import TRIAL_VIEWER_ID, trial_redirect_proof
+
+
+@pytest.mark.parametrize('fault', [
+    None, 'product', 'start', 'status', 'location', 'backlink', 'api_host', 'viewer_host',
+    'extra_query', 'duplicate_cid', 'fragment', 'path_params', 'final', 'chain_length', 'missing', 'malformed',
+])
+def test_trial_redirect_requires_the_exact_official_product_bound_chain(fault):
+    url = 'https://bookwalker.jp/de00000000-0000-4000-8000-000000000001/'
+    proof = trial_redirect_proof(url)
+    if fault == 'product':
+        proof['product_url'] = url.replace('0001/', '0002/')
+    elif fault == 'start':
+        proof['documents'][0]['url'] = url + '?sample=2'
+    elif fault == 'status':
+        proof['documents'][0]['status'] = 200
+    elif fault == 'location':
+        proof['documents'][0]['location'] += '&tracking=1'
+    elif fault in {'backlink', 'api_host'}:
+        old = proof['documents'][1]['url']
+        new = old.replace('0001%2F', '0002%2F') if fault == 'backlink' else old.replace(
+            'viewer.bookwalker.jp', 'evil.invalid')
+        proof['documents'][1]['url'] = new
+        proof['documents'][0]['location'] = new
+    elif fault in {'viewer_host', 'extra_query', 'duplicate_cid', 'fragment', 'path_params'}:
+        new = proof['viewer_url'].replace('viewer.bookwalker.jp', 'evil.invalid') if fault == 'viewer_host' else (
+            proof['viewer_url'].replace('viewer.html?', 'viewer.html;other?') if fault == 'path_params' else
+            proof['viewer_url'] + {'extra_query': '&sample=2', 'duplicate_cid': '&cid=other',
+                                  'fragment': '#reader'}[fault])
+        proof['viewer_url'] = proof['documents'][1]['location'] = proof['documents'][2]['url'] = new
+    elif fault == 'final':
+        proof['documents'][2]['status'] = 302
+    elif fault == 'chain_length':
+        proof['documents'].pop(0)
+    elif fault == 'missing':
+        del proof['documents']
+    elif fault == 'malformed':
+        proof['viewer_url'] = []
+    assert trial_redirect_content_id(proof, url) == (TRIAL_VIEWER_ID if fault is None else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fault', [None, 'script', 'worker', 'post', 'subframe', 'unbound_control'])
+async def test_trial_redirect_collects_only_main_frame_get_responses(monkeypatch, fault):
+    url = 'https://bookwalker.jp/de00000000-0000-4000-8000-000000000001/'
+    proof = trial_redirect_proof(url)
+    frame = object()
+    listeners = {}
+    page = SimpleNamespace(url=url, main_frame=frame,
+                           on=lambda event, callback: listeners.update({event: callback}),
+                           remove_listener=lambda event, callback: listeners.pop(event))
+    requests = []
+    for document in proof['documents']:
+        response = SimpleNamespace(status=document['status'],
+                                   headers={'location': document['location']},
+                                   from_service_worker=fault == 'worker')
+
+        async def response_value(value=response):
+            return value
+
+        requests.append(SimpleNamespace(
+            url=document['url'], method='POST' if fault == 'post' else 'GET',
+            is_navigation_request=lambda: True,
+            frame=object() if fault == 'subframe' else frame, response=response_value,
+            redirected_from=requests[-1] if requests and fault != 'script' else None,
+        ))
+
+    async def activate(_self, current, _link):
+        for request in requests:
+            if 'request' in listeners:
+                listeners['request'](request)
+        current.url = proof['viewer_url']
+
+    adapter = BookWalkerFrontmatterAdapter()
+    adapter.resolve_initial_navigation_url(url)
+
+    async def metadata(_link):
+        return {'action': 'trial_reading', 'uuid': adapter._frontmatter_product_id,
+                'href': url + ('?sample=2' if fault == 'unbound_control' else '?sample=1')}
+
+    monkeypatch.setattr(BookWalkerAdapter, '_activate_reader_control', activate)
+    monkeypatch.setattr(adapter, '_reader_control_metadata', metadata)
+    await adapter._activate_reader_control(page, object())
+    assert adapter.trial_redirect == (proof if fault is None else None)
+    assert not listeners
 
 
 def _inventory() -> InputInventory:

@@ -6,6 +6,14 @@ Frontmatter preparation always uses native capture, retaining the existing
 original/reconstructed JPEG priority and verified lossless WebP fallback. It
 rejects rendered-canvas and screenshot fallback. New material provenance records
 `capture_policy=source-native-full-pixel-v2`; old material is not silently reused.
+Frontmatter alone accepts the observed official two-302 trial redirect to a
+different viewer CID: the selected product's exact UUID-bound `trial_reading`
+link must lead through the known HTTPS API with the original product `backUrl`
+and the same CID as the final `cty=2` viewer. Actual main-frame GET responses,
+status/Location continuity and absence of service-worker responses are required.
+The material retains the requested product and records `source.trial_redirect`;
+all later native capture and rewind proofs use the actual viewer CID. Ordinary
+entry still requires exact product/viewer identity. Unknown routes fail closed.
 The ordinary 64x64 signature matcher is only a prefilter in this frontmatter
 path: every original JPEG must also match the native source PNG at full RGBA
 resolution, including cached candidates. Comparison failure keeps the native
@@ -26,6 +34,16 @@ Discovery Full and the frontmatter reference reader support the current
 as well as the older `ul.m-tile-list` and `#js-series-list` layouts. The static
 reference reader checks the current sort and both total counts before accepting
 a complete single-page list; partial or ambiguous lists remain blocked.
+The static listing reader ignores exact `?sample=1` trial and `?sample=2`
+free-reader links while requiring a canonical product link in each card.
+Neither control is opened. Other query strings and fragments remain blocked.
+Temporary-free editions remain distinct products; duplicate volume candidates
+still require manual selection of the intended edition.
+Folder naming can omit an unselected `【期間限定無料】` duplicate only when
+removing that one marker yields exactly one currently confirmed regular product
+title, preserving all other edition labels. The complete current series digest,
+all actual-volume bindings and coverage of every remaining product are required.
+This affects folder counting only; Discovery products and access are unchanged.
 Only known heading category text and a suffix matching the cards' unambiguous
 public label are removed for Work-title matching. Other parentheses remain.
 On 2026-12-07, series 509999 returned all four numbered products through both

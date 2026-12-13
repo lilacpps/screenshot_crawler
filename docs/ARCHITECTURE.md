@@ -1025,6 +1025,11 @@ ICC/gamma/sRGB/chromaticity/EXIFを持つPNGは安全側に保持する。ステ
 通常巻の数値番号が揃わない場合は、同じURL/digestの最新一覧を全件カバーする保存済みの手動商品対応を
 `current_mapping()`で開始話bindingとともに検証して利用する。実巻は1から連続、商品は重複なしを必須とし、
 著者読取後も再検証する。不足・旧一覧・別シリーズの対応から全巻数を推定しない。
+公開一覧に期間限定無料版が混在する場合は自動集計せず、同じ最新一覧に対する確定済みの巻対応を使う。
+BookWalkerの`bookwalker_temporary_free_counterpart_title()`は実確認済みの`【期間限定無料】`を
+一つだけ除き、他の版表記を保持する。未選択の無料版と、確定済み通常版1商品のタイトルが
+空白正規化後に完全一致した場合だけ、その無料版を巻数検証の重複から除外する。
+残りの通常商品全件と全実巻の一意な対応・1からの連続・著者読取後の再照合は維持する。
 フォルダー名は`作品名_作者名_全NN巻(完結)`、完結チェックOFFでは接尾辞を省略する。
 GUIの初回読込・設定保存・商品対応画面の終了時は、名前未設定かつシリーズが一意なら
 自動取得し、`save_draft()`のCASで保存する。全巻対応画面の取得済み一覧・代表著者も
@@ -1045,7 +1050,17 @@ journalの`old_output`で旧名称と新名称を区別し、失敗時は旧名�
 通常crawl・Discovery・Batchとは独立して管理情報を保存する。
 `gui/frontmatter.py`は表示時と素材準備後に自動照合し、手動指定・既存確定・候補の優先順で
 全話統合巻を一括承認する。候補不明はUIで明示し、`confirm_reviews()`の一括再検証・一度の書込を使う。
-拡大比較はWorkerで原寸PNGを用意し、`QGraphicsView`の変換とスクロールで表示する。
+`frontmatter_matching.py`の`phash255-nearest-sequence-v2`は、各本編画像について素材全件の
+全体/トリム/中央距離の最小値で順位を付ける。距離上限72、次点差12、先頭3枚の一意な
+最良位置が連続する場合だけ`high`と追加枚数を返す。各画像の最良位置・距離・次点・比較領域・
+条件通過を`PageMatch`に保持し、`frontmatter_review.py`が候補とともに保存・再読込検証する。
+旧algorithmの自動候補は再利用せず、明示承認は入力snapshotが同じなら保持する。
+拡大比較は`gui/frontmatter_comparison.py`が所有し、Workerでサムネイルと表示中の原寸2枚を用意する。
+選択変更時は最新の組だけを遅延読込し、古いWorker結果を表示・採用しない。閉じる際は協調cancelし、
+Worker完了後に閉じる。`QGraphicsView`で同期拡大/移動・原寸・全体・簡易重ね合わせを提供する。
+素材順と本編順を上下に表示し、追加境界と完成品の接続順を常時示す。表示画像の選択と挿入枚数の
+指定を分け、確定した追加範囲を親画面へ戻して既存の一括CAS確認を通す。途中ページとの一致から
+先頭を指定させず、手動終端・0枚の指定は保持する。
 通常の行サムネイルは引き続き可視範囲だけを縮小する。素材の既定枚数は共通定数13枚。
 全巻準備表は初期表示で前回要求と13枚の大きい方を使い、画面内の明示編集は保持する。
 GUIの素材準備は `frontmatter_bookwalker.py` が共有CDP接続と専用Pageを所有し、
@@ -1053,6 +1068,16 @@ GUIの素材準備は `frontmatter_bookwalker.py` が共有CDP接続と専用Pag
 巻き戻し、native capture proofを再利用する。素材AdapterはnativeモードとJPEG優先を維持し、
 native取得が返らない場合やCoreからfallback targetを要求された場合はUNKNOWNで止める。
 素材出所に`capture_policy=source-native-full-pixel-v2`を記録し、旧policyの素材を再利用しない。
+巻頭Adapterだけが公式試し読みの既知2段302転送を検証する。選択商品の
+`trial_reading`・同一UUID・正規`?sample=1`リンク、同じ主frameのGET Request連鎖、
+中間`viewer.bookwalker.jp/browserWebApi/03/view`の同一CIDと正確な商品`backUrl`、
+最終`/03/30/viewer.html?cid=<同一CID>&cty=2`の200をすべて要求する。
+Service Worker・未知query/fragment・host/path変更・連鎖欠落は認めない。
+通常Adapterの`_entry_content_ids_match()`は従来の完全一致で、巻頭Adapterだけがこの証拠を
+使って入口の2箇所の照合を通す。以後の`_initial_content_id`は実ビューアーCIDへ固定し、
+native provenance・巻き戻し・ページ変化のCID条件は緩和しない。
+取得完了時の`entry-provenance.json`を単巻サービスで再検証し、素材の
+`source.trial_redirect`へ保存する。選択商品URL/IDは元のまま保持し、再利用でも転送証拠を検証する。
 native画像の寸法検証ではJSの`Math.round()`と同じ正の半端切上げを使用する。
 専用Runnerは既存の保存確定後・ページ送り前の
 境界で指定枚数への到達を通知し、通常のENDやmax_pages例外を成功として扱わない。
