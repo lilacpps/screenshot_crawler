@@ -21,9 +21,9 @@ from screenshot_crawler.core.capture import CaptureResult
 
 MAX_SOURCE_BODY_BYTES: Final = 8 * 1024 * 1024
 MAX_SOURCE_PIXEL_COUNT: Final = 4_000_000
-# The purchased Reader can render native 1440 × 2048 pages. Use the same limit
-# for compositor capture and ROI output so either path can keep that resolution.
-MAX_TARGET_PIXEL_COUNT: Final = 1440 * 2048
+# A bounded processing budget, independent of any one book's exact page width.
+# Native 1441/1445 × 2048 pages use the same compositor and ROI output bound.
+MAX_TARGET_PIXEL_COUNT: Final = 4_000_000
 MAX_ROI_OPERATIONS: Final = 512
 WEBP_LOSSLESS_METHOD: Final = 4
 WEBP_LOSSLESS_QUALITY: Final = 80

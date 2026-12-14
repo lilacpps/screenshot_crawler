@@ -76,6 +76,12 @@ def _wrapped_muda_markup(markup: str) -> str:
             body = '<div class="recommend-grid__heading"><h2 class="recommend-grid__title">Related</h2></div>' + body
         for suffix in ("001", "002", "003"):
             body = body.replace(f'/books/134336/A000000{suffix}/', f'/books/{int(suffix)}/')
+        if name == "for-you":
+            body = body.replace(
+                '</ul>',
+                '<li class="recommend-grid__item"><a class="recommend-grid__link" '
+                'href="/books/4/?type=serialStory">Other format</a></li></ul>',
+            )
         markup = markup[:start] + section[:section.index('>') + 1] + '<div>' + body + '</div>' + markup[end:]
     return markup.replace(
         '</section></div></div></div></div></div>',
@@ -117,8 +123,8 @@ def _html(
     observed_angel = terminal_profile in {"angel-observed", "angel-wrapped", "angel-author-arrival"}
     is_muda = terminal_profile in {"muda", "muda-wrapped"}
     has_native_controls = observed_angel or is_muda
-    viewer_open = '<div class="comic-viewer">' if has_native_controls else ""
-    viewer_close = "</div>" if has_native_controls else ""
+    viewer_open = '<div class="comic-viewer">'
+    viewer_close = "</div>"
     header_controls = (
         '<div class="legacy-comic-header__bar is-entrance-delayed"><button class="close-button">Close</button>'
         '<div class="legacy-comic-header__menu legacy-comic-header__menu--pc">'
@@ -245,6 +251,11 @@ def _html(
           else if(window.__ejFixtureMode==='opacity-hidden-terminal'){{terminalShell.style.display='block';terminalShell.style.opacity='0';setTimeout(()=>terminalShell.style.opacity='1',250);}}
           else terminalShell.style.display='block';
           if({str(has_native_controls).lower()}){{document.body.classList.remove('toolbar-hidden');document.querySelector('.legacy-comic-header').hidden=false;document.querySelector('.legacy-comic-footer').hidden=false;}}
+          if(['transient-native-terminal','permanent-native-terminal'].includes(window.__ejFixtureMode)){{
+            const marker=document.querySelector('.book-last-dead-end__next,.book-last__next');
+            const parent=marker.parentNode,next=marker.nextSibling;marker.remove();
+            if(window.__ejFixtureMode==='transient-native-terminal')setTimeout(()=>parent.insertBefore(marker,next),180);
+          }}
           if({str(is_muda).lower()}&&window.__ejFixtureMode==='muda-transient-header'){{
             const header=document.querySelector('.legacy-comic-header'),footer=document.querySelector('.legacy-comic-footer');
             const parent=header.parentNode,next=header.nextSibling,title=header.querySelector('.legacy-comic-header__title');
@@ -270,7 +281,7 @@ def _html(
             const moduleParent=hydratingModule?.parentElement||null;
             const moduleNext=hydratingModule?.nextSibling||null;
             if(window.__ejFixtureMode==='transient-observed-terminal'){{
-              document.querySelector('.book-last-dead-end__inner').append(hydratingAction);
+              hydratingModule?.append(hydratingAction);
               setTimeout(()=>hydratingModule?.remove(),100);
               setTimeout(()=>{{
                 title.style.visibility='';controls.forEach(control=>control.style.visibility='');
@@ -425,6 +436,15 @@ def _runner_listing_html(*, account_mode: str = "present", mode: str = "normal")
         cover = '<img class="lazy-img" alt="Neutral Fixture　２巻【特典付き】">'
         if mode == "kan-bonus-unproven-wrong-title":
             cover = '<img class="lazy-img" alt="Other Fixture　２巻【特典付き】">'
+    elif mode.startswith("hyphen-subtitle-"):
+        title = "Neutral Fixture (2)"
+        cover = '<img class="lazy-img" alt="Neutral Fixture -Reading-2巻">'
+        if mode == "hyphen-subtitle-unproven-wrong-title":
+            cover = '<img class="lazy-img" alt="Other Fixture -Reading-2巻">'
+        elif mode == "hyphen-subtitle-cover-volume-wrong-title":
+            cover = '<img class="lazy-img" alt="Neutral Fixture -Reading-3巻">'
+        elif mode == "hyphen-subtitle-missing-cover-wrong-title":
+            cover = ""
     elif mode.startswith("joined-volume-"):
         title = "Neutral Fixture (2)"
         cover = '<img class="lazy-img" alt="Neutral Fixture２">'
@@ -517,6 +537,7 @@ def _runner_multi_slot_reader_html(*, mode: str, total: int) -> str:
       .book-last-dead-end[hidden],body.toolbar-hidden .legacy-comic-header__title,
       body.toolbar-hidden .legacy-comic-footer__page-output,body.toolbar-hidden .seekbar__slider{display:none}
       </style></head><body>
+      <div class="comic-viewer">
       <header class="legacy-comic-header__title">__TITLE__</header>
       <footer class="legacy-comic-footer__page-output">1 / __TOTAL__</footer>
       <input class="seekbar__slider" type="range" min="0" max="__MAX__" step="1" value="__MAX__">
@@ -538,6 +559,7 @@ def _runner_multi_slot_reader_html(*, mode: str, total: int) -> str:
         </div></div>
       </div>
       </main>
+      </div>
       <script>
       let current=1;const total=__TOTAL__,terminal=total+1;const mode=__MODE__;
       const sequence=[1,...Array.from({length:Math.floor(total/2)},(_,index)=>2+2*index),terminal];
@@ -625,6 +647,12 @@ async def _run_neutral_core_flow(
                 "abbreviated-wrong-title": "Neutral Fixture Other Volume(2)",
                 "subtitled-title": "Neutral Fixture 2 Exact subtitle",
                 "subtitled-wrong-title": "Neutral Fixture 2 Other subtitle",
+                "hyphen-subtitle-title": "Neutral Fixture -Reading-(2)",
+                "hyphen-subtitle-wrong-title": "Neutral Fixture -Other-(2)",
+                "hyphen-subtitle-volume-wrong-title": "Neutral Fixture -Reading-(3)",
+                "hyphen-subtitle-unproven-wrong-title": "Neutral Fixture -Reading-(2)",
+                "hyphen-subtitle-cover-volume-wrong-title": "Neutral Fixture -Reading-(2)",
+                "hyphen-subtitle-missing-cover-wrong-title": "Neutral Fixture -Reading-(2)",
                 "bare-volume-title": "Neutral Fixture　2",
                 "bare-volume-wrong-title": "Neutral Fixture　3",
                 "bare-volume-unproven-wrong-title": "Neutral Fixture　2",
@@ -673,7 +701,7 @@ async def _run_neutral_core_flow(
 
 @pytest.mark.parametrize(
     ("mode", "total"),
-    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7), ("kan-volume-title", 7), ("kan-bonus-volume-title", 7), ("joined-volume-title", 7)],
+    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7), ("kan-volume-title", 7), ("kan-bonus-volume-title", 7), ("joined-volume-title", 7), ("hyphen-subtitle-title", 7)],
 )
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
     browser_page: Page, tmp_path, monkeypatch, mode: str, total: int,
@@ -702,6 +730,10 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
         assert adapter._reader_title == "Neutral Fixture Volume(2)"
     if mode == "subtitled-title":
         assert adapter._reader_title == "Neutral Fixture 2 Exact subtitle"
+    if mode == "hyphen-subtitle-title":
+        assert adapter._reader_title == "Neutral Fixture -Reading-(2)"
+        assert not adapter._reader_title_matches("Neutral Fixture -Other-(2)")
+        assert not adapter._reader_title_matches("Neutral Fixture -Reading-2巻")
     if mode == "bare-volume-title":
         assert adapter._reader_title == "Neutral Fixture　2"
         assert adapter._reader_title_matches("Neutral Fixture (2)") is False
@@ -832,146 +864,24 @@ async def test_core_runner_accepts_each_observed_book_terminal_profile(
             assert sorted(archive.namelist()) == [f"page-{index:04d}.png" for index in range(1, 4)]
 
 
-@pytest.mark.parametrize("terminal_profile", ["angel-observed", "angel-wrapped"])
-async def test_core_runner_waits_for_exact_hidden_angel_terminal_to_settle(
-    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch,
-    terminal_profile: str,
+@pytest.mark.parametrize(("profile", "mode"), [
+    ("angel-observed", "transient-observed-terminal"),
+    ("angel-author-arrival", "permanent-hidden-observed-terminal"),
+    ("muda-wrapped", "muda-transient-header"),
+    ("muda-wrapped", "muda-persistent-partial-header"),
+])
+async def test_core_runner_finishes_independently_of_ancillary_hydration(
+    browser_page: Page, tmp_path, profile: str, mode: str,
 ) -> None:
-    from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
-
-    monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 2_000)
-    monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 20)
-    original_go_next = EbookJapanAdapter.go_next
-
-    async def seed_stale_terminal_cache(adapter, page):
-        adapter._terminal_diagnostics = {
-            "first_unknown": {"status": "identity-mismatch"},
-            "last_sample": {"status": "identity-mismatch"},
-        }
-        await original_go_next(adapter, page)
-
-    monkeypatch.setattr(EbookJapanAdapter, "go_next", seed_stale_terminal_cache)
-    original_evaluate = browser_page.evaluate
-    terminal_samples: list[dict[str, object]] = []
-
-    async def record_terminal_samples(expression, *args, **kwargs):
-        result = await original_evaluate(expression, *args, **kwargs)
-        if expression == FRAME_STATE_JS and isinstance(result, dict):
-            terminal = result.get("terminal")
-            if isinstance(terminal, dict) and terminal.get("profile") == "angel-dead-end-observed-controls":
-                terminal_samples.append(result)
-        return result
-
-    monkeypatch.setattr(browser_page, "evaluate", record_terminal_samples)
     adapter, result = await _run_neutral_core_flow(
-        browser_page,
-        tmp_path,
-        mode="transient-observed-terminal",
-        max_pages=10,
-        terminal_profile=terminal_profile,
-    )
-
-    assert result.stop_state.value == "end"
-    assert len(result.pages) == 3
-    assert adapter._capture_coverage_complete() is True
-    assert adapter._terminal_end_verified is True
-    transient = [sample for sample in terminal_samples if sample.get("status") == "unknown-terminal-marker"]
-    settled = [sample for sample in terminal_samples if sample.get("status") == "end"]
-    assert transient, json.dumps(terminal_samples, sort_keys=True)
-    assert settled, json.dumps(terminal_samples, sort_keys=True)
-    unknown = transient[0]
-    terminal = unknown["terminal"]
-    assert unknown["toolbarVisible"] is False
-    assert unknown["visibleSlots"] == []
-    assert terminal["nativeCounterVisible"] is False
-    assert terminal["visiblePageCanvasCount"] == 0
-    assert terminal["visibleSlotCount"] == 0
-    assert terminal["lotteryButtonCount"] == 1
-    assert terminal["headerRootCount"] == terminal["headerBarCount"] == terminal["headerMenuCount"] == 1
-    assert terminal["headerCounts"] == {
-        "close-button": 0,
-        "contents-button": 0,
-        "settings-button": 0,
-    }
-    new_arrival_partition = {"recommendNewArrival": 2} if terminal_profile == "angel-wrapped" else {}
-    assert terminal["partition"] == {
-        "review": 1,
-        "coupon": 1,
-        "lottery": 1,
-        "recommendAuthor": 2,
-        "recommendI2i": 1,
-        **new_arrival_partition,
-    }
-    assert settled[-1]["terminal"]["partition"] == {
-        "review": 1,
-        "coupon": 1,
-        "lottery": 1,
-        "recommendAuthor": 2,
-        "recommendI2i": 1,
-        "header": 3,
-        **new_arrival_partition,
-    }
-    assert settled[-1]["counterVisible"] is False
-    assert settled[-1]["terminal"]["headerCounts"] == {
-        "close-button": 1,
-        "contents-button": 1,
-        "settings-button": 1,
-    }
-    diagnostics = await adapter.collect_debug_metadata(browser_page)
-    terminal_wait = diagnostics["ebookjapan_terminal_wait"]
-    assert terminal_wait["first_unknown"]["status"] == "unknown-terminal-marker"
-    assert terminal_wait["first_unknown"]["unknown_outside_known_region_count"] == 0
-    assert terminal_wait["first_unknown"]["unknown_action_count"] == 1
-    assert terminal_wait["first_unknown"]["coverage_complete"] is True
-    assert any(sample["terminal"]["moduleCounts"]["author"] == 0 for sample in transient)
-    assert terminal_wait["last_sample"]["status"] == "end"
-    assert terminal_wait["last_sample"]["module_counts"]["author"] == 1
-
-
-@pytest.mark.parametrize("terminal_profile", ["angel-observed", "angel-author-arrival"])
-async def test_permanently_hidden_angel_terminal_times_out_without_packaging(
-    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch, terminal_profile: str,
-) -> None:
-    from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
-
-    monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 120)
-    monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 10)
-    with pytest.raises(UnknownPageStateError, match="did not produce a new full content frame"):
-        await _run_neutral_core_flow(
-            browser_page,
-            tmp_path,
-            mode="permanent-hidden-observed-terminal",
-            max_pages=10,
-            terminal_profile=terminal_profile,
-        )
-
-    output = tmp_path / "catalog-isolated" / "run"
-    manifest_path = output / "manifest.json"
-    if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        assert manifest.get("status") != "completed"
-    assert not list(tmp_path.rglob("*.zip"))
-
-
-async def test_author_arrival_terminal_waits_for_scoped_header_hydration(
-    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
-
-    monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 2_000)
-    monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 20)
-    adapter, result = await _run_neutral_core_flow(
-        browser_page, tmp_path, terminal_profile="angel-author-arrival",
-        mode="transient-observed-terminal", max_pages=10,
+        browser_page, tmp_path, terminal_profile=profile, mode=mode, max_pages=10,
     )
     assert result.stop_state.value == "end"
     assert len(result.pages) == 3 and adapter._capture_coverage_complete()
-    diagnostics = await adapter.collect_debug_metadata(browser_page)
-    wait = diagnostics["ebookjapan_terminal_wait"]
-    assert wait["first_unknown"]["status"] == "unknown-terminal-marker"
-    assert wait["first_unknown"]["variant"] == "author-arrival-only-v1"
-    assert wait["last_sample"]["status"] == "end"
-    assert wait["last_sample"]["author_arrival_shape_valid"] is True
+    assert adapter._terminal_end_verified
+    sample = (await adapter.collect_debug_metadata(browser_page))["ebookjapan_terminal_wait"]["last_sample"]
+    assert sample["contract_revision"] == "ebookjapan-terminal-v2"
+    assert sample["reason"] == "verified" and sample["coverage_complete"]
 
 
 async def test_core_runner_waits_for_delayed_signed_in_account_shell(
@@ -1009,6 +919,11 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("abbreviated-wrong-title", 5, UnknownPageStateError),
         ("abbreviated-kan-wrong-title", 5, UnknownPageStateError),
         ("subtitled-wrong-title", 5, UnknownPageStateError),
+        ("hyphen-subtitle-wrong-title", 5, UnknownPageStateError),
+        ("hyphen-subtitle-volume-wrong-title", 5, UnknownPageStateError),
+        ("hyphen-subtitle-unproven-wrong-title", 5, UnknownPageStateError),
+        ("hyphen-subtitle-cover-volume-wrong-title", 5, UnknownPageStateError),
+        ("hyphen-subtitle-missing-cover-wrong-title", 5, UnknownPageStateError),
         ("bare-volume-wrong-title", 5, UnknownPageStateError),
         ("bare-volume-unproven-wrong-title", 5, UnknownPageStateError),
         ("kan-volume-wrong-title", 5, UnknownPageStateError),
@@ -2220,485 +2135,138 @@ async def test_capture_rejects_finite_outline_qualifier_below_supported_dpr(
         await context.close()
 
 
-async def test_unknown_terminal_notice_is_not_classified_as_end(browser_page: Page) -> None:
-    baseline = await _show_terminal_profile(browser_page, "angel")
-    assert baseline["status"] == "end", json.dumps(baseline.get("terminal"), sort_keys=True)
-    await browser_page.evaluate(
-        """()=>{
-          document.querySelector('.book-last-dead-end__next').textContent+=' UNKNOWN NOTICE';
-        }"""
-    )
-    assert (await _frame(browser_page))["status"] == "unknown-terminal-marker"
-
-
-@pytest.mark.parametrize("profile", ["angel", "angel-observed"])
-async def test_angel_optional_new_arrival_requires_exact_two_action_shape(
-    browser_page: Page, profile: str,
-) -> None:
-    baseline = await _show_terminal_profile(browser_page, profile)
-    assert baseline["status"] == "end"
-    assert EbookJapanAdapter._is_verified_end_frame(baseline, total=3) is True
-    await browser_page.evaluate(
-        """markup=>document.querySelector('.book-last-dead-end__next')
-          .insertAdjacentHTML('beforebegin',markup)""",
-        NEW_ARRIVAL_MARKUP,
-    )
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "end", json.dumps(frame.get("terminal"), sort_keys=True)
-    terminal = frame["terminal"]
-    assert terminal["moduleCounts"]["newArrival"] == 1
-    assert terminal["newArrivalShapeValid"] is True
-    assert terminal["partition"]["recommendNewArrival"] == 2
-    assert terminal["actionPartitionComplete"] is True
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3) is True
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "module.querySelector('.recommend-grid__heading--more').remove()",
-        "module.querySelector('.recommend-grid__list').remove()",
-        "module.querySelector('ul').append(module.querySelector('li').cloneNode(true))",
-        "module.querySelector('ul').replaceWith(Object.assign(document.createElement('div'),{innerHTML:module.querySelector('ul').outerHTML}))",
-        "module.append(document.createElement('button'))",
-        "module.querySelector('.recommend-grid__link').style.display='none'",
-        "document.querySelector('.book-last-dead-end__next').before(module.cloneNode(true))",
-        "module.closest('.book-last-dead-end__inner').querySelector('.book-last-dead-end__author').append(module)",
-        "module.outerHTML=module.outerHTML.replace('<section','<div').replace('</section>','</div>')",
-    ],
-    ids=[
-        "missing-heading", "missing-list", "duplicate-item", "nested-list-wrapper",
-        "extra-action", "incomplete-visible-actions", "duplicate-module", "wrong-parent",
-        "wrong-module-tag",
-    ],
-)
-async def test_angel_new_arrival_rejects_unobserved_structure(
-    browser_page: Page, mutation: str,
-) -> None:
-    await _show_terminal_profile(browser_page, "angel")
-    await browser_page.evaluate(
-        """markup=>document.querySelector('.book-last-dead-end__next')
-          .insertAdjacentHTML('beforebegin',markup)""",
-        NEW_ARRIVAL_MARKUP,
-    )
-    await browser_page.evaluate(
-        f"""()=>{{const module=document.querySelector('.book-last-dead-end__new-arrival');{mutation}}}"""
-    )
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker", json.dumps(frame.get("terminal"), sort_keys=True)
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "module.querySelector('.recommend-grid__heading').href='/mypage/arrival-alerts/'",
-        "module.querySelector('.recommend-grid__link').href='https://example.org/books/134336/A000000012/'",
-        "module.querySelector('.recommend-grid__link').href='/books/134336/'",
-        "module.querySelector('ul').append(module.querySelector('li').cloneNode(true))",
-        "module.firstElementChild.className='unexpected-wrapper'",
-        "module.querySelector('.recommend-grid__link').style.display='none'",
-        "ui.parentElement.before(ui)",
-        "ui.after(ui.cloneNode(true))",
-        "const header=ui.firstElementChild; const nested=document.createElement('div'); ui.append(nested); nested.append(header)",
-    ],
-    ids=[
-        "wrong-heading-route", "foreign-item-link", "wrong-item-route", "duplicate-item",
-        "unexpected-wrapper", "hidden-item-link", "ui-outside-viewer", "duplicate-ui", "nested-header",
-    ],
-)
-@pytest.mark.parametrize("profile", ["angel-wrapped", "angel-author-arrival"])
-async def test_angel_wrapped_terminal_rejects_shape_drift(browser_page: Page, mutation: str, profile: str) -> None:
-    baseline = await _show_terminal_profile(browser_page, profile)
-    assert EbookJapanAdapter._is_verified_end_frame(baseline, total=3) is True
-    await browser_page.evaluate(
-        f"""()=>{{
-          const module=document.querySelector('.book-last-dead-end__new-arrival');
-          const ui=document.querySelector('.comic-viewer__ui');
-          {mutation}
-        }}"""
-    )
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker", json.dumps(frame.get("terminal"), sort_keys=True)
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3) is False
-
-
+@pytest.mark.parametrize("profile", ["angel-observed", "angel-author-arrival", "muda-wrapped"])
 @pytest.mark.parametrize("mutation", [
-    "inner.append(document.createElement('div'))",
-    "inner.prepend(inner.lastElementChild)",
-    "author.after(author.cloneNode(true))",
-    "author.remove()",
-    "document.querySelector('.book-last-dead-end__new-arrival').remove()",
-    "author.querySelector('.recommend-grid__heading').href='/books/123/'",
-    "author.querySelector('.recommend-grid__link').href='https://example.org/books/123/'",
-    "author.firstElementChild.className='unexpected-wrapper'",
-    "author.querySelector('.recommend-grid__link').style.visibility='hidden'",
-    "document.querySelector('.next-item__dead-end-text').textContent='Unknown notice'",
-    "document.body.insertAdjacentHTML('beforeend','<button style=\"position:fixed;top:90px\">Unknown action</button>')",
-    "document.querySelector('.legacy-comic-header button.settings-button').style.visibility='hidden'",
-    "inner.insertAdjacentHTML('beforeend','<div role=\"dialog\">Unknown modal</div>')",
+    "section.querySelector('a').href='https://example.org/changed?format=serial&extra=1#new'",
+    "section.querySelector('a').removeAttribute('href')",
+    "section.querySelector('ul').append(section.querySelector('li').cloneNode(true))",
+    "const wrapper=document.createElement('div');wrapper.className='new-wrapper';wrapper.append(...section.children);section.append(wrapper)",
+    "section.querySelector('.recommend-grid__heading')?.remove()",
+    "section.style.cssText='position:fixed;left:10000px'",
+    "section.after(section.cloneNode(true))",
+    "section.parentElement.prepend(section)",
+    "section.insertAdjacentHTML('beforeend','<button>Show more</button>')",
+    "section.remove()",
 ])
-async def test_author_arrival_terminal_rejects_unobserved_modules_and_actions(browser_page: Page, mutation: str) -> None:
-    baseline = await _show_terminal_profile(browser_page, "angel-author-arrival")
-    assert baseline["status"] == "end", baseline.get("terminal")
-    assert baseline["terminal"]["variant"] == "author-arrival-only-v1"
-    assert baseline["terminal"]["moduleCounts"]["i2i"] == 0
+async def test_end_ignores_recommendation_content_without_following_actions(
+    browser_page: Page, profile: str, mutation: str,
+) -> None:
+    baseline = await _show_terminal_profile(browser_page, profile)
+    assert EbookJapanAdapter._is_verified_end_frame(baseline, total=3)
     await browser_page.evaluate(f"""()=>{{
-      const inner=document.querySelector('.book-last-dead-end__inner');
-      const author=document.querySelector('.book-last-dead-end__author');
-      {mutation}
+      window.__terminalActionClicks=0;
+      document.addEventListener('click',()=>window.__terminalActionClicks++);
+      const section=document.querySelector('.recommend-grid');{mutation}
     }}""")
     frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker", frame.get("terminal")
-    assert not EbookJapanAdapter._is_verified_end_frame(frame, total=3)
+    assert frame["status"] == "end", frame.get("terminal")
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3)
+    assert browser_page.url == READER_URL
+    assert await browser_page.evaluate("window.__terminalActionClicks") == 0
 
 
-async def test_angel_observed_terminal_variant_partitions_only_scoped_controls(browser_page: Page) -> None:
-    frame = await _show_terminal_profile(browser_page, "angel-observed")
-
-    assert frame["status"] == "end", json.dumps(frame.get("terminal"), sort_keys=True)
-    terminal = frame["terminal"]
-    assert terminal["profile"] == "angel-dead-end-observed-controls"
-    assert terminal["variant"] == "lottery-plus-native-header-v1"
-    assert terminal["lotteryButtonCount"] == 1
-    assert terminal["headerRootCount"] == terminal["headerBarCount"] == terminal["headerMenuCount"] == 1
-    assert terminal["headerCounts"] == {
-        "close-button": 1,
-        "contents-button": 1,
-        "settings-button": 1,
-    }
-    assert terminal["partition"] == {
-        "review": 1,
-        "coupon": 1,
-        "lottery": 1,
-        "recommendAuthor": 2,
-        "recommendI2i": 1,
-        "header": 3,
-    }
-    assert terminal["actionPartitionComplete"] is True
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "",
-        "author.querySelector('a.recommend-grid__heading').href='/books/123/'",
-        "author.querySelector('.recommend-grid__more').replaceWith(document.createElement('span'))",
-        "i2i.querySelector('a.recommend-grid__link').href='https://example.org/books/123/'",
-        "i2i.firstElementChild.append(document.createElement('button'))",
-        "i2i.querySelector('li').append(document.createElement('span'))",
-    ],
-    ids=[
-        "observed-wrapper", "wrong-author-route", "wrong-heading-child",
-        "foreign-recommendation", "extra-action", "extra-item-child",
-    ],
-)
-async def test_angel_terminal_wrapped_recommendations_require_the_observed_structure(
-    browser_page: Page, mutation: str,
-) -> None:
-    await _show_terminal_profile(browser_page, "angel-observed")
-    await browser_page.evaluate(
-        f"""()=>{{
-          const author=document.querySelector('.book-last-dead-end__author');
-          const i2i=document.querySelector('.book-last-dead-end__i2i');
-          for(const module of [author,i2i]){{
-            const wrapper=document.createElement('div');
-            const heading=module.querySelector('.recommend-grid__heading')||document.createElement('div');
-            if(module===author)heading.href='/lists/authors/123/';
-            else heading.className='recommend-grid__heading';
-            heading.innerHTML='<h2 class="recommend-grid__title">Recommendations</h2>';
-            if(module===author)
-              heading.insertAdjacentHTML('beforeend','<span class="recommend-grid__more"><svg class="recommend-grid__more-icon"></svg></span>');
-            for(const link of module.querySelectorAll('.recommend-grid__link'))link.href='/books/123/';
-            wrapper.append(heading,module.querySelector('.recommend-grid__list'));
-            module.replaceChildren(wrapper);
-          }}
-          {mutation}
-        }}"""
-    )
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == ("unknown-terminal-marker" if mutation else "end")
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3) is (not mutation)
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "document.querySelector('.book-last-dead-end__banner-group').insertAdjacentHTML('beforeend','<button class=\"banner__row banner__row--lottery\">extra</button>')",
-        "document.querySelector('.legacy-comic-header__menu--pc').insertAdjacentHTML('beforeend','<button class=\"contents-button\">extra</button>')",
-        "document.querySelector('.legacy-comic-header').append(document.querySelector('.legacy-comic-header__menu--pc'))",
-        "document.querySelector('.book-last-dead-end__next').textContent='Unknown notice'",
-        "document.querySelector('.comic-viewer').insertAdjacentHTML('beforeend','<button class=\"close-button\" style=\"position:fixed;left:100px;top:100px\">outside</button>')",
-    ],
-    ids=["duplicate-lottery", "duplicate-header-button", "wrong-header-ancestry", "missing-marker", "fake-outside-header"],
-)
-@pytest.mark.parametrize("hidden_toolbar", [False, True], ids=["visible-header", "hidden-header-transient"])
-async def test_angel_observed_terminal_variant_rejects_unobserved_control_shapes(
-    browser_page: Page, mutation: str, hidden_toolbar: bool,
-) -> None:
-    baseline = await _show_terminal_profile(browser_page, "angel-observed")
-    assert baseline["status"] == "end", json.dumps(baseline.get("terminal"), sort_keys=True)
-    if hidden_toolbar:
-        await browser_page.evaluate(
-            """()=>{
-              document.querySelector('.legacy-comic-header__title').style.visibility='hidden';
-              document.querySelector('.legacy-comic-footer__page-output').style.visibility='hidden';
-              document.querySelectorAll('.legacy-comic-header button.close-button,.legacy-comic-header button.contents-button,.legacy-comic-header button.settings-button')
-                .forEach(button=>button.style.visibility='hidden');
-            }"""
-        )
-        transient = await _frame(browser_page, current=3)
-        assert transient["status"] == "unknown-terminal-marker"
-    await browser_page.evaluate(f"()=>{{{mutation}}}")
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker"
-
-
-@pytest.mark.parametrize("visible_header_count", [1, 2, 4])
-async def test_hidden_angel_terminal_rejects_partial_or_extra_header_controls(
-    browser_page: Page, visible_header_count: int,
-) -> None:
-    await _show_terminal_profile(browser_page, "angel-observed")
-    await browser_page.evaluate(
-        """visibleCount=>{
-          document.querySelector('.legacy-comic-header__title').style.visibility='hidden';
-          document.querySelector('.legacy-comic-footer__page-output').style.visibility='hidden';
-          const bar=document.querySelector('.legacy-comic-header__bar');
-          const buttons=[...bar.querySelectorAll('button.close-button,button.contents-button,button.settings-button')];
-          buttons.forEach(button=>button.style.visibility='hidden');
-          if(visibleCount===4){
-            const extra=document.createElement('button');extra.className='settings-button';extra.textContent='Extra';
-            extra.style.cssText='position:fixed;left:1800px;top:40px';bar.append(extra);buttons.push(extra);
-          }
-          buttons.slice(0,visibleCount).forEach(button=>button.style.visibility='');
-        }""",
-        visible_header_count,
-    )
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker"
-    if visible_header_count == 1:
-        assert frame["terminal"]["headerCounts"] == {
-            "close-button": 1, "contents-button": 0, "settings-button": 0,
-        }
-    elif visible_header_count == 2:
-        assert frame["terminal"]["headerCounts"] == {
-            "close-button": 1, "contents-button": 1, "settings-button": 0,
-        }
-    else:
-        assert frame["terminal"]["unknownActionCount"] == 1
-
-
-@pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-new-arrival", "muda"])
-@pytest.mark.parametrize(
-    "extra_markup",
-    [
-        '<button id="outside-action" style="position:fixed;left:100px;top:100px">Next</button>',
-        '<div class="review-module" style="position:fixed;left:100px;top:100px"><button>Extra</button></div>',
-        '<button class="checkout-action" style="position:fixed;left:120px;top:100px">Purchase</button>',
-        '<div role="dialog" aria-modal="true" style="position:fixed;left:100px;top:100px">Notice</div>',
-    ],
-    ids=["outside-action", "same-class-outside-root", "purchase-extra", "modal-extra"],
-)
-async def test_terminal_profiles_reject_unknown_or_mixed_visible_actions(
-    browser_page: Page, terminal_profile: str, extra_markup: str,
-) -> None:
-    baseline = await _show_terminal_profile(browser_page, terminal_profile)
-    assert baseline["status"] == "end", json.dumps(baseline.get("terminal"), sort_keys=True)
-    await browser_page.evaluate(
-        "extra=>document.body.insertAdjacentHTML('beforeend',extra)",
-        extra_markup,
-    )
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker"
-    assert frame["terminal"]["actionPartitionComplete"] is False or frame["terminal"]["modalCount"] > 0
-
-
-async def test_muda_terminal_rejects_purchase_action_inside_known_module(browser_page: Page) -> None:
-    baseline = await _show_terminal_profile(browser_page, "muda")
-    assert baseline["status"] == "end", json.dumps(baseline.get("terminal"), sort_keys=True)
-    await browser_page.evaluate(
-        """()=>document.querySelector('.book-last__cta').insertAdjacentHTML(
-          'beforeend','<button class="checkout-action">Purchase</button>')"""
-    )
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker"
-    assert frame["terminal"]["unknownActionCount"] == 1
-    assert frame["terminal"]["actionPartitionComplete"] is False
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "document.querySelector('.matilda-module').insertAdjacentHTML('beforeend','<a class=\"matilda-banner\" href=\"/books/134336/A000000006/\" target=\"_blank\">Duplicate</a>')",
-        "document.querySelector('.matilda-banner').target='_self'",
-        "document.querySelector('.matilda-banner').removeAttribute('href')",
-        "document.querySelector('.matilda-banner').parentElement.className='unknown-banner-parent'",
-        "document.body.insertAdjacentHTML('beforeend','<a class=\"matilda-banner\" href=\"/books/134336/A000000006/\" target=\"_blank\" style=\"position:fixed;left:40px;top:40px\">Outside</a>')",
-        "document.querySelector('.book-last__banner-group').insertAdjacentHTML('beforeend','<a class=\"unknown-banner-action\" href=\"/books/134336/A000000006/\" style=\"display:block;width:100px;height:20px\">Unknown</a>')",
-    ],
-    ids=["duplicate", "wrong-target", "missing-href", "wrong-parent", "outside", "unknown-banner-action"],
-)
-async def test_muda_terminal_rejects_unobserved_matilda_or_banner_actions(
-    browser_page: Page, mutation: str,
-) -> None:
-    baseline = await _show_terminal_profile(browser_page, "muda")
-    assert baseline["status"] == "end", json.dumps(baseline.get("terminal"), sort_keys=True)
-    assert baseline["terminal"]["partition"]["matildaBanner"] == 1
-    await browser_page.evaluate(f"()=>{{{mutation}}}")
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker", json.dumps(frame.get("terminal"), sort_keys=True)
-    assert frame["terminal"]["actionPartitionComplete"] is False
-
-
-@pytest.mark.parametrize("pending_shape", ["header-absent", "header-controls-hidden", "partial-header", "missing-rating-action"])
-@pytest.mark.parametrize("profile", ["muda", "muda-wrapped"])
-async def test_muda_partial_terminal_hydration_is_loading_not_end(
-    browser_page: Page, pending_shape: str, profile: str,
-) -> None:
-    baseline = await _show_terminal_profile(browser_page, profile)
-    assert baseline["status"] == "end"
-    if pending_shape == "header-absent":
-        await browser_page.evaluate(
-            "document.querySelector('.legacy-comic-header').remove();document.querySelector('.legacy-comic-footer').remove()"
-        )
-    elif pending_shape == "header-controls-hidden":
-        await browser_page.evaluate(
-            """()=>{document.querySelector('.legacy-comic-header__title').style.visibility='hidden';
-              document.querySelector('.legacy-comic-footer__page-output').style.visibility='hidden';
-              document.querySelectorAll('.legacy-comic-header button').forEach(button=>button.style.visibility='hidden');} """
-        )
-    elif pending_shape == "partial-header":
-        await browser_page.evaluate(
-            """()=>{document.querySelector('.legacy-comic-header__menu--pc button.settings-button').style.visibility='hidden';} """
-        )
-    else:
-        await browser_page.evaluate(
-            "document.querySelector('.book-last__next-item .next-item__rating')?.remove()"
-        )
-        await browser_page.evaluate("document.querySelector('.next-item__rating').remove()")
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "loading", json.dumps(frame.get("terminal"), sort_keys=True)
-    assert frame["terminal"]["profile"] == "muda-book-last"
-    assert frame["terminal"]["actionPartitionComplete"] is True
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3) is False
-
-
-async def test_muda_core_waits_for_header_and_known_actions_before_end(
-    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
-
-    monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 1_500)
-    monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 20)
-    original_evaluate = browser_page.evaluate
-    samples: list[dict[str, object]] = []
-
-    async def collect_frames(expression, *args, **kwargs):
-        result = await original_evaluate(expression, *args, **kwargs)
-        if expression == FRAME_STATE_JS and isinstance(result, dict):
-            samples.append(result)
-        return result
-
-    monkeypatch.setattr(browser_page, "evaluate", collect_frames)
-    adapter, result = await _run_neutral_core_flow(
-        browser_page, tmp_path, mode="muda-transient-header", max_pages=10, terminal_profile="muda",
-    )
-    assert result.stop_state.value == "end"
-    assert len(result.pages) == 3
-    assert adapter._capture_coverage_complete() is True
-    assert adapter._terminal_end_verified is True
-    transient = [sample for sample in samples if sample.get("status") == "loading"]
-    assert any(sample["terminal"].get("headerRootCount") == 0 for sample in transient)
-    assert any(
-        sample["terminal"].get("headerRootCount") == 1
-        and sample["terminal"].get("headerCounts") == {
-            "close-button": 0, "contents-button": 0, "settings-button": 0,
-        }
-        for sample in transient
-    )
-    settled = [sample for sample in samples if sample.get("status") == "end"]
-    assert settled
-    assert settled[-1]["terminal"]["partition"]["matildaBanner"] == 1
-    assert settled[-1]["terminal"]["headerCounts"] == {
-        "close-button": 1, "contents-button": 1, "settings-button": 1,
-    }
-
-
-@pytest.mark.parametrize("profile", ["muda", "muda-wrapped"])
-async def test_muda_persistent_partial_header_times_out_without_end_or_zip(
-    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch, profile: str,
-) -> None:
-    from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
-
-    monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 180)
-    monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 10)
-    with pytest.raises(UnknownPageStateError, match="did not produce a new full content frame"):
-        await _run_neutral_core_flow(
-            browser_page,
-            tmp_path,
-            mode="muda-persistent-partial-header",
-            max_pages=10,
-            terminal_profile=profile,
-        )
-    assert not list(tmp_path.rglob("*.zip"))
-
-
-async def test_muda_terminal_accepts_observed_author_heading_in_tall_viewport(browser_page: Page) -> None:
-    await browser_page.set_viewport_size({"width": 1906, "height": 1600})
-    baseline = await _show_terminal_profile(browser_page, "muda")
-    assert baseline["status"] == "end", json.dumps(baseline.get("terminal"), sort_keys=True)
-
-    frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "end", json.dumps(frame.get("terminal"), sort_keys=True)
-    assert frame["terminal"]["partition"]["author"] == 2
-
-
-@pytest.mark.parametrize("arrival", [False, True])
-async def test_muda_wrapped_terminal_counts_only_visible_scoped_actions(browser_page: Page, arrival: bool) -> None:
-    baseline = await _show_terminal_profile(browser_page, "muda-wrapped")
-    assert baseline["status"] == "end", baseline.get("terminal")
-    assert EbookJapanAdapter._is_verified_end_frame(baseline, total=3)
-    await browser_page.evaluate(
-        """arrival=>{
-          if(!arrival)document.querySelector('.book-last__new-arrival').remove();
-          for(const name of ['author','for-you','new-arrival']){
-            const section=document.querySelector('.book-last__'+name);
-            if(section)section.style.cssText='position:fixed;left:10000px';
-          }
-        }""", arrival,
-    )
+@pytest.mark.parametrize("profile", ["angel", "angel-observed", "angel-author-arrival", "muda", "muda-wrapped"])
+async def test_end_does_not_require_recommendations_banners_or_toolbar(browser_page: Page, profile: str) -> None:
+    await _show_terminal_profile(browser_page, profile)
+    await browser_page.evaluate("""()=>{
+      document.querySelectorAll('.recommend-grid,.review-module,.banner-group,.legacy-comic-header,.legacy-comic-footer').forEach(e=>e.remove());
+    }""")
     frame = await _frame(browser_page, current=3)
     assert frame["status"] == "end", frame.get("terminal")
-    assert frame["terminal"]["moduleCounts"]["newArrival"] == int(arrival)
-    assert frame["terminal"]["recommendationActionCounts"] == {
-        "i2i": 1, "author": 0, "forYou": 0, "newArrival": 0,
-    }
     assert EbookJapanAdapter._is_verified_end_frame(frame, total=3)
 
 
+@pytest.mark.parametrize("profile", ["angel-observed", "muda-wrapped"])
 @pytest.mark.parametrize("mutation", [
-    "document.querySelector('.book-last__new-arrival').append(document.createElement('div'))",
-    "document.querySelector('.book-last__new-arrival').after(document.querySelector('.book-last__new-arrival').cloneNode(true))",
-    "document.querySelector('.book-last__new-arrival .recommend-grid__link').href='https://invalid.example/books/134336/A000000012/'",
-    "document.querySelector('.book-last__author .recommend-grid__link').href='/books/1/A000000001/'",
-    "document.querySelector('.book-last__i2i > div').insertAdjacentHTML('beforeend','<button>Unknown</button>')",
-    "document.querySelector('.book-last__inner').append(document.createElement('div'))",
-    "document.querySelector('.legacy-comic-header').after(document.querySelector('.legacy-comic-header').cloneNode(true))",
-    "document.body.append(document.querySelector('.legacy-comic-header button.settings-button'))",
+    "root.after(root.cloneNode(true))",
+    "inner.after(inner.cloneNode(true))",
+    "document.body.append(root)",
+    "root.parentElement.className='unknown-shell'",
+    "document.body.insertAdjacentHTML('beforeend','<button style=\"position:fixed;top:90px\">Unknown</button>')",
+    "inner.insertAdjacentHTML('beforeend','<div role=\"dialog\">Unknown modal</div>')",
+    "inner.insertAdjacentHTML('beforeend','<div popover=\"manual\">Unknown notice</div>');inner.lastElementChild.showPopover()",
+    "document.querySelector('.legacy-comic-footer__page-output').textContent='2 / 3'",
+    "document.querySelector('.legacy-comic-footer__page-output').textContent='unknown'",
+    "document.querySelector('.legacy-comic-header__title').textContent='Other book'",
+    "document.querySelector('.comic-viewer__scroll-container').prepend([...document.querySelectorAll('.comic-viewer__page-slot')].at(-1))",
+    "root.style.cssText='position:fixed;left:10000px'",
+    "root.style.opacity='0'",
 ])
-async def test_muda_wrapped_terminal_rejects_unknown_structure_and_actions(browser_page: Page, mutation: str) -> None:
-    baseline = await _show_terminal_profile(browser_page, "muda-wrapped")
+async def test_terminal_context_changes_cannot_produce_verified_end(
+    browser_page: Page, profile: str, mutation: str,
+) -> None:
+    baseline = await _show_terminal_profile(browser_page, profile)
     assert baseline["status"] == "end", baseline.get("terminal")
-    await browser_page.evaluate(mutation)
+    await browser_page.evaluate(f"""()=>{{
+      const root=document.querySelector('.book-last,.book-last-dead-end');
+      const inner=root.firstElementChild;{mutation}
+    }}""")
     frame = await _frame(browser_page, current=3)
-    assert frame["status"] == "unknown-terminal-marker", frame.get("terminal")
+    assert frame["status"] != "end", frame.get("terminal")
     assert not EbookJapanAdapter._is_verified_end_frame(frame, total=3)
+
+
+@pytest.mark.parametrize(("profile", "mutation", "status"), [
+    ("angel", "document.querySelector('.book-last-dead-end__next').textContent='Unknown notice'", "unknown-terminal-marker"),
+    ("angel", "document.querySelector('.book-last-dead-end__next').append(document.createElement('button'))", "unknown-terminal-marker"),
+    ("angel", "document.querySelector('.book-last-dead-end__next').remove()", "loading"),
+    ("angel", "document.body.append(document.querySelector('.book-last-dead-end__next'))", "unknown-terminal-marker"),
+    ("muda", "document.querySelector('.book-last__next').remove()", "loading"),
+    ("muda", "document.querySelector('.book-last__cta').remove()", "loading"),
+    ("muda", "const e=document.querySelector('.book-last__next');e.after(e.cloneNode(true))", "unknown-terminal-marker"),
+    ("muda", "document.body.append(document.querySelector('.book-last__cta'))", "unknown-terminal-marker"),
+])
+async def test_terminal_requires_its_native_marker_or_next_volume_signature(
+    browser_page: Page, profile: str, mutation: str, status: str,
+) -> None:
+    await _show_terminal_profile(browser_page, profile)
+    await browser_page.evaluate(f"()=>{{{mutation}}}")
+    frame = await _frame(browser_page, current=3)
+    assert frame["status"] == status, frame.get("terminal")
+    assert not EbookJapanAdapter._is_verified_end_frame(frame, total=3)
+
+
+@pytest.mark.parametrize("mutation", [
+    "document.querySelector('.cta-button__read-btn').textContent='Purchase next volume'",
+    "document.querySelector('.book-last__next').replaceChildren(document.createElement('span'))",
+    "const cta=document.querySelector('.book-last__cta');const wrapper=document.createElement('section');wrapper.append(...cta.children);cta.append(wrapper)",
+    "document.querySelector('.book-last__cta').insertAdjacentHTML('beforeend','<button>Other offer</button>')",
+])
+async def test_next_volume_controls_are_never_followed_or_required_for_end(browser_page: Page, mutation: str) -> None:
+    await _show_terminal_profile(browser_page, "muda-wrapped")
+    await browser_page.evaluate(f"""()=>{{
+      window.__terminalActionClicks=0;
+      document.addEventListener('click',()=>window.__terminalActionClicks++);{mutation}
+    }}""")
+    frame = await _frame(browser_page, current=3)
+    assert frame["status"] == "end", frame.get("terminal")
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=3)
+    assert browser_page.url == READER_URL
+    assert await browser_page.evaluate("window.__terminalActionClicks") == 0
+
+
+@pytest.mark.parametrize("profile", ["angel-observed", "muda-wrapped"])
+@pytest.mark.parametrize("delayed", [False, True])
+async def test_core_runner_bounds_native_terminal_hydration(
+    browser_page: Page, tmp_path, monkeypatch: pytest.MonkeyPatch, profile: str, delayed: bool,
+) -> None:
+    from screenshot_crawler.site_adapters.ebookjapan import adapter as adapter_module
+
+    monkeypatch.setattr(adapter_module, "_FRAME_READY_WAIT_MS", 120 if not delayed else 1_000)
+    monkeypatch.setattr(adapter_module, "_FRAME_POLL_MS", 10)
+    mode = "transient-native-terminal" if delayed else "permanent-native-terminal"
+    if delayed:
+        adapter, result = await _run_neutral_core_flow(
+            browser_page, tmp_path, terminal_profile=profile, mode=mode, max_pages=10,
+        )
+        assert result.stop_state.value == "end" and len(result.pages) == 3
+        assert adapter._terminal_end_verified
+    else:
+        with pytest.raises(UnknownPageStateError, match="did not produce a new full content frame"):
+            await _run_neutral_core_flow(
+                browser_page, tmp_path, terminal_profile=profile, mode=mode, max_pages=10,
+            )
+        assert not list(tmp_path.rglob("*.zip"))
 
 
 @pytest.mark.parametrize("terminal_profile", ["angel", "angel-observed", "angel-author-arrival", "muda"])
@@ -2772,9 +2340,9 @@ async def test_adapter_traverses_all_pinned_slots_before_accepting_neutral_end(
     terminal_snapshot = await browser_page.evaluate(FRAME_STATE_JS, {"expectedCurrent": 2})
     assert terminal_snapshot["status"] == "end", json.dumps(terminal_snapshot.get("terminal"), sort_keys=True)
     assert terminal_snapshot["terminal"]["profile"] == {
-        "angel": "angel-dead-end",
-        "angel-observed": "angel-dead-end-observed-controls",
-        "muda": "muda-book-last",
+        "angel": "dead-end",
+        "angel-observed": "dead-end",
+        "muda": "book-last",
     }[terminal_profile]
     assert terminal_snapshot["terminal"]["visiblePageCanvasCount"] == 0
     assert adapter._capture_coverage_complete() is True
@@ -2816,6 +2384,7 @@ async def test_reader_end_is_rejected_until_every_frozen_slot_was_captured(
           document.querySelector('.viewer-last-shell').style.display='block';
           const marker=document.querySelector('.book-last-dead-end');
           if(marker)marker.style.display='block';
+          document.querySelector('.legacy-comic-footer__page-output').textContent='3 / 3';
         }"""
     )
 

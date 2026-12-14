@@ -1,5 +1,149 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## 1441/1445px幅と表紙に証明された副題（2026-12-14）
+
+2026-12-13 22:31開始の通常Batchは6冊をcompletedとして記録し、その後の5冊が
+1441×2048／1445×2048の本文canvasで旧2,949,120画素上限に達して0ページで停止した。
+対象は『三ツ星カラーズ』7/8巻（Source 61140/61139）と『マケン姫っ！』22～24巻
+（Source 61143/61142/61141）。最後に『NOT LIVES』9巻（Item 60840 / Source 61147、
+`A001625276`）が購入済み一覧とReaderのタイトル不一致で停止した。
+今回の失敗は終端判定ではなく、すべて本文保存前に起きていた。
+
+現在の `MAX_TARGET_PIXEL_COUNT` は4,000,000。viewport fit、D compositor PNG decode、
+source ROIのtarget検証・再構成・出力に同じ有限の処理予算を使う。
+source側の既存4,000,000画素上限、8 MiB body上限、ROI操作数、4096 CSS px/axisの
+viewport上限、60秒のcapture予算は変更しない。寸法そのものを画素同一性の証明にはしない。
+フレーム・source/response/ROIの紐付け、2回のD参照、全画素比較、alpha・lossless roundtrip、
+atomic spreadと通常の停止条件は維持する。4,000,000画素のPNGは処理し、
+2001×2000のPNGはpixel decodeを行う前に拒否する。
+
+『NOT LIVES』9巻の同一購入済みカードで、caption `NOT LIVES（9）`、
+cover alt `NOT LIVES -ノットライヴス-9巻`、Reader `NOT LIVES -ノットライヴス-(9)` を
+実サイト確認した。短いcaptionが省略したdash区切りの副題をcoverから証明できず、
+さらにcoverのN巻→Readerの(N)という既存aliasをcover由来のタイトルへ適用していなかった。
+
+現在は同じ商品リンク内の一意の表紙から、正規化したcaptionの完全なbaseと巻番号を
+保つ `作品名 -副題- N巻` をaliasとして取得できる。副題は空でなく、dash区切りを
+明確に保持する。別作品/別巻/ゼロ埋め巻/不明な区切り/未証明の表紙は拒否する。
+入場時のcover aliasにも既存のone-way N巻→(N)比較を適用するが、副題・特典は削除しない。
+入場後は実Readerの正規化した完全タイトルをpinし、以後の表記変化にaliasを再適用しない。
+購入済みの静的/可視証拠、カード安定化・click直前再確認、A-ID・商品path・Reader routeは維持する。
+タイトルや商品ごとのハードコード、Catalog metadata変更による回避は行わない。
+
+検証は `.tmp/ej-20261214/` に隔離。旧コードで人工Readerのtitle不一致1件と
+1441/1445×2048のC capture拒否2件を再現した。修正後のtitle/size対象101件はpass、skip 0。
+人工source fixtureは端のtileの余り幅/高さも描画して、奇数幅でも正確なROI coverageを
+検証する。対応するReader→END→ZIP、別副題/別巻/表紙欠落・不一致の拒否も含む。
+
+共有CDPの専用Pageでは3対象の失敗を再現し、修正後は通常Runnerの隔離出力で
+『三ツ星カラーズ』7巻1441×2048と『マケン姫っ！』22巻1445×2048の各3ページを保存した。
+『NOT LIVES』9巻も完全な副題を含むReaderタイトルをpinし、1080×1536の3ページを保存した。
+前2対象の6ページは既存の `source-pixel-equivalence-failed` によるfresh D/PNG、
+『NOT LIVES』の3ページはC/WebPだった。画素比較条件は緩めていない。
+9ファイルすべてのdecode・寸法・encoded/RGBA SHA-256をmanifestと記録済みproofへ照合し、
+各対象のordinalが連続して減少することを確認した。監査は同じrootの `audit.json`。
+`max_pages=3` による意図した停止であり、全巻END/ZIPの確認ではない。
+通常Catalog/Watchlist/既存ZIPを変更せず、購入・basket操作も行っていない。
+CLI/config/output形式、終端v2、Core/Discovery/Batchの契約は変更していない。
+
+最終のebookjapan全Unit/生成Chromium Integrationは605件pass、skip 0（373.75秒）。
+ログは同じ証拠rootの `affected.log`。変更箇所Ruffと `git diff --check` はpass。
+全体Ruffには未変更のマンガPark関連DTZ001が2件残る。
+Full pytest/他サイトIntegration/独立Research suiteは、site-localのtitle/処理予算変更で
+shared Core/Modelや恒久Probeに変更がないため未実施。実サイトは各3ページまでで、
+全巻END/ZIP作成や通常Batchの再実行・既存失敗Runの完成化は行っていない。
+
+
+## 終端判定 v2（2026-12-13）
+
+`ebookjapan-terminal-v2` は、本文取得完了と既知の最終画面の証拠でENDを判定する。
+旧判定のおすすめURL・カード数・module順序・banner・headerボタン数・hydrationの
+組合せ別variantは廃止した。おすすめのquery・外部origin・fragment・表記、heading/listの
+wrapper、件数、可視性、欄の欠落/重複/順序はENDの必須条件にしない。
+
+### ENDに必要な証拠
+
+1. 購入済み入場時にpinした同じdocument / purchased route / layout / slot nodeと順序。
+   表示されているタイトル・totalにも矛盾がないこと。
+2. 全slotの正常captureが完了し、ordinalの進行が最後まで終わっていること。
+   最終captureに結びついた通常の左端advanceを経ること。capture前のEND表示は拒否する。
+3. viewport内の本文slot / 本文canvas / capture partが0であること。
+4. 唯一の既知の終端rootとdirect innerが可視でviewport内にあり、
+   `viewer-last-shell → viewer-liber__viewer-last-cell → comic-viewer__custom-cell--interactive`
+   の既知chainでpinしたlayout内に属し、同じ唯一のViewerにあること。
+5. 終端rootに応じた固有の証拠が成立すること。
+   - `dead-end`: `.book-last-dead-end` と、そのinner直下の唯一の
+     `.next-item.book-last-dead-end__next`。表示文言は正規化後に
+     「この作品はここまでです」と一致し、marker内に操作要素がない。
+   - `book-last`: `.book-last` と、そのinner直下の唯一の
+     `div.next-item.book-last__next` および `div.cta-button.book-last__cta`。
+     この2領域の内部button、ラベル、リンク、wrapperはENDの必須条件にしない。
+6. 可視modal / popover、混在した別系統の終端、領域外の未分類操作がないこと。
+   counterが可視なら解析可能で、current/totalがどちらもpinした全ページ数と一致する。
+
+おすすめ・review・bannerはinner直下の既知領域（`.recommend-grid` / `.review-module` /
+`.banner-group`）としてのみ扱い、任意の内部操作・リンク先を検証せず、操作もしない。
+次巻案内の2領域と、同じViewer直下のheader/footer/UIも内部操作の完備や件数を要求しない。
+可視の操作がこれらの領域外にあればUNKNOWNとする。欄自体を示すclassや、終端root・
+shellの同一性まで推測で無視する変更ではない。
+
+既知rootが表示され、固有marker/案内領域の生成だけが未完了なら `LOADING` とし、
+従来の `_FRAME_READY_WAIT_MS=20_000` の範囲で待つ。malformed marker、duplicate native領域、
+modal、Reader/slot変更、領域外操作はUNKNOWNとして即停止する。
+終端を示すpositive evidenceのない本文消失だけではENDにしない。
+旧Angel専用のUNKNOWN待機heuristicは削除した。
+
+### 診断・設定・出力
+
+`ebookjapan_terminal_wait` のfirst_unknown/last_sampleには `contract_revision`、
+`profile`（`dead-end` / `book-last` / `unknown-modal`）、固定enumの `reason`、
+root/shell/marker/案内領域/本文消失/coverageのboolとcountを保存する。
+おすすめURLや本文、任意のラベルは保存しない。旧variant/module/partition/header内訳は廃止した。
+UNKNOWNのerrorは `terminal evidence is invalid (<reason>)` とし、
+おすすめの変更をReader identity変更と誤解させるメッセージを避ける。
+CLI/YAML、購入済み入場・source/画素の証明、ページ順序・max_pages・same-content guard、
+画像/manifest/ZIP形式とCore/Discovery/Catalogの契約は変更していない。
+
+### 確認状況と制約
+
+21:09開始の通常Batchで失敗した『雑貨店とある』4巻（Item 60829 / Source 61136、
+`A002800126`）は167ページ保存後、for-you欄の `?type=serialStory` に旧URL検証が対応せず
+停止していた。直前のquery値限定の修正も、このv2では不要になった。
+元Runのread-only監査では167ページのordinalが166→0の完全順序で、全画像のdecode、
+寸法、manifestと記録済みoutput proofのencoded/RGBA SHA-256が一致した。
+これは保存画像と記録の整合性確認で、source ROI再構成の再実行ではない。
+その監査は `.tmp/ej-terminal-20261213/failed-run-audit.json`。
+
+v2の検証用出力は `.tmp/ej-terminal-v2/` に隔離している。人工Unit/Chromiumは、
+取得→END→ZIP、全slot coverageと最終advanceのbinding、2系統の終端表示、
+おすすめ・header・banner・次巻buttonの変更許容、本文残留・Reader変化・未知の領域外操作・
+modal/marker異常の拒否、native markerの有界生成待ちを検証する。
+旧variant固有のURL/カード数/header件数の拒否testは、変更を許容するtestへ置換した。
+
+実サイトの終端predicate確認は通常の購入済み入場とnative seek、最終本文の確認、
+通常の左端advanceを使う。seekは全slot取得の代わりにはしないため、
+このProbeは全巻再取得・通常Batchの完了・ZIP作成の証拠ではない。
+通常Catalog/Watchlist/既存ZIPは変更せず、専用Pageだけをcloseする。
+対応は既知の2系統の終端に限る。未知rootや不明状態をENDへ推測変換しない。
+
+共有CDPの専用Pageでは『雑貨店とある』4巻（167ページ、`book-last`）、
+『よぅ、アクアリスト』3巻（203ページ、`dead-end`）、Angel 10巻
+（287ページ、`dead-end`）の最終本文 `[1,0]` と通常advance後のv2終端predicateを確認した。
+3件とも `reason=verified`、可視本文/slot/modal/領域外操作は0で、専用Pageはclose済み。
+証拠は `live-zakkaten.json` / `live-you.json` / `live-angel.json`。
+next/CTA内部のbutton依存を外した最終差分後の追加Probeは、通常Catalogが別processで
+使用中だったため実行しなかった。既知のnext/CTA領域は先の実サイト観測で確認済みで、
+内部button/label/wrapper変更の許容は人工Chromiumで検証している。
+
+最終のebookjapan全Unit/生成Chromium Integrationは589件pass、skip 0（372.21秒）。
+ログは `affected-final.log`。初回の広い回帰ではcoverage拒否4件がcounter不一致で先に
+拒否され、期待error文字列と合わなかったため、表示counterを最終値へ揃えてcoverage拒否
+そのものを検証するfixtureへ修正した。最終selectionにはこの4件も含む。
+変更箇所Ruffと `git diff --check` はpass。全体Ruffには未変更のマンガPark関連DTZ001が2件。
+Full pytest/他サイトIntegration/Researchは、Site Adapter内の終端契約に閉じた変更で
+shared Core/Modelやresearch helperを変更していないため未実施。
+
+
 ## タイトル全体の空白・全半角正規化と区切りなし巻番号（2026-12-12）
 
 『さらば、佳き日』7巻（Item 60831 / Source 61138、`A002794566`）は、一覧captionの
@@ -67,70 +211,16 @@ ebookjapanの全Unit/生成Chromium Integrationは610件pass、skip 0。
 変更箇所Ruffとdiff checkはpass。全体Ruffには既存のマンガPark関連DTZ001が2件残る。
 Full pytest/Research/他サイトIntegrationはsite-localのタイトルhelper修正のため未実施。
 
-## Author/new-arrival terminal without i2i (2026-12-10)
+## 過去の全巻取得証拠（2026-12-10）
 
-Both attempts of the 06:23 normal Batch for 『よぅ、アクアリスト』3巻
-(Item 60670 / Source 60977, `A006180262`) saved all 203 pages and then timed
-out in `wait_for_change`. Both manifests contain exact ordered ordinal coverage
-202 through 0 with 203 C/WebP parts (`failed-coverage.json` in the verification
-directory below). The earlier capture budget fix was active. Both
-saved terminal diagnostics and a bounded shared-CDP reproduction show a
-fully hydrated 12-action `.book-last-dead-end` with no i2i section. The old
-classifier required i2i before partitioning any actions, leaving an empty
-partition even after all three native header buttons appeared. Waiting
-longer cannot make that unsupported structure pass.
-
-The new `author-arrival-only-v1` variant accepts only the observed five
-direct children in order: review, exact nested dead-end marker, coupon/lottery
-group, new arrival, and author recommendations. Both recommendation sections
-must use the sole classless DIV wrapper. Author heading/item URLs must match
-the same-origin author-list/series routes; new arrival must use the exact
-arrival-alert heading and one product item. The sole native header must be a
-DIV directly inside the sole direct Reader UI DIV. All three header actions,
-coupon/lottery/review actions, both arrival links and every author heading/item
-link must be visible and exhaustively partitioned. Unknown/outside actions,
-extra/duplicate/reordered modules, changed markers, malformed/hidden links,
-modals and incomplete page-slot coverage cannot produce verified END.
-Existing i2i-bearing profiles retain their i2i requirement. Header hydration
-can wait only within the existing bounds; timeouts and acquisition settings
-are unchanged. Safe diagnostics include the variant, structural proof,
-direct-child count and expected author action count.
-
-Before/after live probes reached the same final ordinals `[1,0]` through the
-native seek control, then made one normal left-edge advance without captures
-or Catalog/Watchlist writes. The former predicate returned UNKNOWN; the new
-frame and Python END predicates passed with 12 classified actions and no
-unknown actions. Evidence: `output/verification/ej-terminal-20261210/before.json`
-and `after.json`.
-
-The separate full-volume production Runner then saved all 203 pages as
-1440 × 2048 C/WebP parts and reached verified END after 1,297 ms of terminal
-hydration. The final sample has complete coverage, the five validated modules,
-12 classified visible actions, three native header controls and no unknown
-actions. Independent manifest inspection confirmed exact ordinal order 202
-through 0. All 203 files passed decode/dimension, encoded SHA-256, decoded
-RGBA and recorded source/output hash checks. Packaging produced a ZIP with
-exactly the manifest's 203 images; every archived payload hash and ZIP CRC
-passed. The full acquisition plus audit/packaging took 1,573.61 seconds.
-Evidence, retained manifest/page proofs and ZIP are under
-`output/verification/ej-terminal-20261210/`; `full-report.json` records the
-terminal samples, per-file audit and archive path/hash. The archive SHA-256 is
-`15183e1071e0f7d7b4196388f2090902c407c5ee62461be3e50c4f7e5651d9dc`.
-The dedicated Page closed. Catalog/Watchlist and the original failed runs
-remain unchanged. This is an isolated full-volume Runner/ZIP verification,
-not a normal Catalog Batch completion or a new resume/promotion path.
-
-Validation: all ebookjapan Unit and generated Chromium Integration tests passed
-599 cases with zero skips (`output/verification/ej-terminal-20261210/pytest-affected.log`).
-Coverage includes the new profile's Runner-to-END/ZIP flow, exact sequence
-coverage, visible-canvas rejection, bounded partial-header hydration and
-unknown/duplicate/reordered/outside/malformed-action rejection. Restoring the
-old predicate fails the new generated terminal fixture (`test-before.log`);
-after the fix its normal/delayed/opacity-hidden flows pass (`test-after.log`).
-Targeted Ruff and whitespace checks pass. Whole-tree Ruff retains the two
-pre-existing Manga Park DTZ001 findings. Full pytest and Research tests were
-not run: this is a site-local terminal change with no research-helper or
-shared production changes.
+『よぅ、アクアリスト』3巻（Item 60670 / Source 60977、`A006180262`）は、
+旧判定のi2i必須条件により203ページ保存後に停止していた。当時のvariant追加後、
+隔離したproduction Runnerで全203ページ（1440×2048 C/WebP）、END、ZIP作成を確認した。
+順序202→0、全ファイルのdecode/寸法/encoded・RGBA hash、ZIP payload/CRCを監査済み。
+証拠は `output/verification/ej-terminal-20261210/full-report.json`、ZIP SHA-256は
+`15183e1071e0f7d7b4196388f2090902c407c5ee62461be3e50c4f7e5651d9dc`。
+これは旧判定での全巻取得記録であり、v2の全巻実行の証拠ではない。
+現行判定は先頭のv2契約に従い、i2iやauthor/new-arrivalの構造・件数は要求しない。
 
 ## Capture budget for native spreads (2026-12-10)
 
@@ -180,66 +270,23 @@ Targeted Ruff and changed-file whitespace checks passed. Whole-tree
 findings. Full pytest and Research/Probe tests were not run for this narrow
 site-local change; no shared production or research helper was changed.
 
-## Wrapped book-last terminal sections (2026-12-09)
+## 既知のbook-last終端の観測（2026-12-09）
 
-Normal direct Batch for 『あそびあそばせ』14巻 (Item 60668 / Source 60975,
-`A003599552`) saved all 146 pages, then stopped at `unknown-terminal-marker`.
-The saved diagnostics show complete ordered coverage, unchanged Reader identity,
-zero visible body canvases and the scoped `.book-last` shell. The failure was
-an unsupported terminal layout: eight sections instead of seven, recommendation
-heading/list wrappers, and a native header inside `.comic-viewer__ui`.
-The exception's generic "changed identity" wording did not indicate an actual
-product or document mismatch in this case.
-
-The classifier retains the existing seven-module profile and adds
-`wrapped-recommendations-v1`. This variant requires the observed sole classless
-`DIV` around each i2i, author and for-you recommendation heading/list. Author
-headings must target the same-origin `/lists/authors/<id>/` route; each list item
-must target `/books/<series>/`. An optional eighth new-arrival section uses the
-same wrapped layout, the exact `/mypage/arrival-alerts/all/` heading and one
-`/books/<series>/<product>/` item. No other direct inner child is accepted.
-The native header is a `DIV` directly inside the sole direct
-`.comic-viewer__ui` `DIV`; its bar/menu ancestry and all three visible native
-controls remain required. Missing/partial header or required controls wait only
-within the existing 20-second bound. Unknown/outside actions, duplicate or
-malformed sections, modal state and incomplete coverage cannot produce END.
-
-Recommendation sections can be below the viewport on the tall terminal page.
-For this structurally validated variant, the exhaustive visible action partition
-must match each section's actual visible count, including zero. It no longer
-requires a visible author, for-you or new-arrival link when that section is
-outside the viewport. No scrolling, recommendation/next-volume clicks or
-inferred native page numbers are introduced. Safe terminal diagnostics include
-the fixed variant and per-section visible counts. Existing CLI/YAML and capture,
-source/pixel, access and coverage contracts are unchanged.
-
-A bounded shared-CDP check reproduced the original failure, then entered the
-same owned product at 1/146, used the native seek control for the final single
-ordinal 0, and made one normal left-edge advance. The updated frame predicate
-and Python END verifier passed with 15 fully classified visible actions, three
-native header controls and zero unknown actions. Author, for-you and new-arrival
-actions were below the viewport and correctly counted as zero. Evidence:
-`output/verification/ej-terminal-20261209/live.json`. The dedicated Pages closed;
-the probe made no capture calls or Catalog/Watchlist writes. This verifies the
-terminal predicate, not a new full-volume Batch or ZIP. Existing failed-run files
-are retained; there is no new resume or automatic failure-to-completion path.
-
-Validation: all ebookjapan Unit and local Chromium Integration tests passed
-564 cases with zero skips. This includes wrapped terminal Runner-to-ZIP flows,
-off-viewport recommendations, optional arrivals, incomplete coverage, bounded
-partial-header waits and malformed/duplicate/outside-action rejection. Log:
-`output/verification/ej-terminal-20261209/pytest-affected.log`. Targeted Ruff and
-changed-file whitespace checks passed. Whole-tree `ruff check src tests`
-reported two pre-existing DTZ001 findings in Manga Park discovery/policy tests.
-Full pytest and Research/Probe tests were not run for this site-local change;
-no research helper was changed. Full-volume live reacquisition remains untested.
+『あそびあそばせ』14巻（Item 60668 / Source 60975、`A003599552`）は、
+146ページ保存後に旧判定が8-section/wrappedおすすめ構造を認識できず停止した。
+同じ購入済み商品の最後のsingle ordinal 0から通常advanceを行い、終端を確認した。
+観測記録は `output/verification/ej-terminal-20261209/live.json`。
+現行v2ではこの最終画面を `book-last` として扱い、おすすめのwrapper・件数・位置や
+headerの生成状況をENDに要求しない。全slot取得、Reader同一性、本文消失、
+固有のnext/CTA領域、modal/領域外操作の不在は引き続き必要。
+当時のProbeは全巻再取得やZIP/Catalog更新を行っていない。
 
 ## Native 1440 × 2048 Reader pages (2026-12-06)
 
 Batch diagnostics for Item 60659 / Source 60966 recorded a purchased Reader at
 its first content frame with zero pages saved. The selected 1440 × 2048 canvas
 exceeded the former 2,000,000-pixel limit during viewport fitting. The
-adapter now uses one 2,949,120-pixel limit per part for viewport fitting,
+adapter now uses the 4,000,000-pixel processing budget described above for viewport fitting,
 compositor PNG decoding, and source ROI reconstruction and output. Oversized
 PNGs are rejected before pixel decoding. The 4096 CSS-pixel per-axis viewport
 limit and the existing frame, surface and pixel proof rules still apply.
@@ -247,7 +294,8 @@ Normal Batch uses the new limit automatically through its existing settings.
 
 A generated Chromium regression reproduced the failure with the former limit
 and verified C WebP output at 1440 × 2048 after the fix. A unit regression
-checks that a 1441 × 2048 compositor PNG is rejected before decoding. In
+now checks rejection of a 2001 × 2000 compositor PNG before decoding; native
+1441/1445 × 2048 pages are supported. In
 shared Crawler Chrome, a bounded production Runner with the same target
 identity as Batch saved the owned volume's cover and first spread as three
 1440 × 2048 C WebP pages. The saved file and decoded RGBA hashes matched the
@@ -776,58 +824,14 @@ part. Once it commits complete coverage, the normal
 left-edge advance can hit the direct, non-interactive
 `.comic-viewer__pair--solo-right` wrapper to the left of its sole pinned slot.
 
-All three affected Readers showed the exact dead-end marker with one extra
-classless `DIV` inside each author and related-recommendation section. The
-classifier accepts the wrapped shape only with the observed heading, list and
-item structure. In this shape the author heading targets the same-origin
-`/lists/authors/<id>/` route and each item targets `/books/<id>/`. All visible
-actions still require a scoped classification, and the Runner requires complete
-ordered slot coverage before END. This behavior uses the existing direct Batch /
-CLI configuration.
-
-In a bounded shared-CDP check, normal owned entry reached 1/196, 1/200 and
-1/143 for the three products. The native seek control opened their last
-frames. The production capture path returned one C part from ordinal 0 for
-each even total and two C parts from ordinals 1 and 0 for the 143-page Reader.
-The x=12 target check bound each even total to its solo-right wrapper and the
-odd total to a pinned page slot. A single advance in each Reader reached a
-terminal frame that passed the scoped action partition. The probe sampled
-only the final frames, with no full slot coverage, Batch completion, ZIP or
-Catalog write. The probe Pages were closed.
-The ebookjapan regression selection passed 503 distinct tests with zero skips,
-including the generated Chromium flow through END and ZIP for an eight-page
-fixture and the existing two-part resume cases.
-
-The 2026-12-06 Batch for 『偽聖女クソオブザイヤー』5巻 (`A005963249`,
-Item 60659 / Source 60966) saved all 143 pages and stopped after the final
-advance. The diagnostics show a stable route, complete ordered coverage and
-the exact terminal marker. The new-arrival shape failed validation, and the
-three controls revealed during hydration fell outside the recognized header.
-The saved terminal DOM shows one classless `DIV` around the new-arrival heading
-and list, plus a native header inside a direct `.comic-viewer__ui` `DIV`.
-
-The optional new-arrival section accepts the existing direct layout or one
-classless `DIV` around its heading and list. The wrapped shape requires a
-same-origin `/mypage/arrival-alerts/all/` heading and exactly one item with
-a same-origin `/books/<series>/<product>/` link. Both actions must be visible
-and classified as `recommendNewArrival`. The native header is recognized as
-a direct Viewer child or as the `DIV` header inside one direct
-`.comic-viewer__ui` `DIV`. Its three controls still require the exact bar/menu
-ancestry. Duplicate wrappers, malformed links, extra or outside actions, and
-persistent incomplete hydration fail closed. The existing capture coverage
-and exact marker checks still gate END.
-
-A bounded shared-CDP check of the same owned product entered at 1/143 and
-used the native seek control to reach 143/143 with pinned ordinals 1 and 0.
-One left-edge advance at 2880 × 2048 CSS pixels and DPR ≈ 1 reached a frame
-that passed `_is_verified_end_frame`. It had 14 classified visible actions,
-including both new-arrival actions, and zero unknown actions. The native
-header root was recognized with its controls hidden in this sample. The
-generated Chromium fixture also verifies the wrapped header with the three
-controls visible, delayed hydration, and Runner completion through ZIP.
-The live probe covered the terminal predicate and made no captures or
-Catalog writes. The ebookjapan unit and browser regression selection passed
-all 518 tests with zero skips.
+The same live checks observed the native dead-end notice and the known
+recommendation regions in these final screens. Current terminal acceptance is
+specified by v2 above; recommendation URLs, wrappers and toolbar hydration do
+not determine completion. The original bounded probes sampled only the final
+frames, without full capture coverage, Batch completion, ZIP or Catalog writes.
+The 2026-12-06 observation of a new-arrival wrapper and a header under
+`.comic-viewer__ui` is retained as site evidence under
+`output/verification/`; it is no longer a separate runtime terminal variant.
 
 ## Stage 02 bounded Viewer observations and accepted one-work D baseline
 
@@ -957,7 +961,7 @@ The earlier isolated production CoreRunner run `core-run-angel10-20261107-162050
 
 A subsequent isolated full-baseline attempt (`core-run-angel10-20261107-184139-316247`) historically stopped before `CrawlerRunner.run` because Playwright `BrowserType.connect_over_cdp` timed out after 180 seconds while initializing the shared browser. At that time a bounded Node WebSocket did receive a read-only `Browser.getVersion` response; no Page was created. A separate 10-second attach-only check, including `no_defaults=True`, also timed out. On 2026-11-07 at 19:53:57 JST another 10-second check ended in `TimeoutError` after 10.369 seconds and cleanup ended STOPPED. The user later restarted shared Crawler Chrome, after which Playwright attachment recovered and the 200001 and 202212 CoreRunner attempts above were performed. The cause of the earlier attach stall remains unknown.
 
-An earlier owned Angel 10 normal-navigation probe reached one exact viewport-visible terminal marker after the final left-edge advance, with all 287 slots pinned and zero visible page slots. Its 12 visible actions shared the `.book-last-dead-end__inner`: one review action, one line-coupon action and ten recommendation actions; no destination was opened. A later bounded terminal metadata sample recorded 13 visible actions: review 1, line coupon 1, lottery 1, recommendation links 7, and three native header controls scoped under the same pinned Viewer header/bar/menu. No action was followed. Those checkpoints predated the observed new-arrival hydration. The runtime has separate explicit partitions for the legacy line-coupon profile and lottery/header variant, with the optional new-arrival partition described in the current terminal contract above; all require full ordered slot coverage and reject any unknown or extra action. The 200001 run later reached END but remains PARTIAL because its current manifest was lost; the later 215910 by 399914 run is the accepted manifest-retained one-work D baseline.
+An earlier owned Angel 10 normal-navigation probe reached one exact viewport-visible terminal marker after the final left-edge advance, with all 287 slots pinned and zero visible page slots. Its 12 visible actions shared the `.book-last-dead-end__inner`: one review action, one line-coupon action and ten recommendation actions; no destination was opened. A later bounded terminal metadata sample recorded 13 visible actions: review 1, line coupon 1, lottery 1, recommendation links 7, and three native header controls scoped under the same pinned Viewer header/bar/menu. No action was followed. Those checkpoints predated the observed new-arrival hydration. The current runtime uses the v2 dead-end family above; those historical action counts and optional recommendation modules are not completion requirements. Full ordered slot coverage, the bound final advance, native terminal evidence and modal/outside-region guards remain required. The 200001 run later reached END but remains PARTIAL because its current manifest was lost; the later 215910 by 399914 run is the accepted manifest-retained one-work D baseline.
 
 A separate owned Mudazumo 1 probe reached 193/193, made one validated normal edge advance, then remained `loading` for its 20-second bound with route stable, zero visible slots, and toolbar visible. A metadata-only snapshot found a distinct `.book-last` root with review, next-item, CTA, banner, and recommendation modules. Twelve visible actions were recorded; no CTA or recommendation was clicked; fresh entry restored 1/193. The local implementation has a separate scoped classifier for this observed profile. This was a terminal research probe, not a full Mudazumo capture/Batch run. No Batch, repeated Full Discovery, or Stage 05 live E2E is claimed.
 

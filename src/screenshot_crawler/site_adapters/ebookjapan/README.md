@@ -123,6 +123,15 @@ Reader title must still match the full cover title, including the bonus marker.
 Different volumes, works, bonus text, missing bonus text or unproven covers
 cannot use this alias; other suffixes are not inferred.
 
+A short `作品名(N)` caption may omit a hyphen-delimited reading/subtitle.
+The same product's unique cover can prove the observed
+`作品名 -副題- N巻` form when the complete normalized base and explicit volume
+match the caption. The complete cover title must stabilize and survive the
+pre-click recheck. Initial Reader matching also applies the existing one-way
+`N巻` to `(N)` alias to this cover-proven title. The subtitle is retained in
+full; a wrong or unproven subtitle/volume cannot match. The Reader's own exact
+normalized title is pinned after entry, as before.
+
 Title comparisons use NFKC and remove Unicode whitespace throughout, including
 spaces within the work name, full/half-width spaces, tabs and line breaks.
 Owned-card stabilization, the immediate pre-click alias check and the pinned
@@ -162,8 +171,9 @@ not depend on a fixed entry viewport, DPR, canvas backing size, or canvas rect;
 the existing fit still derives its Page viewport from the live canvas.
 
 Viewport fitting, compositor PNG decoding, and source ROI output share a
-per-part limit of 2,949,120 pixels, covering the observed 1440 × 2048 Reader
-pages. A PNG over the limit is rejected before pixel decoding. The fitted
+per-part processing budget of 4,000,000 pixels, including the observed
+1440/1441/1445 × 2048 Reader pages. This is a finite resource bound rather than
+one book's exact dimension. A PNG over the limit is rejected before pixel decoding. The fitted
 viewport is still limited to 4096 CSS pixels per axis.
 
 The direct capture hook has a bounded budget of at least 60 seconds, preserving
@@ -187,53 +197,54 @@ read the exact total. The manifest labels this frame `final_single`. After
 full ordered coverage, the left-edge hit may be on the exact
 `.comic-viewer__pair--solo-right` wrapper, to the left of its sole pinned slot.
 
-The `author-arrival-only-v1` dead-end variant supports the observed absence
-of i2i only with exactly five ordered direct children: review, nested exact
-dead-end marker, coupon/lottery group, wrapped new arrival and wrapped author
-recommendations. Both wrappers and their same-origin heading/item routes must
-pass structural validation. The sole native header must be a DIV directly
-inside the sole direct Reader UI DIV. Every author link, both arrival links,
-all three header buttons and the review/coupon/lottery actions must be visible
-and exhaustively classified. Unknown/extra/duplicate/reordered structure or
-actions and incomplete capture coverage remain fail-closed. Other dead-end
-profiles retain their i2i requirement. No capture, access, timeout or CLI
-setting changes are required for this terminal variant.
+## Terminal completion
 
-On 2026-12-10, an isolated production Runner on the owned
-『よぅ、アクアリスト』3巻 captured all 203 pages as 1440 × 2048 C/WebP,
-reached verified END after 1.297 seconds, and packaged all 203 images into a
-ZIP. File/RGBA hashes, dimensions, exact page order and ZIP payload/CRC checks
-passed. Evidence: `output/verification/ej-terminal-20261210/full-report.json`.
-No Catalog/Watchlist data was written; existing failed runs remain unchanged.
+`ebookjapan-terminal-v2` uses the same pinned Reader document, purchased route,
+layout and slot inventory; complete ordered capture coverage; the bound final
+left-edge advance; and a visible, native terminal screen. A visible counter
+must parse and equal the full pinned total. No visible body slot/canvas/part,
+modal/popover or unknown action outside the known regions may remain.
 
-Angel END requires the exact terminal marker and exhaustive scoped action
-partition. Author and related recommendations may use the observed sole
-classless `DIV` around their heading and item list. In that shape the author
-heading links to the site's author listing and the item links point to site
-series pages. The optional new-arrival section has one heading and one item
-link, both visible. It supports the direct heading and list or one classless
-`DIV` around both. The wrapped heading and item must link to the same-origin
-arrival alerts and product pages, respectively. The three native header
-controls can be under the direct Reader header or under its header inside one
-direct `.comic-viewer__ui` `DIV`. Full capture coverage and a complete action
-partition are required for END. Muda END is scoped to the pinned seven-module
-`.book-last` layout, or the observed wrapped recommendation variant with an
-optional eighth new-arrival section. The wrapped variant validates all three
-recommendation heading/list wrappers and same-origin series/author links;
-new-arrival requires the arrival-alerts heading and one product link. Its header
-must be inside the sole direct `.comic-viewer__ui` `DIV`. Each recommendation
-section's visible action count must match the exhaustive partition, including
-zero for sections below the viewport. The fixed variant and visible counts are
-included in safe terminal diagnostics. The 2026-12-09 bounded live check passed
-the terminal predicate for the owned 『あそびあそばせ』14巻 (146 pages), without
-a new full-volume capture, ZIP or Catalog write; see `note/15_ebookjapan.md`.
-The terminal classifier recognizes only the observed single `a.matilda-banner`
-under its exact banner module and reports `loading` during bounded
-header/control hydration while all visible actions are classified and none
-are outside, modal or risky. Muda END requires the complete three-control
-header and exact required action partition after full ordered coverage.
-Missing modules, malformed/duplicate anchors, unknown/outside actions and
-persistent partial hydration remain fail-closed.
+The two supported terminal families share one classifier and Python verifier:
+
+- `dead-end`: one `.book-last-dead-end`, its direct inner and one direct
+  `.next-item.book-last-dead-end__next` with the exact normalized native notice
+  and no controls inside the notice.
+- `book-last`: one `.book-last`, its direct inner and one direct
+  `div.next-item.book-last__next` plus `div.cta-button.book-last__cta`.
+  Button names, labels and inner wrappers do not define completion.
+
+Both must be visible in the viewport, belong to the sole pinned Viewer/layout,
+and retain the observed shell/custom-cell chain. Missing native markers or
+next-volume regions may hydrate within the existing 20-second bound. Malformed
+or duplicate native evidence, changed Reader identity, modal state and unknown
+actions outside the known regions fail closed. Body disappearance alone is
+insufficient. Runtime END additionally requires every frozen slot to have been
+captured, with the final advance bound to the last committed frame.
+
+Direct inner recommendation/review/banner regions and the pinned Viewer's
+direct header/footer/UI are ancillary. Their presence, order, wrappers,
+card/control counts, visibility, labels, link paths, queries, origins and
+fragments do not determine END. Links and controls inside these regions and
+the next-volume regions are never followed. Unknown actions outside them still
+prevent completion. These rules replace the former lottery/header,
+author/arrival and wrapped-recommendation variants, including the temporary
+`?type=serialStory` exception.
+
+Safe terminal diagnostics report the contract revision, family and fixed
+reason, native marker/region evidence, body absence and ordered capture
+coverage. They no longer export recommendation URL checks or exhaustive
+module/header/action partitions. CLI/YAML, entry rights, source/pixel proof,
+capture order, image output and packaging are unchanged.
+
+Bounded shared-CDP probes on 2026-12-13 confirmed final `[1, 0]` content and
+the v2 terminal predicate for the owned 167-page 『雑貨店とある』4巻,
+203-page 『よぅ、アクアリスト』3巻 and 287-page Angel 10. They did not
+capture full volumes or update Catalog/Watchlist/archives. The final removal
+of next/CTA button dependencies has generated-browser validation; a further
+live probe was blocked by another process holding the normal Catalog lock.
+The native next/CTA regions were already present in the live observations.
+See `note/15_ebookjapan.md` for evidence and validation limits.
 
 ## Stage 03 source-native research update
 

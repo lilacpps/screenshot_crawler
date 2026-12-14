@@ -117,39 +117,12 @@ _FRAME_STATUS_ENUM = frozenset(
         "unknown-terminal-marker",
     }
 )
-_TERMINAL_PROFILE_ENUM = frozenset(
-    {"angel-dead-end", "angel-dead-end-observed-controls", "muda-book-last", "unknown-modal"}
-)
-_TERMINAL_VARIANT_ENUM = frozenset(
-    {"line-coupon-only-v1", "lottery-plus-native-header-v1", "wrapped-recommendations-v1", "author-arrival-only-v1"}
-)
-_TERMINAL_MODULE_KEYS = (
-    "review",
-    "coupon",
-    "author",
-    "i2i",
-    "newArrival",
-    "nextItem",
-    "cta",
-    "banner",
-    "forYou",
-)
-_TERMINAL_HEADER_KEYS = ("close-button", "contents-button", "settings-button")
-_TERMINAL_PARTITION_KEYS = (
-    "review",
-    "coupon",
-    "lottery",
-    "recommendAuthor",
-    "recommendI2i",
-    "recommendNewArrival",
-    "header",
-    "nextItem",
-    "cta",
-    "banner",
-    "matildaBanner",
-    "author",
-    "forYou",
-)
+_TERMINAL_CONTRACT_REVISION = "ebookjapan-terminal-v2"
+_TERMINAL_PROFILE_ENUM = frozenset({"dead-end", "book-last", "unknown-modal"})
+_TERMINAL_REASON_ENUM = frozenset({
+    "verified", "terminal-structure-mismatch", "body-visible", "modal-visible",
+    "counter-not-final", "outside-action", "native-terminal-hydrating", "terminal-marker-mismatch",
+})
 
 
 def _safe_frame_status(value: object) -> str:
@@ -162,12 +135,6 @@ def _safe_count(value: object) -> int | None:
 
 def _safe_bool(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
-
-
-def _safe_count_map(value: object, keys: tuple[str, ...]) -> dict[str, int | None] | None:
-    if not isinstance(value, Mapping):
-        return None
-    return {key: _safe_count(value.get(key)) for key in keys}
 
 
 def _safe_counter(value: object) -> dict[str, int] | None:
@@ -266,7 +233,7 @@ class EbookJapanAdapter(SiteAdapter):
 
     def get_capture_timeout_ms(self, default_ms: int) -> int:
         # A native spread needs paired compositor samples, source/ROI proof,
-        # and lossless encoding for up to two 1440 x 2048 parts. Keep this
+        # and lossless encoding for up to two native parts. Keep this
         # bounded budget independent of the shorter page-change wait.
         return max(default_ms, _CAPTURE_BUDGET_MS)
 
@@ -279,7 +246,7 @@ class EbookJapanAdapter(SiteAdapter):
             reader_title_matches_owned_title(self._owned_title or "", value)
             or (
                 self._owned_subtitled_title is not None
-                and normalize_title(value) == normalize_title(self._owned_subtitled_title)
+                and reader_title_matches_owned_title(self._owned_subtitled_title, value)
             )
         )
 
@@ -847,79 +814,44 @@ class EbookJapanAdapter(SiteAdapter):
         self, frame: Mapping[str, object], *, elapsed_ms: int
     ) -> dict[str, object]:
         terminal = frame.get("terminal")
-        terminal_map = terminal if isinstance(terminal, Mapping) else {}
-        dead_end = frame.get("deadEnd")
-        marker = dead_end[0] if isinstance(dead_end, list) and len(dead_end) == 1 else None
-        marker_map = marker if isinstance(marker, Mapping) else {}
-        marker_rect = marker_map.get("rect")
-        marker_rect_map = marker_rect if isinstance(marker_rect, Mapping) else {}
-        native_counter_visible = _safe_bool(terminal_map.get("nativeCounterVisible"))
-        counter = (
-            _safe_counter(terminal_map.get("nativeCounter"))
-            if native_counter_visible is True
-            else None
-        )
-        status = _safe_frame_status(frame.get("status"))
-        profile = terminal_map.get("profile")
-        variant = terminal_map.get("variant")
+        terminal = terminal if isinstance(terminal, Mapping) else {}
+        profile, reason = terminal.get("profile"), terminal.get("reason")
         parts, visible_slots = frame.get("parts"), frame.get("visibleSlots")
-        return {
-            "status": status,
+        sample = {
+            "status": _safe_frame_status(frame.get("status")),
             "elapsed_ms": _safe_count(elapsed_ms),
             "route_stable": _safe_bool(frame.get("routeStable")),
             "slot_count": _safe_count(frame.get("slotCount")),
             "part_count": len(parts) if isinstance(parts, list) else None,
             "visible_slot_count": len(visible_slots) if isinstance(visible_slots, list) else None,
-            "visible_action_count": _safe_count(frame.get("visibleActions")),
             "coverage_complete": self._capture_coverage_complete(),
+            "contract_revision": _TERMINAL_CONTRACT_REVISION
+            if terminal.get("contractRevision") == _TERMINAL_CONTRACT_REVISION else None,
             "profile": profile if isinstance(profile, str) and profile in _TERMINAL_PROFILE_ENUM else None,
-            "variant": variant if isinstance(variant, str) and variant in _TERMINAL_VARIANT_ENUM else None,
-            "root_count": _safe_count(terminal_map.get("rootCount")),
-            "inner_count": _safe_count(terminal_map.get("innerCount")),
-            "root_visible": _safe_bool(terminal_map.get("rootVisible")),
-            "inner_visible": _safe_bool(terminal_map.get("innerVisible")),
-            "root_in_viewport": _safe_bool(terminal_map.get("rootInViewport")),
-            "inner_in_viewport": _safe_bool(terminal_map.get("innerInViewport")),
-            "inside_pinned_layout": _safe_bool(terminal_map.get("insidePinnedLayout")),
-            "viewer_identity_valid": _safe_bool(terminal_map.get("viewerIdentityValid")),
-            "shell_chain_valid": _safe_bool(terminal_map.get("shellChainValid")),
-            "marker_count": _safe_count(terminal_map.get("markerCount")),
-            "marker_inside_inner": _safe_bool(terminal_map.get("markerInsideInner")),
-            "marker_visible": _safe_bool(terminal_map.get("markerVisible")),
-            "marker_text_exact": _safe_bool(terminal_map.get("markerTextExact")),
-            "marker_controls": _safe_count(terminal_map.get("markerControls")),
-            "visible_page_canvas_count": _safe_count(terminal_map.get("visiblePageCanvasCount")),
-            "modal_count": _safe_count(terminal_map.get("modalCount")),
-            "action_inventory_capped": _safe_bool(terminal_map.get("actionInventoryCapped")),
-            "new_arrival_shape_valid": _safe_bool(terminal_map.get("newArrivalShapeValid")),
-            "author_arrival_shape_valid": _safe_bool(terminal_map.get("authorArrivalShapeValid")),
-            "author_arrival_expected_author_actions": _safe_count(terminal_map.get("authorArrivalExpectedAuthorActions")),
-            "module_child_count": _safe_count(terminal_map.get("moduleChildCount")),
-            "action_partition_complete": _safe_bool(terminal_map.get("actionPartitionComplete")),
-            "unknown_action_count": _safe_count(terminal_map.get("unknownActionCount")),
-            "unknown_outside_known_region_count": _safe_count(
-                terminal_map.get("unknownOutsideKnownRegionCount")
-            ),
-            "unknown_action_scope_known": _safe_bool(terminal_map.get("unknownActionScopeKnown")),
-            "risky_action_count": _safe_count(terminal_map.get("riskyActionCount")),
-            "module_counts": _safe_count_map(terminal_map.get("moduleCounts"), _TERMINAL_MODULE_KEYS),
-            "header_root_count": _safe_count(terminal_map.get("headerRootCount")),
-            "header_global_count": _safe_count(terminal_map.get("headerGlobalCount")),
-            "header_bar_count": _safe_count(terminal_map.get("headerBarCount")),
-            "header_menu_count": _safe_count(terminal_map.get("headerMenuCount")),
-            "header_counts": _safe_count_map(terminal_map.get("headerCounts"), _TERMINAL_HEADER_KEYS),
-            "recommendation_action_counts": _safe_count_map(
-                terminal_map.get("recommendationActionCounts"), ("i2i", "author", "forYou", "newArrival")
-            ),
-            "partition": _safe_count_map(terminal_map.get("partition"), _TERMINAL_PARTITION_KEYS),
-            "native_counter_visible": native_counter_visible,
-            "native_counter": counter,
-            "marker_in_viewport": _safe_bool(marker_rect_map.get("viewport")),
-            "marker_controls_visible": _safe_count(marker_map.get("controls")),
-            "marker_text_exact_frame": _safe_bool(marker_map.get("textExact")),
-            "visible_slots_empty": visible_slots == [],
-            "parts_empty": parts == [],
+            "reason": reason if isinstance(reason, str) and reason in _TERMINAL_REASON_ENUM else None,
+            "native_counter_visible": _safe_bool(terminal.get("nativeCounterVisible")),
+            "native_counter": _safe_counter(terminal.get("nativeCounter"))
+            if terminal.get("nativeCounterVisible") is True else None,
         }
+        for name, key in (
+            ("root_count", "rootCount"), ("inner_count", "innerCount"),
+            ("visible_page_canvas_count", "visiblePageCanvasCount"), ("modal_count", "modalCount"),
+            ("marker_count", "markerCount"), ("marker_controls", "markerControls"),
+            ("next_item_count", "nextItemCount"), ("cta_count", "ctaCount"),
+            ("outside_action_count", "outsideActionCount"), ("ancillary_action_count", "ancillaryActionCount"),
+        ):
+            sample[name] = _safe_count(terminal.get(key))
+        for name, key in (
+            ("root_visible", "rootVisible"), ("inner_visible", "innerVisible"),
+            ("root_in_viewport", "rootInViewport"), ("inner_in_viewport", "innerInViewport"),
+            ("inside_pinned_layout", "insidePinnedLayout"), ("shell_chain_valid", "shellChainValid"),
+            ("viewer_identity_valid", "viewerIdentityValid"), ("signature_valid", "signatureValid"),
+            ("signature_pending", "signaturePending"), ("marker_inside_inner", "markerInsideInner"),
+            ("marker_visible", "markerVisible"), ("marker_text_exact", "markerTextExact"),
+        ):
+            sample[name] = _safe_bool(terminal.get(key))
+        return sample
+
 
     def _record_terminal_frame_sample(
         self, frame: Mapping[str, object], *, elapsed_ms: int
@@ -939,316 +871,64 @@ class EbookJapanAdapter(SiteAdapter):
             self._terminal_diagnostics["first_unknown"] = dict(sample)
 
     @staticmethod
-    def _is_waitable_angel_terminal_unknown(
-        frame: Mapping[str, object], *, total: int
-    ) -> bool:
+    def _is_verified_end_frame(frame: Mapping[str, object], *, total: int) -> bool:
+        """Validate completion evidence, independent of ancillary UI content."""
         if (
-            frame.get("status") != "unknown-terminal-marker"
+            type(total) is not int or total <= 0
+            or frame.get("status") != "end"
             or frame.get("routeStable") is not True
             or type(frame.get("slotCount")) is not int
             or frame.get("slotCount") != total
-            or frame.get("parts") != []
-            or frame.get("visibleSlots") != []
-            or frame.get("counterVisible", False) is not False
-            or type(frame.get("visibleActions")) is not int
+            or frame.get("parts") != [] or frame.get("visibleSlots") != []
         ):
             return False
-        dead_end = frame.get("deadEnd")
-        if not isinstance(dead_end, list) or len(dead_end) != 1 or not isinstance(dead_end[0], Mapping):
-            return False
-        marker = dead_end[0]
-        marker_rect = marker.get("rect")
         terminal = frame.get("terminal")
         if not isinstance(terminal, Mapping):
             return False
-        unknown_actions = terminal.get("unknownActionCount")
-        visible_actions = terminal.get("visibleActionCount")
-        outside_unknown_actions = terminal.get("unknownOutsideKnownRegionCount")
-        return (
-            terminal.get("profile") == "angel-dead-end-observed-controls"
-            and terminal.get("variant") in {"lottery-plus-native-header-v1", "author-arrival-only-v1"}
-            and type(terminal.get("rootCount")) is int
-            and terminal.get("rootCount") == 1
-            and type(terminal.get("innerCount")) is int
-            and terminal.get("innerCount") == 1
-            and terminal.get("rootVisible") is True
-            and terminal.get("innerVisible") is True
-            and terminal.get("rootInViewport") is True
-            and terminal.get("innerInViewport") is True
-            and terminal.get("shellChainValid") is True
-            and terminal.get("insidePinnedLayout") is True
-            and type(terminal.get("visibleSlotCount")) is int
-            and terminal.get("visibleSlotCount") == 0
-            and type(terminal.get("visiblePageCanvasCount")) is int
-            and terminal.get("visiblePageCanvasCount") == 0
-            and type(terminal.get("modalCount")) is int
-            and terminal.get("modalCount") == 0
-            and terminal.get("actionInventoryCapped") is False
-            and terminal.get("unknownActionScopeKnown") is True
-            and type(unknown_actions) is int
-            and unknown_actions >= 0
-            and type(outside_unknown_actions) is int
-            and outside_unknown_actions == 0
-            and type(visible_actions) is int
-            and visible_actions == frame.get("visibleActions")
-            and type(terminal.get("riskyActionCount")) is int
-            and terminal.get("riskyActionCount") == 0
-            and terminal.get("nativeCounterVisible") is False
-            and type(terminal.get("markerCount")) is int
-            and terminal.get("markerCount") == 1
-            and terminal.get("markerInsideInner") is True
-            and terminal.get("markerVisible") is True
-            and terminal.get("markerTextExact") is True
-            and type(terminal.get("markerControls")) is int
-            and terminal.get("markerControls") == 0
-            and marker.get("visible") is True
-            and marker.get("textExact") is True
-            and type(marker.get("controls")) is int
-            and marker.get("controls") == 0
-            and isinstance(marker_rect, Mapping)
-            and marker_rect.get("viewport") is True
-        )
-
-    @staticmethod
-    def _is_verified_end_frame(frame: Mapping[str, object], *, total: int) -> bool:
         if (
-            frame.get("status") != "end"
-            or frame.get("routeStable") is not True
-            or frame.get("slotCount") != total
-            or frame.get("parts") != []
-            or frame.get("visibleSlots") != []
+            terminal.get("contractRevision") != _TERMINAL_CONTRACT_REVISION
+            or terminal.get("reason") != "verified"
+            or terminal.get("signaturePending") is not False
+            or not all(terminal.get(key) is True for key in (
+                "rootVisible", "innerVisible", "rootInViewport", "innerInViewport",
+                "insidePinnedLayout", "shellChainValid", "viewerIdentityValid", "signatureValid",
+            ))
+            or not all(type(terminal.get(key)) is int and terminal[key] == value for key, value in (
+                ("rootCount", 1), ("innerCount", 1), ("visibleSlotCount", 0),
+                ("visiblePageCanvasCount", 0), ("modalCount", 0), ("outsideActionCount", 0),
+            ))
         ):
             return False
-        terminal = frame.get("terminal")
-        if not isinstance(terminal, Mapping):
+        counter_visible = terminal.get("nativeCounterVisible")
+        if type(counter_visible) is not bool or counter_visible is not frame.get("counterVisible"):
             return False
-        common = (
-            terminal.get("rootCount") == 1
-            and terminal.get("innerCount") == 1
-            and terminal.get("rootVisible") is True
-            and terminal.get("innerVisible") is True
-            and terminal.get("rootInViewport") is True
-            and terminal.get("innerInViewport") is True
-            and terminal.get("insidePinnedLayout") is True
-            and terminal.get("shellChainValid") is True
-            and terminal.get("visibleSlotCount") == 0
-            and terminal.get("visiblePageCanvasCount") == 0
-            and terminal.get("modalCount") == 0
-            and terminal.get("actionInventoryCapped") is False
-            and terminal.get("actionPartitionComplete") is True
-            and terminal.get("unknownActionCount") == 0
-            and terminal.get("visibleActionCount") == frame.get("visibleActions")
-        )
-        if not common:
-            return False
-        if terminal.get("nativeCounterVisible") is not frame.get("counterVisible"):
-            return False
-        if terminal.get("nativeCounterVisible") is True:
+        if counter_visible:
             counter = terminal.get("nativeCounter")
-            if not isinstance(counter, Mapping) or counter.get("current") != total or counter.get("total") != total:
+            if (
+                not isinstance(counter, Mapping)
+                or any(type(counter.get(key)) is not int or counter[key] != total for key in ("current", "total"))
+                or frame.get("counter") != counter
+            ):
                 return False
-        partition = terminal.get("partition")
-        if not isinstance(partition, Mapping) or any(
-            type(count) is not int or count < 0 for count in partition.values()
-        ) or sum(partition.values()) != frame.get("visibleActions"):
-            return False
-        profile = terminal.get("profile")
-        if profile == "angel-dead-end":
-            marker = frame.get("deadEnd")
-            modules = terminal.get("moduleCounts")
-            new_arrival_count = modules.get("newArrival") if isinstance(modules, Mapping) else None
-            new_arrival_actions = partition.get("recommendNewArrival", 0)
+        if terminal.get("profile") == "dead-end":
+            markers = frame.get("deadEnd")
+            if not isinstance(markers, list) or len(markers) != 1 or not isinstance(markers[0], Mapping):
+                return False
+            marker = markers[0]
             return (
-                isinstance(marker, list)
-                and len(marker) == 1
-                and isinstance(marker[0], Mapping)
-                and marker[0].get("visible") is True
-                and marker[0].get("textExact") is True
-                and marker[0].get("controls") == 0
-                and isinstance(marker[0].get("rect"), Mapping)
-                and marker[0]["rect"].get("viewport") is True
-                and terminal.get("markerCount") == 1
-                and terminal.get("markerInsideInner") is True
-                and terminal.get("markerVisible") is True
-                and terminal.get("markerTextExact") is True
-                and terminal.get("markerControls") == 0
-                and terminal.get("riskyActionCount") == 0
-                and isinstance(modules, Mapping)
-                and all(
-                    type(modules.get(name)) is int and modules.get(name) == 1
-                    for name in ("review", "coupon", "author", "i2i")
-                )
-                and type(new_arrival_count) is int
-                and new_arrival_count in (0, 1)
-                and terminal.get("newArrivalShapeValid") is True
-                and (
-                    (new_arrival_count == 0 and "recommendNewArrival" not in partition)
-                    or (new_arrival_count == 1 and type(new_arrival_actions) is int and new_arrival_actions == 2)
-                )
-                and partition.get("review") == 1
-                and partition.get("coupon") == 1
-                and partition.get("recommendAuthor", 0) >= 1
-                and partition.get("recommendI2i", 0) >= 1
-                and set(modules) == {"review", "coupon", "author", "i2i", "newArrival"}
-                and set(partition).issubset(
-                    {"review", "coupon", "recommendAuthor", "recommendI2i", "recommendNewArrival"}
-                )
-                and terminal.get("variant") == "line-coupon-only-v1"
-                and terminal.get("lotteryButtonCount") == 0
-                and isinstance(terminal.get("headerCounts"), Mapping)
-                and terminal["headerCounts"] == {
-                    "close-button": 0,
-                    "contents-button": 0,
-                    "settings-button": 0,
-                }
+                type(terminal.get("markerCount")) is int and terminal["markerCount"] == 1
+                and all(terminal.get(key) is True for key in (
+                    "markerInsideInner", "markerVisible", "markerTextExact",
+                ))
+                and type(terminal.get("markerControls")) is int and terminal["markerControls"] == 0
+                and marker.get("visible") is True and marker.get("textExact") is True
+                and type(marker.get("controls")) is int and marker["controls"] == 0
+                and isinstance(marker.get("rect"), Mapping) and marker["rect"].get("viewport") is True
             )
-        if profile == "angel-dead-end-observed-controls":
-            marker = frame.get("deadEnd")
-            modules = terminal.get("moduleCounts")
-            headers = terminal.get("headerCounts")
-            new_arrival_count = modules.get("newArrival") if isinstance(modules, Mapping) else None
-            new_arrival_actions = partition.get("recommendNewArrival", 0)
-            author_arrival = terminal.get("variant") == "author-arrival-only-v1"
-            expected_author_actions = terminal.get("authorArrivalExpectedAuthorActions")
-            recommendations_valid = (
-                terminal.get("authorArrivalShapeValid") is True
-                and type(terminal.get("moduleChildCount")) is int
-                and terminal.get("moduleChildCount") == 5
-                and type(expected_author_actions) is int
-                and 2 <= expected_author_actions <= 250
-                and isinstance(modules, Mapping)
-                and modules.get("i2i") == 0
-                and type(modules.get("i2i")) is int
-                and new_arrival_count == 1
-                and partition.get("recommendAuthor") == expected_author_actions
-                and "recommendI2i" not in partition
-            ) if author_arrival else (
-                isinstance(modules, Mapping)
-                and type(modules.get("i2i")) is int
-                and modules.get("i2i") == 1
-                and partition.get("recommendI2i", 0) >= 1
-            )
-            return (
-                isinstance(marker, list)
-                and len(marker) == 1
-                and isinstance(marker[0], Mapping)
-                and marker[0].get("visible") is True
-                and marker[0].get("textExact") is True
-                and marker[0].get("controls") == 0
-                and isinstance(marker[0].get("rect"), Mapping)
-                and marker[0]["rect"].get("viewport") is True
-                and terminal.get("variant") in {"lottery-plus-native-header-v1", "author-arrival-only-v1"}
-                and terminal.get("markerCount") == 1
-                and terminal.get("markerInsideInner") is True
-                and terminal.get("markerVisible") is True
-                and terminal.get("markerTextExact") is True
-                and terminal.get("markerControls") == 0
-                and terminal.get("riskyActionCount") == 0
-                and isinstance(modules, Mapping)
-                and set(modules) == {"review", "coupon", "author", "i2i", "newArrival"}
-                and all(
-                    type(modules.get(name)) is int and modules.get(name) == 1
-                    for name in ("review", "coupon", "author")
-                )
-                and recommendations_valid
-                and type(new_arrival_count) is int
-                and new_arrival_count in (0, 1)
-                and terminal.get("newArrivalShapeValid") is True
-                and (
-                    (new_arrival_count == 0 and "recommendNewArrival" not in partition)
-                    or (new_arrival_count == 1 and type(new_arrival_actions) is int and new_arrival_actions == 2)
-                )
-                and type(terminal.get("lotteryButtonCount")) is int
-                and type(terminal.get("headerRootCount")) is int
-                and type(terminal.get("headerBarCount")) is int
-                and type(terminal.get("headerMenuCount")) is int
-                and terminal.get("lotteryButtonCount") == 1
-                and terminal.get("headerRootCount") == 1
-                and terminal.get("headerBarCount") == 1
-                and terminal.get("headerMenuCount") == 1
-                and isinstance(headers, Mapping)
-                and set(headers) == {"close-button", "contents-button", "settings-button"}
-                and all(type(headers.get(name)) is int and headers.get(name) == 1 for name in headers)
-                and partition.get("review") == 1
-                and partition.get("coupon") == 1
-                and partition.get("lottery") == 1
-                and partition.get("header") == 3
-                and partition.get("recommendAuthor", 0) >= 1
-                and set(partition).issubset(
-                    {"review", "coupon", "lottery", "header", "recommendAuthor", "recommendI2i", "recommendNewArrival"}
-                )
-            )
-        if profile == "muda-book-last":
-            modules = terminal.get("moduleCounts")
-            headers = terminal.get("headerCounts")
-            required_modules = {
-                "review", "nextItem", "cta", "banner", "i2i", "author", "forYou"
-            }
-            required_headers = {"close-button", "contents-button", "settings-button"}
-            matilda_count = partition.get("matildaBanner", 0)
-            wrapped = terminal.get("variant") == "wrapped-recommendations-v1"
-            arrival_count = modules.get("newArrival") if isinstance(modules, Mapping) else None
-            recommendation_counts = terminal.get("recommendationActionCounts")
-            wrapped_partition_valid = (
-                isinstance(recommendation_counts, Mapping)
-                and set(recommendation_counts) == {"i2i", "author", "forYou", "newArrival"}
-                and all(type(count) is int and count >= 0 for count in recommendation_counts.values())
-                and all(
-                    partition.get(name, 0) == recommendation_counts[name]
-                    for name in ("i2i", "author", "forYou")
-                )
-                and partition.get("recommendNewArrival", 0) == recommendation_counts["newArrival"]
-                and recommendation_counts["newArrival"] <= 2
-            )
-            return (
-                isinstance(modules, Mapping)
-                and set(modules) == required_modules | ({"newArrival"} if wrapped else set())
-                and all(type(modules.get(name)) is int and modules.get(name) == 1 for name in required_modules)
-                and (
-                    not wrapped or (
-                        type(arrival_count) is int and arrival_count in (0, 1)
-                        and terminal.get("newArrivalShapeValid") is True
-                        and terminal.get("headerControlsPresent") is True
-                        and wrapped_partition_valid
-                        and (arrival_count == 1 or "recommendNewArrival" not in partition)
-                    )
-                )
-                and type(terminal.get("moduleChildCount")) is int
-                and terminal.get("moduleChildCount") == 7 + (arrival_count if wrapped else 0)
-                and terminal.get("viewerIdentityValid") is True
-                and isinstance(headers, Mapping)
-                and set(headers) == required_headers
-                and all(type(headers.get(name)) is int and headers.get(name) == 1 for name in required_headers)
-                and type(terminal.get("headerRootCount")) is int
-                and terminal.get("headerRootCount") == 1
-                and type(terminal.get("headerGlobalCount")) is int
-                and terminal.get("headerGlobalCount") == 1
-                and terminal.get("headerBarCount") == 1
-                and terminal.get("headerMenuCount") == 1
-                and terminal.get("unknownActionScopeKnown") is True
-                and type(terminal.get("unknownOutsideKnownRegionCount")) is int
-                and terminal.get("unknownOutsideKnownRegionCount") == 0
-                and terminal.get("riskyActionCount") == 0
-                and type(matilda_count) is int
-                and matilda_count in (0, 1)
-                and type(partition.get("review")) is int
-                and partition.get("review") == 1
-                and type(partition.get("nextItem")) is int
-                and partition.get("nextItem") == 1
-                and type(partition.get("cta")) is int
-                and partition.get("cta") == 1
-                and type(partition.get("banner")) is int
-                and partition.get("banner") == 2
-                and type(partition.get("header")) is int
-                and partition.get("header") == 3
-                and (
-                    wrapped
-                    or all(partition.get(name, 0) >= 1 for name in ("author", "i2i", "forYou"))
-                )
-                and set(partition).issubset(
-                    required_modules | {"header", "matildaBanner"}
-                    | ({"recommendNewArrival"} if wrapped else set())
-                )
+        if terminal.get("profile") == "book-last":
+            return frame.get("deadEnd") == [] and all(
+                type(terminal.get(key)) is int and terminal[key] == 1
+                for key in ("nextItemCount", "ctaCount")
             )
         return False
 
@@ -1613,7 +1293,11 @@ class EbookJapanAdapter(SiteAdapter):
             raise UnknownPageStateError("ebookjapan Reader state frame is malformed")
         status = frame.get("status")
         if status == "end":
-            if self._capture_coverage_complete() and self._is_verified_end_frame(frame, total=total):
+            if (
+                self._capture_coverage_complete()
+                and (self._transition_pending or self._terminal_end_verified)
+                and self._is_verified_end_frame(frame, total=total)
+            ):
                 self._terminal_end_verified = True
                 self._last_native_counter = None
                 return PageState.END
@@ -3183,25 +2867,14 @@ class EbookJapanAdapter(SiteAdapter):
             }:
                 raise UnknownPageStateError(f"ebookjapan Reader changed identity during advance ({status})")
             if status == "unknown-terminal-marker":
-                last_capture_is_bound = (
-                    self._last_capture_node_key is not None
-                    and self._transition_before_key == self._last_capture_node_key
-                    and self._last_capture_page_id == previous_identity.page_id
+                self._remember_terminal_failure(sample)
+                raise UnknownPageStateError(
+                    f"ebookjapan terminal evidence is invalid ({sample['reason'] or 'unknown-terminal-marker'})"
                 )
-                if (
-                    not self._capture_coverage_complete()
-                    or not last_capture_is_bound
-                    or not self._is_waitable_angel_terminal_unknown(frame, total=total)
-                ):
-                    self._remember_terminal_failure(sample)
-                    raise UnknownPageStateError(
-                        "ebookjapan Reader changed identity during advance (unknown-terminal-marker)"
-                    )
-                await page.wait_for_timeout(_FRAME_POLL_MS)
-                continue
             if status == "end":
                 if (
                     not self._capture_coverage_complete()
+                    or self._transition_before_key != self._last_capture_node_key
                     or not self._is_verified_end_frame(frame, total=total)
                 ):
                     self._remember_terminal_failure(sample)

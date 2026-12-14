@@ -34,12 +34,16 @@ def test_capture_budget_is_independent_of_page_change_wait(
     assert adapter.get_page_change_timeout_ms(default_ms) == 15_000
 
 
-def test_oversized_compositor_png_is_rejected_before_decoding(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("dimensions", "accepted"), [((2000, 2000), True), ((2001, 2000), False)])
+def test_compositor_png_processing_budget_is_checked_before_decoding(
+    monkeypatch: pytest.MonkeyPatch, dimensions: tuple[int, int], accepted: bool,
 ) -> None:
     buffer = io.BytesIO()
-    with Image.new("RGB", (1441, 2048)) as image:
+    with Image.new("RGB", dimensions) as image:
         image.save(buffer, format="PNG")
+    if accepted:
+        assert EbookJapanAdapter._decode_png(buffer.getvalue())[1:] == dimensions
+        return
 
     def unexpected_load(*args, **kwargs):
         pytest.fail("oversized compositor pixels must not be decoded")
@@ -104,308 +108,97 @@ def test_cdp_tree_requires_explicit_element_child_count(
     assert EbookJapanAdapter._cdp_light_tree_is_complete_and_shadow_free(node) is expected
 
 
-def _observed_angel_terminal_frame() -> dict[str, object]:
-    partition = {
-        "review": 1,
-        "coupon": 1,
-        "lottery": 1,
-        "recommendAuthor": 4,
-        "recommendI2i": 3,
-        "header": 3,
-    }
-    return {
-        "status": "end",
-        "routeStable": True,
-        "slotCount": 287,
-        "parts": [],
-        "visibleSlots": [],
-        "visibleActions": sum(partition.values()),
-        "counterVisible": True,
-        "deadEnd": [{"visible": True, "textExact": True, "controls": 0, "rect": {"viewport": True}}],
+def _terminal_frame(profile: str = "dead-end") -> dict[str, object]:
+    frame = {
+        "status": "end", "routeStable": True, "slotCount": 287, "parts": [], "visibleSlots": [],
+        "counterVisible": False, "counter": None,
+        "deadEnd": [{"visible": True, "textExact": True, "controls": 0, "rect": {"viewport": True}}]
+        if profile == "dead-end" else [],
         "terminal": {
-            "profile": "angel-dead-end-observed-controls",
-            "variant": "lottery-plus-native-header-v1",
-            "rootCount": 1,
-            "innerCount": 1,
-            "rootVisible": True,
-            "innerVisible": True,
-            "rootInViewport": True,
-            "innerInViewport": True,
-            "insidePinnedLayout": True,
-            "shellChainValid": True,
-            "visibleSlotCount": 0,
-            "visiblePageCanvasCount": 0,
-            "modalCount": 0,
-            "actionInventoryCapped": False,
-            "actionPartitionComplete": True,
-            "unknownActionCount": 0,
-            "visibleActionCount": sum(partition.values()),
-            "nativeCounterVisible": True,
-            "nativeCounter": {"current": 287, "total": 287},
-            "markerCount": 1,
-            "markerInsideInner": True,
-            "markerVisible": True,
-            "markerTextExact": True,
-            "markerControls": 0,
-            "riskyActionCount": 0,
-            "moduleCounts": {"review": 1, "coupon": 1, "author": 1, "i2i": 1, "newArrival": 0},
-            "newArrivalShapeValid": True,
-            "lotteryButtonCount": 1,
-            "headerRootCount": 1,
-            "headerBarCount": 1,
-            "headerMenuCount": 1,
-            "headerCounts": {"close-button": 1, "contents-button": 1, "settings-button": 1},
-            "partition": partition,
+            "contractRevision": "ebookjapan-terminal-v2", "profile": profile, "reason": "verified",
+            "rootCount": 1, "innerCount": 1, "rootVisible": True, "innerVisible": True,
+            "rootInViewport": True, "innerInViewport": True, "insidePinnedLayout": True,
+            "shellChainValid": True, "viewerIdentityValid": True,
+            "visibleSlotCount": 0, "visiblePageCanvasCount": 0, "modalCount": 0,
+            "outsideActionCount": 0, "signatureValid": True, "signaturePending": False,
+            "nativeCounterVisible": False, "nativeCounter": None,
+            "markerCount": 1 if profile == "dead-end" else 0, "markerInsideInner": True,
+            "markerVisible": True, "markerTextExact": True, "markerControls": 0,
+            "nextItemCount": 1, "ctaCount": 1,
         },
     }
-
-
-def _legacy_angel_terminal_frame() -> dict[str, object]:
-    frame = _observed_angel_terminal_frame()
-    partition = {
-        "review": 1,
-        "coupon": 1,
-        "recommendAuthor": 4,
-        "recommendI2i": 3,
-    }
-    frame["visibleActions"] = sum(partition.values())
-    terminal = frame["terminal"]
-    terminal.update(
-        profile="angel-dead-end",
-        variant="line-coupon-only-v1",
-        visibleActionCount=sum(partition.values()),
-        lotteryButtonCount=0,
-        headerRootCount=0,
-        headerBarCount=0,
-        headerMenuCount=0,
-        headerCounts={"close-button": 0, "contents-button": 0, "settings-button": 0},
-        partition=partition,
-    )
     return frame
 
 
-@pytest.mark.parametrize("author_arrival", [False, True])
-def test_observed_angel_end_requires_exact_lottery_and_scoped_header_partition(author_arrival: bool) -> None:
-    frame = _observed_angel_terminal_frame()
-    if author_arrival:
-        terminal = frame["terminal"]
-        terminal.update(variant="author-arrival-only-v1", moduleChildCount=5,
-                        authorArrivalShapeValid=True, authorArrivalExpectedAuthorActions=4)
-        terminal["moduleCounts"].update(i2i=0, newArrival=1)
-        terminal["partition"].pop("recommendI2i")
-        terminal["partition"]["recommendNewArrival"] = 2
-        frame["visibleActions"] = terminal["visibleActionCount"] = sum(terminal["partition"].values())
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=287) is True
-
-    for mutation in (
-        lambda terminal: terminal.update(lotteryButtonCount=2),
-        lambda terminal: terminal.update(headerRootCount=2),
-        lambda terminal: terminal.update(headerBarCount=2),
-        lambda terminal: terminal.update(headerMenuCount=2),
-        lambda terminal: terminal["headerCounts"].update({"settings-button": 2}),
-        lambda terminal: terminal["partition"].update(header=2),
-        lambda terminal: terminal["partition"].update(unclassified=1),
-        lambda terminal: terminal.update(variant="line-coupon-only-v1"),
-        lambda terminal: terminal["moduleCounts"].update(extra=1),
-        lambda terminal: terminal["moduleCounts"].update(i2i=1 if author_arrival else 0),
+@pytest.mark.parametrize("profile", ["dead-end", "book-last"])
+def test_end_requires_reader_and_native_terminal_evidence(profile: str) -> None:
+    frame = _terminal_frame(profile)
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=287)
+    # Neither ancillary inventory nor any URL is part of the END contract.
+    frame["terminal"].update(ancillaryActionCount=1000, recommendationUrls=["https://example.org/?new=1"])
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=287)
+    for key, value in (
+        ("contractRevision", "old"), ("profile", "unknown"), ("reason", "native-terminal-hydrating"),
+        ("rootCount", 0), ("rootCount", True), ("innerCount", 2),
+        ("rootVisible", False), ("innerVisible", False), ("rootInViewport", False),
+        ("innerInViewport", False), ("insidePinnedLayout", False), ("shellChainValid", False),
+        ("viewerIdentityValid", False), ("signatureValid", False), ("signaturePending", True),
+        ("visibleSlotCount", 1), ("visiblePageCanvasCount", 1), ("modalCount", 1),
+        ("outsideActionCount", 1), ("outsideActionCount", False),
+        ("nativeCounterVisible", True),
     ):
         forged = copy.deepcopy(frame)
-        mutation(forged["terminal"])
-        assert EbookJapanAdapter._is_verified_end_frame(forged, total=287) is False
-    if author_arrival:
-        for mutation in (
-            lambda terminal: terminal.update(authorArrivalShapeValid=False),
-            lambda terminal: terminal.update(moduleChildCount=6),
-            lambda terminal: terminal.update(authorArrivalExpectedAuthorActions=3),
-            lambda terminal: terminal["moduleCounts"].update(newArrival=0),
-            lambda terminal: terminal["partition"].update(recommendI2i=0),
-        ):
-            forged = copy.deepcopy(frame)
-            mutation(forged["terminal"])
-            assert EbookJapanAdapter._is_verified_end_frame(forged, total=287) is False
+        forged["terminal"][key] = value
+        assert not EbookJapanAdapter._is_verified_end_frame(forged, total=287), (key, value)
+    for key, value in (
+        ("status", "loading"), ("routeStable", False), ("slotCount", 286),
+        ("parts", [{}]), ("visibleSlots", [1]), ("counterVisible", True),
+    ):
+        forged = copy.deepcopy(frame)
+        forged[key] = value
+        assert not EbookJapanAdapter._is_verified_end_frame(forged, total=287), key
 
 
-@pytest.mark.parametrize("frame_factory", [_legacy_angel_terminal_frame, _observed_angel_terminal_frame])
-def test_angel_end_accepts_only_absent_or_exact_new_arrival_shape_and_partition(frame_factory) -> None:
-    frame = frame_factory()
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=287) is True
+@pytest.mark.parametrize("profile", ["dead-end", "book-last"])
+def test_visible_terminal_counter_must_prove_exact_total(profile: str) -> None:
+    frame = _terminal_frame(profile)
+    frame.update(counterVisible=True, counter={"current": 287, "total": 287})
+    frame["terminal"].update(nativeCounterVisible=True, nativeCounter=frame["counter"])
+    assert EbookJapanAdapter._is_verified_end_frame(frame, total=287)
+    for counter in ({"current": 286, "total": 287}, {"current": 287, "total": 288},
+                    {"current": True, "total": 287}, None):
+        forged = copy.deepcopy(frame)
+        forged["terminal"]["nativeCounter"] = counter
+        assert not EbookJapanAdapter._is_verified_end_frame(forged, total=287)
 
-    with_new_arrival = copy.deepcopy(frame)
-    with_new_arrival["terminal"]["moduleCounts"]["newArrival"] = 1
-    with_new_arrival["terminal"]["partition"]["recommendNewArrival"] = 2
-    with_new_arrival["visibleActions"] += 2
-    with_new_arrival["terminal"]["visibleActionCount"] += 2
-    assert EbookJapanAdapter._is_verified_end_frame(with_new_arrival, total=287) is True
 
-    def add_partition_action(item: dict[str, object], count: int) -> None:
-        item["terminal"]["partition"]["recommendNewArrival"] = count
-        item["visibleActions"] += count
-        item["terminal"]["visibleActionCount"] += count
-
-    mutations = (
-        lambda item: item["terminal"]["moduleCounts"].update(newArrival=True),
-        lambda item: item["terminal"]["moduleCounts"].update(newArrival=2),
-        lambda item: item["terminal"].update(newArrivalShapeValid=False),
-        lambda item: item["terminal"]["moduleCounts"].update(newArrival=1),
-        lambda item: add_partition_action(item, 2),
-        lambda item: item["terminal"]["partition"].update(recommendNewArrival=0),
+@pytest.mark.parametrize("profile", ["dead-end", "book-last"])
+def test_end_rejects_incomplete_native_signature(profile: str) -> None:
+    frame = _terminal_frame(profile)
+    keys = ("markerCount", "markerControls") if profile == "dead-end" else (
+        "nextItemCount", "ctaCount",
     )
-    for mutation in mutations:
-        forged = copy.deepcopy(frame)
-        mutation(forged)
-        assert EbookJapanAdapter._is_verified_end_frame(forged, total=287) is False
-
-    for count in (1, 3):
-        forged = copy.deepcopy(with_new_arrival)
-        forged["terminal"]["partition"]["recommendNewArrival"] = count
-        delta = count - 2
-        forged["visibleActions"] += delta
-        forged["terminal"]["visibleActionCount"] += delta
-        assert EbookJapanAdapter._is_verified_end_frame(forged, total=287) is False
-
-
-def _observed_muda_terminal_frame() -> dict[str, object]:
-    partition = {
-        "review": 1,
-        "nextItem": 1,
-        "cta": 1,
-        "banner": 2,
-        "matildaBanner": 1,
-        "i2i": 1,
-        "author": 2,
-        "forYou": 1,
-        "header": 3,
-    }
-    return {
-        "status": "end",
-        "routeStable": True,
-        "slotCount": 193,
-        "parts": [],
-        "visibleSlots": [],
-        "visibleActions": sum(partition.values()),
-        "counterVisible": False,
-        "deadEnd": [],
-        "terminal": {
-            "profile": "muda-book-last",
-            "rootCount": 1,
-            "innerCount": 1,
-            "rootVisible": True,
-            "innerVisible": True,
-            "rootInViewport": True,
-            "innerInViewport": True,
-            "insidePinnedLayout": True,
-            "viewerIdentityValid": True,
-            "shellChainValid": True,
-            "visibleSlotCount": 0,
-            "visiblePageCanvasCount": 0,
-            "modalCount": 0,
-            "actionInventoryCapped": False,
-            "actionPartitionComplete": True,
-            "unknownActionCount": 0,
-            "unknownOutsideKnownRegionCount": 0,
-            "unknownActionScopeKnown": True,
-            "visibleActionCount": sum(partition.values()),
-            "nativeCounterVisible": False,
-            "nativeCounter": None,
-            "moduleCounts": {
-                "review": 1, "nextItem": 1, "cta": 1, "banner": 1,
-                "i2i": 1, "author": 1, "forYou": 1,
-            },
-            "moduleChildCount": 7,
-            "headerRootCount": 1,
-            "headerGlobalCount": 1,
-            "headerBarCount": 1,
-            "headerMenuCount": 1,
-            "headerCounts": {"close-button": 1, "contents-button": 1, "settings-button": 1},
-            "riskyActionCount": 0,
-            "partition": partition,
-        },
-    }
-
-
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_muda_end_requires_pinned_layout_full_header_and_observed_matilda_action(wrapped: bool) -> None:
-    frame = _observed_muda_terminal_frame()
-    if wrapped:
-        terminal = frame["terminal"]
-        terminal.update(
-            variant="wrapped-recommendations-v1", moduleChildCount=8,
-            newArrivalShapeValid=True, headerControlsPresent=True,
-            recommendationActionCounts={"i2i": 1, "author": 0, "forYou": 0, "newArrival": 0},
-        )
-        terminal["moduleCounts"]["newArrival"] = 1
-        del terminal["partition"]["author"], terminal["partition"]["forYou"]
-        frame["visibleActions"] = sum(terminal["partition"].values())
-        terminal["visibleActionCount"] = frame["visibleActions"]
-    assert EbookJapanAdapter._is_verified_end_frame(frame, total=193) is True
-
-    for mutation in (
-        lambda terminal: terminal["partition"].update(matildaBanner=2),
-        lambda terminal: terminal["partition"].update(nextItem=0),
-        lambda terminal: terminal["partition"].update(header=2),
-        lambda terminal: terminal.update(headerRootCount=0),
-        lambda terminal: terminal.update(headerGlobalCount=2),
-        lambda terminal: terminal.update(headerCounts={"close-button": 1, "contents-button": 1, "settings-button": 0}),
-        lambda terminal: terminal.update(viewerIdentityValid=False),
-        lambda terminal: terminal.update(unknownOutsideKnownRegionCount=1),
-    ):
-        forged = copy.deepcopy(frame)
-        mutation(forged["terminal"])
-        forged["visibleActions"] = sum(forged["terminal"]["partition"].values())
-        forged["terminal"]["visibleActionCount"] = forged["visibleActions"]
-        assert EbookJapanAdapter._is_verified_end_frame(forged, total=193) is False
-
-    if wrapped:
-        for mutation in (
-            lambda t: t.update(moduleChildCount=7),
-            lambda t: t.update(newArrivalShapeValid=False),
-            lambda t: t.update(headerControlsPresent=False),
-            lambda t: t["recommendationActionCounts"].update(author=1),
-            lambda t: t["moduleCounts"].update(newArrival=2),
-            lambda t: t["partition"].update(recommendNewArrival=1),
-        ):
+    for key in keys:
+        for value in (None, False, 2):
             forged = copy.deepcopy(frame)
-            mutation(forged["terminal"])
-            forged["visibleActions"] = sum(forged["terminal"]["partition"].values())
-            forged["terminal"]["visibleActionCount"] = forged["visibleActions"]
-            assert EbookJapanAdapter._is_verified_end_frame(forged, total=193) is False
+            forged["terminal"][key] = value
+            assert not EbookJapanAdapter._is_verified_end_frame(forged, total=287)
+    if profile == "dead-end":
+        for key in ("markerInsideInner", "markerVisible", "markerTextExact"):
+            forged = copy.deepcopy(frame)
+            forged["terminal"][key] = False
+            assert not EbookJapanAdapter._is_verified_end_frame(forged, total=287)
+        frame["deadEnd"][0]["textExact"] = False
+    else:
+        frame["deadEnd"] = [{}]
+    assert not EbookJapanAdapter._is_verified_end_frame(frame, total=287)
 
 
 def _observed_angel_unknown_terminal_frame() -> dict[str, object]:
-    frame = _observed_angel_terminal_frame()
-    terminal = frame["terminal"]
+    frame = _terminal_frame()
     frame["status"] = "unknown-terminal-marker"
-    frame["counterVisible"] = False
-    terminal["nativeCounterVisible"] = False
-    terminal["nativeCounter"] = None
-    terminal["unknownActionCount"] = 1
-    terminal["unknownActionScopeKnown"] = True
-    terminal["unknownOutsideKnownRegionCount"] = 0
-    terminal["actionPartitionComplete"] = False
+    frame["terminal"].update(reason="outside-action", outsideActionCount=1)
     return frame
-
-
-def test_unknown_angel_terminal_wait_requires_complete_scoped_marker_and_safe_frame() -> None:
-    frame = _observed_angel_unknown_terminal_frame()
-    assert EbookJapanAdapter._is_waitable_angel_terminal_unknown(frame, total=287) is True
-
-    for mutation in (
-        lambda item: item["terminal"].update(unknownOutsideKnownRegionCount=1),
-        lambda item: item["terminal"].update(unknownActionScopeKnown=False),
-        lambda item: item["terminal"].update(modalCount=1),
-        lambda item: item["terminal"].update(actionInventoryCapped=True),
-        lambda item: item["terminal"].update(rootInViewport=False),
-        lambda item: item["terminal"].update(shellChainValid=False),
-        lambda item: item["terminal"].update(markerTextExact=False),
-        lambda item: item.update(counterVisible=True),
-        lambda item: item.update(visibleSlots=[1]),
-        lambda item: item.update(parts=[{}]),
-        lambda item: item.update(slotCount=286),
-        lambda item: item.update(status="end"),
-    ):
-        forged = copy.deepcopy(frame)
-        mutation(forged)
-        assert EbookJapanAdapter._is_waitable_angel_terminal_unknown(forged, total=287) is False
 
 
 @pytest.mark.asyncio
@@ -428,7 +221,7 @@ async def test_unknown_terminal_anomalies_fail_before_another_wait(
 ) -> None:
     frame = _observed_angel_unknown_terminal_frame()
     if failure == "outside-action":
-        frame["terminal"]["unknownOutsideKnownRegionCount"] = 1
+        frame["terminal"]["outsideActionCount"] = 1
     elif failure == "modal":
         frame["terminal"]["modalCount"] = 1
     elif failure == "document":
@@ -441,8 +234,8 @@ async def test_unknown_terminal_anomalies_fail_before_another_wait(
         frame["status"] = "observer-overflow"
     elif failure == "malformed-end":
         frame["status"] = "end"
-        frame["terminal"]["headerCounts"]["settings-button"] = 0
-        frame["terminal"]["actionPartitionComplete"] = False
+        frame["terminal"]["signatureValid"] = False
+        frame["terminal"]["reason"] = "verified"
 
     class Page:
         url = "https://ebookjapan.yahoo.co.jp/viewer/purchased/B123456789012/"
@@ -619,6 +412,13 @@ def test_abbreviated_card_title_requires_a_complete_consistent_cover_title(
         ("Different Fixture 2 Subtitle!", None),
         ("Neutral Fixture Extra 2 Subtitle!", None),
         ("Neutral Fixture 2", "Neutral Fixture 2"),
+        ("Neutral Fixture -Reading-2巻", "Neutral Fixture -Reading-2巻"),
+        ("Neutral Fixture -Reading-3巻", None),
+        ("Other Fixture -Reading-2巻", None),
+        ("Neutral Fixture -Reading-02巻", None),
+        ("Neutral Fixture --2巻", None),
+        ("Neutral Fixture -Reading2巻", None),
+        ("Neutral Fixture -Reading-2巻【特典付き】", None),
         ("Neutral Fixture2", "Neutral Fixture2"),
         ("Nｅｕ　ｔｒａｌ\nＦｉｘｔｕｒｅ２", "Nｅｕ　ｔｒａｌ\nＦｉｘｔｕｒｅ２"),
         ("Neutral Fixture02", None),

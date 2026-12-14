@@ -173,7 +173,9 @@ def _reader_html(
     draw_tiles = f"""
         for(let row=0;row<{ROIS_Y};row++)for(let column=0;column<{ROIS_X};column++){{
           const sx=column*{tile_width},sy=row*{tile_height};
-          context.drawImage(image,sx,sy,{tile_width},{tile_height},sx,sy,{tile_width},{tile_height});
+          const w=column==={ROIS_X - 1}?{source_width}-sx:{tile_width};
+          const h=row==={ROIS_Y - 1}?{source_height}-sy:{tile_height};
+          context.drawImage(image,sx,sy,w,h,sx,sy,w,h);
         }}
     """
     if tile_layout != "plain":
@@ -605,7 +607,8 @@ async def test_source_clip_keeps_the_complete_capture_on_d(c2_browser: Page) -> 
 
 
 @pytest.mark.parametrize(
-    "source_dimensions", [(SOURCE_WIDTH, SOURCE_HEIGHT), (1440, 2048)], ids=["baseline", "1440x2048"]
+    "source_dimensions", [(SOURCE_WIDTH, SOURCE_HEIGHT), (1440, 2048), (1441, 2048), (1445, 2048)],
+    ids=["baseline", "1440x2048", "1441x2048", "1445x2048"],
 )
 async def test_public_capture_adopts_only_the_complete_verified_source_spread(
     c2_browser: Page, source_dimensions: tuple[int, int],

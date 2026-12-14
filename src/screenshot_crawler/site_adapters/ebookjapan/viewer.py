@@ -52,6 +52,14 @@ def resolve_owned_subtitled_title(caption: str, cover_alt: object) -> str | None
     # cover forms after the same whole-title width/whitespace normalization
     # used for Reader equality, without requiring an artificial separator.
     base_and_volume = short_title["base"] + short_title["number"]
+    # A short caption can omit a hyphen-delimited reading/subtitle that its
+    # own cover retains. Preserve that complete title; do not strip it when
+    # comparing the Reader. The explicit caption still fixes base and volume.
+    if re.fullmatch(
+        re.escape(short_title["base"]) + r"-[^()-]+-" + re.escape(short_title["number"]) + "巻",
+        normalize_title(full_title),
+    ):
+        return cover_alt.strip()
     if (
         not short_title["base"][-1:].isdigit()
         and normalize_title(full_title) in {
@@ -837,349 +845,95 @@ FRAME_STATE_JS = r"""({expectedCurrent})=>{
   }
   parts.sort((left,right)=>right.cssRect.left-left.cssRect.left);
   const headerVisible=titleVisible;
-  const dead=[...document.querySelectorAll('.next-item.book-last-dead-end__next')].map(element=>{const r=rect(element),text=normalize(element.innerText||element.textContent);const controls=[...element.querySelectorAll('a,button,[role="button"]')].filter(visible).length;return {visible:visible(element),text,textExact:text==='\u3053\u306e\u4f5c\u54c1\u306f\u3053\u3053\u307e\u3067\u3067\u3059',rect:r,controls};});
-  const actionable=[...document.querySelectorAll('a,button,[role="button"],input,select,textarea,[contenteditable="true"]')].filter(visible).filter(e=>rect(e).viewport);
-  const visibleActions=actionable.length,actionInventoryCapped=visibleActions>256;
-  const modalCount=[...document.querySelectorAll('dialog,[role="dialog"],[aria-modal="true"],.intro-modal')].filter(visible).filter(e=>rect(e).viewport).length;
-  const pageCanvasCount=slots.reduce((count,slot)=>count+[...slot.querySelectorAll('canvas')].filter(canvas=>visible(canvas)&&rect(canvas).viewport&&canvas.width>=2&&canvas.height>=100).length,0);
-  const isUnder=(element,root)=>!!element&&!!root&&root.contains(element);
-  const terminal={profile:null,rootCount:0,innerCount:0,rootVisible:false,innerVisible:false,rootInViewport:false,innerInViewport:false,insidePinnedLayout:false,visibleSlotCount:visibleSlots.length,
-    visiblePageCanvasCount:pageCanvasCount,visibleActionCount:visibleActions,actionInventoryCapped,modalCount,unknownActionCount:0,
-    unknownOutsideKnownRegionCount:0,unknownActionScopeKnown:false,riskyActionCount:0,partition:{},moduleCounts:{},newArrivalShapeValid:false,headerCounts:{},nativeCounterVisible:counterVisible,nativeCounter:counter};
-  const exactRecommendationHref=(anchor,path)=>{
-    try{
-      const url=new URL(anchor.href);
-      return url.origin===location.origin&&!url.username&&!url.password&&!url.search&&!url.hash&&path.test(url.pathname);
-    }catch{return false;}
-  };
-  const wrappedRecommendation=(module,{headingPath,itemPath=/^\/books\/[1-9][0-9]*\/$/,singleItem=false}={})=>{
-    const body=module?.firstElementChild;
-    if(module?.tagName!=='SECTION'||module.children.length!==1
-      ||body?.tagName!=='DIV'||body.classList.length!==0||body.children.length!==2)return null;
-    const [heading,list]=body.children;
-    if(!heading.matches(headingPath?'a.recommend-grid__heading.recommend-grid__heading--more':'div.recommend-grid__heading')
-      ||heading.children.length!==(headingPath?2:1)||!heading.firstElementChild.matches('h2.recommend-grid__title')
-      ||!list.matches('ul.recommend-grid__list')||list.children.length===0||(singleItem&&list.children.length!==1))return null;
-    if(headingPath){
-      const more=heading.lastElementChild;
-      if(!more.matches('span.recommend-grid__more')||more.children.length!==1
-        ||!more.firstElementChild.matches('svg.recommend-grid__more-icon')
-        ||!exactRecommendationHref(heading,headingPath))return null;
-    }
-    if(![...list.children].every(item=>item.matches('li.recommend-grid__item')&&item.children.length===1
-      &&item.firstElementChild.matches('a.recommend-grid__link')
-      &&exactRecommendationHref(item.firstElementChild,itemPath)))return null;
-    return {heading:headingPath?heading:null,list};
-  };
-  const angelRoots=[...document.querySelectorAll('.book-last-dead-end')];
-  const angelMarkers=[...document.querySelectorAll('.next-item.book-last-dead-end__next')];
-  const mudaRoots=[...document.querySelectorAll('.book-last')];
-  const activeAngelRoot=angelRoots.some(element=>visible(element)&&rect(element).viewport);
-  const activeAngelMarker=angelMarkers.some(element=>visible(element)&&rect(element).viewport);
-  const activeMudaRoot=mudaRoots.some(element=>visible(element)&&rect(element).viewport);
-  if(parts.length===0&&visibleSlots.length===0&&pageCanvasCount===0&&modalCount>0
-    &&!activeAngelRoot&&!activeAngelMarker&&!activeMudaRoot){
-    return {status:'unknown-terminal-marker',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,
-      visibleActions,toolbarVisible:headerVisible||counterVisible,terminal:{...terminal,profile:'unknown-modal'}};
-  }
-  if(parts.length===0&&visibleSlots.length===0&&pageCanvasCount===0&&(activeAngelRoot||activeAngelMarker)){
-    terminal.rootCount=angelRoots.length;
-    const root=angelRoots.length===1?angelRoots[0]:null;
-    const inners=root?[...root.querySelectorAll(':scope > .book-last-dead-end__inner')]:[];
-    terminal.innerCount=inners.length;
+  // Completion evidence is independent of recommendation destinations and
+  // ancillary UI hydration. No terminal action is clicked by this adapter.
+  const dead=[...document.querySelectorAll('.next-item.book-last-dead-end__next')].map(element=>{
+    const r=rect(element),text=normalize(element.innerText||element.textContent);
+    const controls=element.querySelectorAll('a,button,[role="button"],input,select,textarea,[contenteditable="true"]').length;
+    return {visible:visible(element),textExact:text==='\u3053\u306e\u4f5c\u54c1\u306f\u3053\u3053\u307e\u3067\u3067\u3059',rect:r,controls};
+  });
+  const actionable=[...document.querySelectorAll('a,button,[role="button"],input,select,textarea,[contenteditable="true"]')]
+    .filter(element=>visible(element)&&rect(element).viewport);
+  const visibleActions=actionable.length;
+  const modalCount=[...document.querySelectorAll('dialog,[role="dialog"],[aria-modal="true"],.intro-modal,[popover]')]
+    .filter(element=>visible(element)&&rect(element).viewport).length;
+  const pageCanvasCount=slots.reduce((count,slot)=>count+[...slot.querySelectorAll('canvas')]
+    .filter(canvas=>visible(canvas)&&rect(canvas).viewport&&canvas.width>=2&&canvas.height>=100).length,0);
+  const deadRoots=[...document.querySelectorAll('.book-last-dead-end')];
+  const bookRoots=[...document.querySelectorAll('.book-last')];
+  const active=roots=>roots.some(element=>visible(element)&&rect(element).viewport);
+  const activeDead=active(deadRoots),activeBook=active(bookRoots);
+  if(activeDead||activeBook||(parts.length===0&&visibleSlots.length===0&&modalCount>0)){
+    const profile=activeDead?'dead-end':activeBook?'book-last':'unknown-modal';
+    const roots=activeDead?deadRoots:bookRoots,root=roots.length===1?roots[0]:null;
+    const innerClass=profile==='dead-end'?'.book-last-dead-end__inner':'.book-last__inner';
+    const inners=root?[...root.querySelectorAll(':scope > '+innerClass)]:[];
     const inner=inners.length===1?inners[0]:null;
-    terminal.rootVisible=!!root&&visible(root);terminal.innerVisible=!!inner&&visible(inner);
-    terminal.rootInViewport=!!root&&rect(root).viewport;terminal.innerInViewport=!!inner&&rect(inner).viewport;
     const shell=root?.parentElement?.matches('.viewer-last-shell')?root.parentElement:null;
     const lastCell=shell?.parentElement?.matches('.viewer-liber__viewer-last-cell')?shell.parentElement:null;
     const customCell=lastCell?.parentElement?.matches('.comic-viewer__custom-cell--interactive')?lastCell.parentElement:null;
-    terminal.shellChainValid=!!root&&!!shell&&!!lastCell&&!!customCell&&customCell.contains(root);
-    terminal.insidePinnedLayout=terminal.shellChainValid&&isUnder(customCell,layout);
-    const modules={review:inner?[...inner.children].filter(e=>e.matches('.review-module.book-last-dead-end__review')):[],
-      coupon:inner?[...inner.children].filter(e=>e.matches('.banner-group.book-last-dead-end__banner-group')):[],
-      author:inner?[...inner.children].filter(e=>e.matches('.recommend-grid.book-last-dead-end__section.book-last-dead-end__author')):[],
-      i2i:inner?[...inner.children].filter(e=>e.matches('.recommend-grid.book-last-dead-end__section.book-last-dead-end__i2i')):[],
-      newArrival:inner?[...inner.children].filter(e=>e.matches('.recommend-grid.book-last-dead-end__section.book-last-dead-end__new-arrival')):[]};
-    terminal.moduleCounts={review:modules.review.length,coupon:modules.coupon.length,author:modules.author.length,i2i:modules.i2i.length,newArrival:modules.newArrival.length};
-    const viewer=layout?.closest('.comic-viewer')||null;
-    const headerRoots=viewer?[...viewer.querySelectorAll(':scope > .legacy-comic-header')]:[];
-    // The wrapped header must still belong to a direct UI child of the pinned viewer.
-    const uiRoots=viewer?[...viewer.querySelectorAll(':scope > .comic-viewer__ui')]:[];
-    if(uiRoots.length===1&&uiRoots[0].tagName==='DIV')
-      headerRoots.push(...uiRoots[0].querySelectorAll(':scope > div.legacy-comic-header'));
-    const header=headerRoots.length===1?headerRoots[0]:null;
-    const bars=header?[...header.querySelectorAll(':scope > .legacy-comic-header__bar')]:[];
-    const menus=bars.length===1?[...bars[0].querySelectorAll(':scope > .legacy-comic-header__menu--pc')]:[];
-    const nativeHeaderButtons=viewer?[...viewer.querySelectorAll(
-      '.legacy-comic-header button.close-button,.legacy-comic-header button.contents-button,.legacy-comic-header button.settings-button')]
-      .filter(e=>visible(e)&&rect(e).viewport):[];
-    const headerControls={
-      'close-button':bars.length===1?[...bars[0].querySelectorAll(':scope > button.close-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
-      'contents-button':menus.length===1?[...menus[0].querySelectorAll(':scope > button.contents-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
-      'settings-button':menus.length===1?[...menus[0].querySelectorAll(':scope > button.settings-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
-    };
-    terminal.unknownActionScopeKnown=!!root&&!!inner&&terminal.shellChainValid&&terminal.insidePinnedLayout;
-    terminal.unknownOutsideKnownRegionCount=actionable.filter(
-      action=>!root?.contains(action)&&!header?.contains(action)).length;
-    const lotteryCandidates=inner?[...inner.querySelectorAll('button.banner__row--lottery')].filter(e=>visible(e)&&rect(e).viewport):[];
-    const lotteryButtons=modules.coupon.length===1?[...modules.coupon[0].querySelectorAll(':scope > button.banner__row.banner__row--lottery')]
-      .filter(e=>visible(e)&&rect(e).viewport):[];
-    const observedControlsVariant=lotteryCandidates.length>0||nativeHeaderButtons.length>0;
-    terminal.profile=observedControlsVariant?'angel-dead-end-observed-controls':'angel-dead-end';
-    terminal.variant=observedControlsVariant?'lottery-plus-native-header-v1':'line-coupon-only-v1';
-    terminal.headerRootCount=headerRoots.length;terminal.headerBarCount=bars.length;terminal.headerMenuCount=menus.length;
-    terminal.headerCounts=headerControls;terminal.lotteryButtonCount=lotteryButtons.length;
-    terminal.markerCount=angelMarkers.length;
-    const marker=angelMarkers.length===1?angelMarkers[0]:null,markerRect=marker?rect(marker):null;
-    terminal.markerInsideInner=!!marker&&!!inner&&marker.parentElement===inner;
-    terminal.markerVisible=!!marker&&visible(marker)&&markerRect.viewport;
-    terminal.markerTextExact=!!marker&&marker.tagName==='DIV'&&normalize(marker.innerText||marker.textContent)==='\u3053\u306e\u4f5c\u54c1\u306f\u3053\u3053\u307e\u3067\u3067\u3059';
-    terminal.markerControls=marker?[...marker.querySelectorAll('a,button,[role="button"],input,select,textarea,[contenteditable="true"]')].filter(visible).length:null;
-    const newArrival=modules.newArrival.length===1?modules.newArrival[0]:null;
-    const wrappedNewArrival=wrappedRecommendation(newArrival,{
-      headingPath:/^\/mypage\/arrival-alerts\/all\/$/,
-      itemPath:/^\/books\/[1-9][0-9]*\/A[0-9]+\/$/,
-      singleItem:true,
-    });
-    const newArrivalShapeValid=modules.newArrival.length===0||!!wrappedNewArrival||(()=>{
-      if(newArrival?.tagName!=='SECTION'||newArrival.children.length!==2)return false;
-      const headings=[...newArrival.children].filter(e=>e.matches('a.recommend-grid__heading.recommend-grid__heading--more'));
-      const lists=[...newArrival.children].filter(e=>e.matches('ul.recommend-grid__list'));
-      if(headings.length!==1||lists.length!==1)return false;
-      const items=[...lists[0].children];
-      if(items.length!==1||!items[0].matches('li.recommend-grid__item'))return false;
-      return items[0].children.length===1&&items[0].firstElementChild.matches('a.recommend-grid__link');
-    })();
-    terminal.newArrivalShapeValid=newArrivalShapeValid;
-    const wrappedAuthor=wrappedRecommendation(modules.author[0],{headingPath:/^\/lists\/authors\/[1-9][0-9]*\/$/});
-    const authorArrivalVariant=observedControlsVariant&&modules.i2i.length===0&&modules.newArrival.length===1;
-    if(authorArrivalVariant)terminal.variant='author-arrival-only-v1';
-    const expectedChildren=[modules.review[0],marker,modules.coupon[0],newArrival,modules.author[0]];
-    terminal.moduleChildCount=inner?.children.length??0;
-    terminal.authorArrivalShapeValid=authorArrivalVariant&&modules.review.length===1&&modules.coupon.length===1
-      &&modules.author.length===1&&!!wrappedAuthor&&!!wrappedNewArrival
-      &&inner.children.length===expectedChildren.length&&[...inner.children].every((child,index)=>child===expectedChildren[index])
-      &&modules.review[0].tagName==='DIV'&&modules.coupon[0].tagName==='DIV'
-      &&marker?.children.length===1&&marker.firstElementChild.matches('div.next-item__dead-end')
-      &&marker.firstElementChild.children.length===1&&marker.firstElementChild.firstElementChild.matches('p.next-item__dead-end-text')
-      &&marker.firstElementChild.firstElementChild.children.length===0
-      &&header?.tagName==='DIV'&&uiRoots.length===1&&header.parentElement===uiRoots[0]
-      &&document.querySelectorAll('.legacy-comic-header').length===1;
-    terminal.authorArrivalExpectedAuthorActions=wrappedAuthor?wrappedAuthor.list.children.length+1:0;
-    const safeModules=modules.review.length===1&&modules.coupon.length===1&&modules.author.length===1
-      &&(authorArrivalVariant?terminal.authorArrivalShapeValid:modules.i2i.length===1)&&newArrivalShapeValid;
-    if(!actionInventoryCapped&&inner&&root&&safeModules&&marker&&terminal.markerInsideInner&&terminal.markerVisible&&terminal.markerTextExact&&terminal.markerControls===0){
-      const wrappedI2i=wrappedRecommendation(modules.i2i[0]);
-      for(const action of actionable){
-        let category=null;
-        if(!inner.contains(action)){
-          const closeAction=action.matches('button.close-button')&&bars.length===1&&action.parentElement===bars[0];
-          const contentsAction=action.matches('button.contents-button')&&menus.length===1&&action.parentElement===menus[0];
-          const settingsAction=action.matches('button.settings-button')&&menus.length===1&&action.parentElement===menus[0];
-          if(observedControlsVariant&&(closeAction||contentsAction||settingsAction))category='header';
-          else terminal.unknownActionCount++;
-          if(category)terminal.partition[category]=(terminal.partition[category]||0)+1;
-          continue;
-        }
-        const review=action.closest('.review-module.book-last-dead-end__review');
-        const coupon=action.closest('.banner-group.book-last-dead-end__banner-group');
-        const recommendation=action.closest('.recommend-grid.book-last-dead-end__section');
-        if(action.matches('button.review-module__action')&&action.parentElement===review&&modules.review.includes(review)&&review.parentElement===inner)category='review';
-        else if(action.matches('button.banner__row--line-coupon')&&action.parentElement===coupon&&modules.coupon.includes(coupon)&&coupon.parentElement===inner)category='coupon';
-        else if(action.matches('button.banner__row.banner__row--lottery')
-          &&action.parentElement===coupon&&modules.coupon.includes(coupon)&&coupon.parentElement===inner)category='lottery';
-        const directHeading=action.matches('a.recommend-grid__heading.recommend-grid__heading--more')&&action.parentElement===recommendation;
-        const itemLink=action.matches('a.recommend-grid__link')&&action.parentElement?.matches('.recommend-grid__item')
-          &&action.parentElement.parentElement?.matches('.recommend-grid__list')
-          &&action.parentElement.parentElement.parentElement===recommendation;
-        if(!category&&recommendation?.parentElement===inner){
-          const wrappedItem=action.matches('a.recommend-grid__link')&&action.parentElement?.matches('li.recommend-grid__item');
-          const itemList=wrappedItem?action.parentElement.parentElement:null;
-          if(modules.author.includes(recommendation)&&(
-            directHeading||itemLink||action===wrappedAuthor?.heading||(wrappedAuthor&&itemList===wrappedAuthor.list)
-          ))category='recommendAuthor';
-          else if(modules.i2i.includes(recommendation)&&(
-            directHeading||itemLink||(wrappedI2i&&itemList===wrappedI2i.list)
-          ))category='recommendI2i';
-          else if(recommendation===newArrival&&(
-            directHeading||itemLink||action===wrappedNewArrival?.heading||(wrappedNewArrival&&itemList===wrappedNewArrival.list)
-          ))category='recommendNewArrival';
-        }
-        if(!category){terminal.unknownActionCount++;continue;}
-        terminal.partition[category]=(terminal.partition[category]||0)+1;
-      }
+    const viewer=layout.closest('.comic-viewer');
+    const terminal={contractRevision:'ebookjapan-terminal-v2',profile,reason:'terminal-structure-mismatch',
+      rootCount:roots.length,innerCount:inners.length,
+      rootVisible:!!root&&visible(root),innerVisible:!!inner&&visible(inner),
+      rootInViewport:!!root&&rect(root).viewport,innerInViewport:!!inner&&rect(inner).viewport,
+      shellChainValid:!!shell&&!!lastCell&&!!customCell,
+      insidePinnedLayout:!!customCell&&layout.contains(customCell),
+      viewerIdentityValid:!!viewer&&document.querySelectorAll('.comic-viewer').length===1&&layout===a.layout,
+      visibleSlotCount:visibleSlots.length,visiblePageCanvasCount:pageCanvasCount,modalCount,
+      nativeCounterVisible:counterVisible,nativeCounter:counter,
+      markerCount:dead.length,markerInsideInner:false,markerVisible:false,markerTextExact:false,markerControls:0,
+      nextItemCount:0,ctaCount:0,
+      signatureValid:false,signaturePending:false,outsideActionCount:0,ancillaryActionCount:0};
+    let nativeRegions=[];
+    if(profile==='dead-end'){
+      const markers=[...document.querySelectorAll('.next-item.book-last-dead-end__next')];
+      const marker=markers.length===1?markers[0]:null;
+      terminal.markerInsideInner=!!marker&&marker.parentElement===inner;
+      terminal.markerVisible=!!marker&&visible(marker)&&rect(marker).viewport;
+      terminal.markerTextExact=!!marker&&marker.tagName==='DIV'&&dead[0]?.textExact===true;
+      terminal.markerControls=dead.length===1?dead[0].controls:0;
+      terminal.signatureValid=markers.length===1&&terminal.markerInsideInner&&terminal.markerVisible
+        &&terminal.markerTextExact&&terminal.markerControls===0;
+      terminal.signaturePending=markers.length===0;
+    }else if(profile==='book-last'){
+      const nexts=inner?[...inner.querySelectorAll(':scope > div.next-item.book-last__next')]:[];
+      const ctas=inner?[...inner.querySelectorAll(':scope > div.cta-button.book-last__cta')]:[];
+      terminal.nextItemCount=nexts.length;terminal.ctaCount=ctas.length;
+      terminal.signatureValid=nexts.length===1&&ctas.length===1;
+      terminal.signaturePending=nexts.length<=1&&ctas.length<=1&&!terminal.signatureValid;
+      nativeRegions=[...nexts,...ctas];
     }
-    const newArrivalActionCount=terminal.partition.recommendNewArrival||0;
-    const newArrivalPartitionValid=(modules.newArrival.length===0&&!Object.prototype.hasOwnProperty.call(terminal.partition,'recommendNewArrival'))
-      ||(modules.newArrival.length===1&&newArrivalActionCount===2);
-    terminal.actionPartitionComplete=!actionInventoryCapped&&terminal.unknownActionCount===0&&terminal.riskyActionCount===0
-      &&newArrivalPartitionValid
-      &&(!authorArrivalVariant||(terminal.authorArrivalShapeValid
-        &&terminal.partition.recommendAuthor===terminal.authorArrivalExpectedAuthorActions
-        &&!Object.prototype.hasOwnProperty.call(terminal.partition,'recommendI2i')))
-      &&Object.values(terminal.partition).reduce((sum,count)=>sum+count,0)===visibleActions;
-    const observedControlsValid=observedControlsVariant
-      &&lotteryCandidates.length===1&&lotteryButtons.length===1&&headerRoots.length===1
-      &&bars.length===1&&menus.length===1&&Object.values(headerControls).every(count=>count===1);
-    const legacyControlsValid=!observedControlsVariant&&lotteryCandidates.length===0;
-    if(terminal.insidePinnedLayout&&terminal.shellChainValid&&mudaRoots.length===0&&terminal.rootVisible&&terminal.innerVisible&&terminal.rootInViewport&&terminal.innerInViewport&&terminal.actionPartitionComplete&&modalCount===0
-      &&(observedControlsValid||legacyControlsValid)){
-      return {status:'end',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,counter,counterVisible,toolbarVisible:headerVisible||counterVisible,terminal};
+    // Ancillary regions are optional and may change order, wrappers, counts,
+    // destinations or controls. Only their containment matters to END.
+    const ancillary=inner?[...inner.children].filter(element=>element.matches(
+      '.recommend-grid,.review-module,.banner-group')):[];
+    const chrome=viewer?[...viewer.children].filter(element=>element.matches(
+      '.legacy-comic-header,.legacy-comic-footer,.comic-viewer__ui')):[];
+    for(const action of actionable){
+      if(ancillary.some(region=>region.contains(action))){terminal.ancillaryActionCount++;continue;}
+      if(nativeRegions.some(region=>region.contains(action))||chrome.some(region=>region.contains(action)))continue;
+      terminal.outsideActionCount++;
     }
-    return {status:'unknown-terminal-marker',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible,terminal};
+    const structureValid=profile!=='unknown-modal'&&roots.length===1&&inners.length===1
+      &&!(deadRoots.length&&bookRoots.length)
+      &&(profile==='dead-end'||dead.length===0)
+      &&terminal.rootVisible&&terminal.innerVisible&&terminal.rootInViewport&&terminal.innerInViewport
+      &&terminal.shellChainValid&&terminal.insidePinnedLayout&&terminal.viewerIdentityValid;
+    let status='unknown-terminal-marker';
+    if(!structureValid)terminal.reason='terminal-structure-mismatch';
+    else if(parts.length||visibleSlots.length||pageCanvasCount)terminal.reason='body-visible';
+    else if(modalCount)terminal.reason='modal-visible';
+    else if(counterVisible&&(!counter||counter.current!==a.total))terminal.reason='counter-not-final';
+    else if(terminal.outsideActionCount)terminal.reason='outside-action';
+    else if(terminal.signatureValid){status='end';terminal.reason='verified';}
+    else if(terminal.signaturePending){status='loading';terminal.reason='native-terminal-hydrating';}
+    else terminal.reason='terminal-marker-mismatch';
+    return {status,routeStable:true,slotCount:slots.length,visibleSlots,parts,deadEnd:dead,visibleActions,
+      counter,counterVisible,toolbarVisible:headerVisible||counterVisible,terminal};
   }
-  if(parts.length===0&&visibleSlots.length===0&&pageCanvasCount===0&&activeMudaRoot){
-    terminal.profile='muda-book-last';terminal.rootCount=mudaRoots.length;
-    const root=mudaRoots.length===1?mudaRoots[0]:null;
-    const inners=root?[...root.querySelectorAll(':scope > .book-last__inner')]:[];
-    terminal.innerCount=inners.length;const inner=inners.length===1?inners[0]:null;
-    terminal.rootVisible=!!root&&visible(root);terminal.innerVisible=!!inner&&visible(inner);
-    terminal.rootInViewport=!!root&&rect(root).viewport;terminal.innerInViewport=!!inner&&rect(inner).viewport;
-    const shell=root?.parentElement?.matches('.viewer-last-shell')?root.parentElement:null;
-    const lastCell=shell?.parentElement?.matches('.viewer-liber__viewer-last-cell')?shell.parentElement:null;
-    const customCell=lastCell?.parentElement?.matches('.comic-viewer__custom-cell--interactive')?lastCell.parentElement:null;
-    const viewer=layout?.closest('.comic-viewer')||null;
-    const header=viewer?[...viewer.querySelectorAll(':scope > .legacy-comic-header')]:[];
-    const uiRoots=viewer?[...viewer.querySelectorAll(':scope > div.comic-viewer__ui')]:[];
-    if(uiRoots.length===1)header.push(...uiRoots[0].querySelectorAll(':scope > div.legacy-comic-header'));
-    const globalHeaders=[...document.querySelectorAll('.legacy-comic-header')];
-    terminal.shellChainValid=!!root&&!!inner&&!!shell&&!!lastCell&&!!customCell&&customCell.contains(root);
-    terminal.insidePinnedLayout=terminal.shellChainValid&&isUnder(customCell,layout);
-    terminal.viewerIdentityValid=!!viewer&&document.querySelectorAll('.comic-viewer').length===1
-      &&layout===a?.layout&&viewer===layout.closest('.comic-viewer');
-    terminal.headerRootCount=header.length;
-    terminal.headerGlobalCount=globalHeaders.length;
-    const requiredModules={review:'.book-last__review',nextItem:'.book-last__next',cta:'.book-last__cta',banner:'.book-last__banner-group',i2i:'.book-last__i2i',author:'.book-last__author',forYou:'.book-last__for-you'};
-    for(const [name,selector] of Object.entries(requiredModules)){
-      terminal.moduleCounts[name]=inner?[...inner.children].filter(e=>e.matches(selector)).length:0;
-    }
-    terminal.moduleChildCount=inner?.children.length??0;
-    const headerNode=header.length===1?header[0]:null;
-    const bars=headerNode?[...headerNode.querySelectorAll(':scope > .legacy-comic-header__bar')]:[];
-    const menus=bars.length===1?[...bars[0].querySelectorAll(':scope > .legacy-comic-header__menu--pc')]:[];
-    terminal.headerBarCount=bars.length;terminal.headerMenuCount=menus.length;
-    const headerControls={
-      'close-button':bars.length===1?[...bars[0].querySelectorAll(':scope > button.close-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
-      'contents-button':menus.length===1?[...menus[0].querySelectorAll(':scope > button.contents-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
-      'settings-button':menus.length===1?[...menus[0].querySelectorAll(':scope > button.settings-button')].filter(e=>visible(e)&&rect(e).viewport).length:0,
-    };
-    terminal.headerCounts=headerControls;
-    const requiredModulesPresent=Object.values(terminal.moduleCounts).every(count=>count===1)&&Object.values(terminal.moduleCounts).length===7;
-    const moduleFor=name=>inner?[...inner.children].find(e=>e.matches(requiredModules[name])):null;
-    const wrappedRecommendations={
-      i2i:wrappedRecommendation(moduleFor('i2i')),
-      author:wrappedRecommendation(moduleFor('author'),{headingPath:/^\/lists\/authors\/[1-9][0-9]*\/$/}),
-      forYou:wrappedRecommendation(moduleFor('forYou')),
-    };
-    const arrivals=inner?[...inner.children].filter(e=>e.matches('section.recommend-grid.book-last__section.book-last__new-arrival')):[];
-    const wrappedArrival=arrivals.length===1?wrappedRecommendation(arrivals[0],{
-      headingPath:/^\/mypage\/arrival-alerts\/all\/$/,
-      itemPath:/^\/books\/[1-9][0-9]*\/A[0-9]+\/$/,
-      singleItem:true,
-    }):null;
-    const wrappedVariant=Object.values(wrappedRecommendations).every(Boolean)
-      &&uiRoots.length===1&&((header.length===0&&globalHeaders.length===0)
-        ||(header.length===1&&headerNode?.parentElement===uiRoots[0]));
-    const arrivalValid=arrivals.length===0||(wrappedVariant&&arrivals.length===1&&!!wrappedArrival);
-    if(wrappedVariant){
-      terminal.variant='wrapped-recommendations-v1';
-      terminal.moduleCounts.newArrival=arrivals.length;
-      terminal.newArrivalShapeValid=arrivalValid;
-      // These validated sections can be below the viewport in the tall book-last page.
-      // Match the visible inventory exactly instead of requiring a link from each section.
-      terminal.recommendationActionCounts=Object.fromEntries(
-        Object.keys(wrappedRecommendations).map(name=>[name,actionable.filter(action=>moduleFor(name)?.contains(action)).length]));
-      terminal.recommendationActionCounts.newArrival=arrivals.length===1
-        ?actionable.filter(action=>arrivals[0].contains(action)).length:0;
-    }
-    const headerDomCounts=['close-button','contents-button','settings-button'].map(name=>
-      headerNode?.querySelectorAll('button.'+name).length??0);
-    terminal.headerControlsPresent=headerDomCounts.every(count=>count===1)
-      &&bars.length===1&&menus.length===1
-      &&bars[0].querySelectorAll(':scope > button.close-button').length===1
-      &&menus[0].querySelectorAll(':scope > button.contents-button').length===1
-      &&menus[0].querySelectorAll(':scope > button.settings-button').length===1;
-    const headerCountsValid=Object.values(headerControls).every(count=>count===1)&&header.length===1&&bars.length===1&&menus.length===1;
-    const headerShapeBounded=header.length<=1&&globalHeaders.length===header.length&&bars.length<=1&&menus.length<=1
-      &&Object.values(headerControls).every(count=>count<=1);
-    const matildaAnchors=inner?[...inner.querySelectorAll('a.matilda-banner')]:[];
-    const matildaAnchor=matildaAnchors.length===1?matildaAnchors[0]:null;
-    const baseTerminalStructure=!!root&&!!inner&&terminal.rootVisible&&terminal.innerVisible
-      &&terminal.rootInViewport&&terminal.innerInViewport&&terminal.shellChainValid&&terminal.insidePinnedLayout
-      &&terminal.viewerIdentityValid&&requiredModulesPresent&&arrivalValid&&terminal.moduleChildCount===7+arrivals.length
-      &&angelRoots.length===0&&angelMarkers.length===0&&pageCanvasCount===0&&visibleSlots.length===0&&modalCount===0;
-    if(!actionInventoryCapped&&baseTerminalStructure&&headerShapeBounded){
-      for(const action of actionable){
-        let category=null;
-        const module=action.closest(Object.values(requiredModules).join(','));
-        if(module&&inner.contains(module)){
-          const moduleName=Object.entries(requiredModules).find(([,selector])=>module.matches(selector))?.[0]||null;
-          if(moduleName==='review'&&module.parentElement===inner&&action.matches('button.review-module__action')&&action.parentElement===module)category='review';
-          else if(moduleName==='nextItem'&&action.matches('button.next-item__rating')
-            &&module.parentElement===inner&&action.parentElement?.matches('.next-item__outline')
-            &&action.parentElement.parentElement===module)category='nextItem';
-          else if(moduleName==='cta'&&action.matches('button.cta-button__read-btn')
-            &&module.parentElement===inner
-            &&action.parentElement?.matches('.cta-button__primary')
-            &&action.parentElement.parentElement?.matches('.cta-button__row')
-            &&action.parentElement.parentElement.parentElement===module)category='cta';
-          else if(moduleName==='banner'&&(action.matches('button.banner__row--lottery')||action.matches('button.banner__row--line-coupon'))
-            &&module.parentElement===inner
-            &&action.closest('.banner-group.book-last__banner-group')===module)category='banner';
-          else if(moduleName==='banner'&&action===matildaAnchor&&matildaAnchor.tagName==='A'
-            &&matildaAnchor.parentElement?.matches('div.matilda-module')
-            &&matildaAnchor.parentElement.parentElement===module
-            &&module.matches('div.banner-group.book-last__banner-group')&&module.parentElement===inner
-            &&matildaAnchor.hasAttribute('href')&&matildaAnchor.getAttribute('target')==='_blank')category='matildaBanner';
-          else if(['i2i','author','forYou'].includes(moduleName)&&module.parentElement===inner
-            &&action.matches('a.recommend-grid__link')&&action.parentElement?.matches('.recommend-grid__item')
-            &&action.parentElement.parentElement?.matches('.recommend-grid__list')
-            &&action.parentElement.parentElement.parentElement===module)category=moduleName;
-          else if(moduleName==='author'&&module.parentElement===inner
-            &&action.matches('a.recommend-grid__heading.recommend-grid__heading--more')&&action.parentElement===module)category='author';
-          if(!category&&wrappedVariant&&module.parentElement===inner){
-            const wrapped=wrappedRecommendations[moduleName];
-            if(wrapped&&(action===wrapped.heading||(action.matches('a.recommend-grid__link')
-              &&action.parentElement?.parentElement===wrapped.list)))category=moduleName;
-          }
-        }
-        if(!category&&wrappedVariant&&wrappedArrival&&(action===wrappedArrival.heading
-          ||(action.matches('a.recommend-grid__link')&&action.parentElement?.parentElement===wrappedArrival.list)))category='recommendNewArrival';
-        const closeAction=action.matches('button.close-button')&&bars.length===1&&action.parentElement===bars[0];
-        const contentsAction=action.matches('button.contents-button')&&menus.length===1&&action.parentElement===menus[0];
-        const settingsAction=action.matches('button.settings-button')&&menus.length===1&&action.parentElement===menus[0];
-        if(!category&&headerNode?.contains(action)&&(closeAction||contentsAction||settingsAction))category='header';
-        if(!category){
-          terminal.unknownActionCount++;
-          if(!inner.contains(action)&&!headerNode?.contains(action))terminal.unknownOutsideKnownRegionCount++;
-          continue;
-        }
-        terminal.partition[category]=(terminal.partition[category]||0)+1;
-      }
-    }
-    terminal.actionPartitionComplete=!actionInventoryCapped&&terminal.unknownActionCount===0
-      &&terminal.unknownOutsideKnownRegionCount===0&&terminal.riskyActionCount===0
-      &&Object.values(terminal.partition).reduce((sum,count)=>sum+count,0)===visibleActions;
-    const matildaCount=terminal.partition.matildaBanner||0;
-    terminal.mudaPartitionReady=terminal.partition.review===1&&terminal.partition.nextItem===1
-      &&terminal.partition.cta===1&&terminal.partition.banner===2
-      &&terminal.partition.header===3
-      &&(wrappedVariant
-        ?Object.keys(wrappedRecommendations).every(name=>(terminal.partition[name]||0)===terminal.recommendationActionCounts[name])
-          &&(terminal.partition.recommendNewArrival||0)===terminal.recommendationActionCounts.newArrival
-        :(terminal.partition.author||0)>=1&&(terminal.partition.i2i||0)>=1&&(terminal.partition.forYou||0)>=1)
-      &&(matildaCount===0||matildaCount===1);
-    terminal.unknownActionScopeKnown=baseTerminalStructure&&terminal.actionPartitionComplete;
-    if(baseTerminalStructure&&headerShapeBounded&&terminal.actionPartitionComplete){
-      if(!headerCountsValid||(wrappedVariant&&!terminal.headerControlsPresent)||!terminal.mudaPartitionReady){
-        return {status:'loading',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,
-          counter,counterVisible,toolbarVisible:headerVisible||counterVisible,terminal};
-      }
-      return {status:'end',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,counter,counterVisible,toolbarVisible:headerVisible||counterVisible,terminal};
-    }
-    return {status:'unknown-terminal-marker',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible,terminal};
-  }
-  if(parts.length===0&&dead.some(item=>item.visible&&item.rect.viewport))return {status:'unknown-terminal-marker',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible};
+  if(parts.length===0&&dead.some(item=>item.visible&&item.rect.viewport))
+    return {status:'unknown-terminal-marker',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible};
   const current=counter?.current??expectedCurrent;
   if(parts.length===0)return {status:visibleSlots.length===0?'loading':'partial',routeStable:true,slotCount:slots.length,visibleSlots,parts:[],deadEnd:dead,visibleActions,toolbarVisible:headerVisible||counterVisible};
   // A resumed Reader can show two parts at the terminal counter. Check the pinned slot too.

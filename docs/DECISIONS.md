@@ -1108,3 +1108,21 @@ BOOK☆WALKERの公開情報による。完結は既定ONの手動チェック�
 名前の未保存変更を生成側が外部の巻設定変更と誤判定していたため、GUIは生成前に画面の設定を
 CASで保存する。真の競合は保存段階で止める。未設定のフォルダー名は既知の一意なシリーズから
 自動取得・保存し、全巻対応の確認済み書誌も再利用する。既存設定は自動上書きしない。
+
+## ebookjapanの終端証拠と付随UIを分離する（2026-12-13）
+
+利用者指示により、おすすめURLのqueryやカード数・wrapper・並び順、bannerやheaderの
+生成状態をENDの必須条件から外す。これらは全ページの取得完了を証明せず、実サイトの
+おすすめ変更で取得済みの巻が失敗する原因になっていた。
+
+Adapter内の `ebookjapan-terminal-v2` は、同じpin済みReader/slot、全slotの正常capture、
+最終captureに結びついた通常advance、本文の消失、既知の終端root/shellと固有の証拠を
+要求する。dead-endは正確なnative notice、book-lastは既知のdirect next/CTA領域で
+確認する。next/CTAの内部操作は完了条件とせず、一切followしない。
+おすすめ/review/bannerは既知のinner直下領域としてのみ扱う。欠落・追加・内容変更を
+許容するが、未知root、Reader変化、本文残留、modal/popover、既知領域外の操作は
+ENDに変換しない。native終端領域の生成待ちは既存の有限予算内に収める。
+
+購入済み入場、source/画素の証明、順序・max_pages・same-content、Core/Batchと
+manifest基準packagingの契約は維持する。seekによる最終画面Probeを全slot取得済みと
+解釈せず、既存の失敗Runの自動完成化・resume/promotion経路は作らない。
