@@ -1,5 +1,36 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## 第47話の最終本文取得停止（2026-12-14調査・未修正）
+
+16:05開始の通常Batch（run `26a280b4b40347bdbb3a2bc608e598e6`）は実行10件中
+9件completed、1件failedだった。失敗は『ゲーム中盤で死ぬ悪役貴族に転生したので、
+外れスキルテイムを駆使して最強を目指してみた』第47話「友人と妹」
+（Item 59771 / Source 60078、CrawlRun 41422）。20ページ中19ページを保存し、
+最後の本文 `content-p20` の取得中にsnapshot不一致で停止した。Itemはpending。
+
+変更fieldは `rental_title` / `rental_title_presented` / `rental_title_geometry` /
+`rental_wait_count` / `rental_wait_label` / `rental_wait_clock_src` /
+`rental_wait_presented` / `rental_title_count` / `rental_engagement_exact` /
+`rental_response_bound`。停止後の診断は同一話のnative応答にboundしており、
+撮り直し回数は0だった。最後の保存は16:09:09.889 JST、main-readerの
+`/viewer/rental_episode` 応答は16:09:12.422 JSTに記録されている。
+popup側の別応答をmain-readerの終端証拠とは扱わない。
+
+現行の最終本文前の待機は `#rental .next-note > img` の全画像のcompleteを確認する。
+該当画像がまだ存在しない場合も判定はtrueとなり、カード本体や同一話のnative応答の
+到着までは保証しない。今回のfield変化は、本文取得中のカード本体/応答の遅延読み込みと
+整合する。ただし取得直前DOMそのものは保存されておらず、挿入過程の断定はしない。
+既存の1回撮り直しは前後ともresponse-boundかつ `rental_engagement_exact` の
+false→trueだけを許可するため、今回の複数field変化には適用されない。
+この既知の制約は未修正。UNKNOWNや応答証明の停止条件は緩めていない。
+
+読み取り監査で保存済み19枚の連番・19 unique hashes・decode・寸法・manifestの
+SHA-256一致を確認した。記録は `.tmp/yanmaga-check-20261214/audit.json`。
+ログは `output/management/logs/397d57de-9d7a-4d63-83cc-049bb0104b38/`、
+診断は `output/batch/yanmaga/item-59771-source-60078-20261214T160832563128+0900-9e082eddce6843eaa5ee0981a6f2b889/diagnostics/`。
+この調査では実サイトの再入場/取得、権利操作、Catalog/Watchlist/ZIP変更は行っていない。
+production codeや挙動は変更していないため、追加のUnit/Integration/Liveテストは未実施。
+
 ## 最終本文と次話案内画像の読み込み競合（2026-12-12）
 
 12月11日夜の通常Batchでは、12件が最終本文1枚を残して
