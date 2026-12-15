@@ -13,8 +13,8 @@ from screenshot_crawler.site_adapters.piccoma.work_search import read_search_doc
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
-@pytest.mark.parametrize("listing_order", ["asc", "desc"])
-async def test_public_dom_markers_and_numbered_volumes(browser_page, listing_order):
+@pytest.mark.parametrize(("listing_order", "volume_count"), [("asc", 1), ("asc", 2), ("desc", 1)])
+async def test_public_dom_markers_and_numbered_volumes(browser_page, listing_order, volume_count):
     page = browser_page
     await page.set_content(f"""
     <div id="js_contentBody">
@@ -36,14 +36,15 @@ async def test_public_dom_markers_and_numbered_volumes(browser_page, listing_ord
             await read_episode_document(page, "7")
         return
     episodes = await read_episode_document(page, "7")
-    await page.set_content("""
+    cards = "".join(f"""<li>
+        <span class="PCM-prdVol_title">試験 {number:02}</span>
+        <div class="PCM-prdVol_cvrImg"><img data-original="//piccoma.kakaocdn.net/dn/book-{number}"></div>
+        <a class="PCM-prdVol_buyBtn" data-episode_id="{20 + number}" data-product_id="7">合成ボタン</a>
+      </li>""" for number in range(1, volume_count + 1))
+    await page.set_content(f"""
     <div id="js_contentBody">
-      <h1 class="PCM-headTitle_name">試験</h1><div>全 1 巻</div>
-      <ul id="js_volumeList"><li>
-        <span class="PCM-prdVol_title">試験 ０１</span>
-        <div class="PCM-prdVol_cvrImg"><img data-original="//piccoma.kakaocdn.net/dn/book-a"></div>
-        <a class="PCM-prdVol_buyBtn" data-episode_id="21" data-product_id="7">合成ボタン</a>
-      </li></ul>
+      <h1 class="PCM-headTitle_name">試験</h1><div>全 {volume_count} 巻</div>
+      <ul id="js_volumeList">{cards}</ul>
     </div>
     """)
     books = await read_volume_document(page, "7")
@@ -51,6 +52,8 @@ async def test_public_dom_markers_and_numbered_volumes(browser_page, listing_ord
     assert not reference.issues
     assert reference.ranges[0].start.external_id == "7:11"
     assert reference.ranges[0].end.external_id == "7:12"
+    assert len(reference.books) == volume_count and len(reference.ranges) == 1
+    assert bool(reference.notices) == (volume_count == 2)
     assert not make_reference(
         "7", episodes, (books[0], (replace(books[1][0], number=None),)),
     ).ranges

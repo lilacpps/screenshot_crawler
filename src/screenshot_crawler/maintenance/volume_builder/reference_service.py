@@ -16,6 +16,7 @@ from screenshot_crawler.site_adapters.piccoma.work_search import WorkCandidate
 from screenshot_crawler.site_adapters.younganimal.access import younganimal_access_profile
 from screenshot_crawler.site_adapters.zeblack import volume_mapping as zeblack
 from screenshot_crawler.site_adapters.zeblack.access import zeblack_access_profile
+from screenshot_crawler.volume_reference import authors_match
 
 from .inventory import FinalizationError, InputInventory
 from .piccoma_reference import (
@@ -147,7 +148,7 @@ async def _discover_reference(inventory, saved, session_for):
     )
     exact = _selectable(zebra, work.title)
     if (complete and len(exact) == 1 and work.author and exact[0].author
-            and normalized(work.author) == normalized(exact[0].author)):
+            and authors_match(work.author, exact[0].author)):
         try:
             reference = await zeblack.observe_volume_reference(session.observe, exact[0].product)
         except ObservationUnavailable:

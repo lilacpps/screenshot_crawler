@@ -28,8 +28,11 @@ def test_explicit_groups_map_to_real_numbers_with_uncollected_tail():
     assert issues
 
 
-@pytest.mark.parametrize("fault", ["missing", "duplicate", "contradictory", "unmarked", "gap"])
-def test_ambiguous_ranges_remain_unresolved(fault):
+@pytest.mark.parametrize("pending_book", [False, True])
+@pytest.mark.parametrize("fault", [
+    "missing", "duplicate", "contradictory", "unmarked", "gap", "no_markers", "open_end", "tail",
+])
+def test_ambiguous_ranges_remain_unresolved(fault, pending_book):
     books = (ReferenceBook("9:30", "第1巻", 1, "cover-a"),
              ReferenceBook("9:31", "第2巻", 2, "cover-b"))
     episodes = (ReferenceEpisode("9:10", "第1話", 1, True, True, "episode-a"),
@@ -44,8 +47,45 @@ def test_ambiguous_ranges_remain_unresolved(fault):
         episodes = (replace(episodes[0], last=False), episodes[1])
     if fault == "gap":
         episodes = (episodes[0], replace(episodes[1], position=3))
+    if fault == "no_markers":
+        episodes = tuple(replace(episode, first=False, last=False) for episode in episodes)
+    if fault == "open_end":
+        episodes = (episodes[0], replace(episodes[1], last=False))
+    if fault == "tail":
+        episodes = (*episodes, ReferenceEpisode("9:12", "第3話", 3, False, False))
+    if pending_book:
+        books = (*books, ReferenceBook("9:32", "第3巻", 3, "cover-c"))
     ranges, issues = resolve_ranges(episodes, books)
-    assert not ranges and issues
+    # The existing complete-book/unmarked-tail result remains an unusable reference.
+    assert issues
+    assert bool(ranges) == (fault == "tail" and not pending_book)
+
+
+def test_complete_episode_listing_maps_only_the_available_volume_prefix():
+    from screenshot_crawler.maintenance.volume_builder.matching import reference_from_data
+    from screenshot_crawler.maintenance.volume_builder.piccoma_reference import has_numbered_ranges
+
+    books = tuple(ReferenceBook(f"9:b{number}", f"第{number}巻", number, f"cover-{number}")
+                  for number in range(1, 4))
+    episodes = (
+        ReferenceEpisode("9:10", "第1話", 1, True, True, "episode-a"),
+        ReferenceEpisode("9:11", "第2話", 2, True, False, "episode-b"),
+        ReferenceEpisode("9:12", "第3話", 3, False, True, "episode-c"),
+    )
+    reference = volume_mapping.make_reference("9", ("合成作品", None, episodes), ("合成作品", books))
+    assert not reference.issues and has_numbered_ranges(reference)
+    assert [(area.volume, area.start.position, area.end.position) for area in reference.ranges] == [
+        (1, 1, 1), (2, 2, 3),
+    ]
+    assert reference.unmapped_books == (books[-1],)
+    assert "第3巻" in reference.notices[0] and "自動照合の対象外" in reference.notices[0]
+    saved = reference.to_dict()
+    assert saved["notices"] == list(reference.notices)
+    assert reference_from_data(saved) == reference
+    # Existing saved observations are revalidated from their evidence, not old derived results.
+    saved.pop("notices")
+    saved.update(ranges=[], issues=["全巻に対応する話一覧の開始・終了標識がそろっていません。"])
+    assert reference_from_data(saved) == reference
 
 
 @pytest.mark.parametrize(("value", "expected"), [

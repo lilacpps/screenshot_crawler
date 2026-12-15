@@ -14,22 +14,37 @@ from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
     normalized,
     product_id,
 )
-from screenshot_crawler.volume_reference import NativeVolumeReference
+from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match
 
 from .inventory import FinalizationError, InputArchive, InputInventory
 from .planner import Boundary, MappingDraft, row_label
 from .reference_sources import reference_location
 
-_CHAPTER = re.compile(
-    r"^(?:第\s*([1-9][0-9]*)\s*話|(?:#|act\.|episode\.)\s*([1-9][0-9]*))"
-    r"(?=\s|[（(]|$)\s*(.*)$", re.IGNORECASE,
-)
 _PART = re.compile(r"\(\s*([1-9][0-9]*)\s*\)$|\(?\s*(前編|中編|後編)\s*\)?$")
 _SPECIAL = re.compile(
     r"番外|外伝|特典|おまけ|試し読み|[0-9]+[/-][0-9]+|(?<![0-9])[0-9]+\.[0-9]+(?!\w)"
-    r"|(?:第|#)\s*[0-9]+\s*話",
+    r"|第\s*[0-9]+(?:\.[0-9]+)?\s*話|#\s*[0-9]+\s*話"
+    r"|(?:#|act\.|episode\.)\s*[0-9]+",
+    re.IGNORECASE,
 )
-_CIRCLED = re.compile("[①-⑳]$")
+_COUNTER = re.compile(
+    r"^(?P<prefix>(?:[#♭]|[^\W\d_]{0,24})[.:]?\s*)"
+    r"(?:\((?P<bracket>[0-9]{1,6})\)|(?P<number>[0-9]{1,6}))"
+    r"(?P<suffix>[^\W\d_]{0,16})(?P<separator>[.:]?)(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_WRAPPERS = {"【": "】", "[": "]", "≪": "≫", "〈": "〉"}
+_EXTRA = re.compile(
+    r"番外|外伝|特典|おまけ|試し読み|特別編|休載|イラスト|オフショット|告知|お知らせ|予告"
+    r"|(?:^|\W)PR(?:$|\W)", re.IGNORECASE,
+)
+_NON_CHAPTER = re.compile(
+    r"巻|巻目|vol|volume|book|season|シーズン|期|年|月|日|版|円|ポイント|ページ数"
+    r"|最終話|最終回|最終章|読み切り|読切", re.IGNORECASE,
+)
+_COMMON_PREFIXES = frozenset({
+    "#", "♭", "act", "episode", "chapter", "scene", "lesson", "mission", "turn", "step", "day",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,22 +54,97 @@ class Chapter:
     subtitle: str
 
 
-def chapter(value: str | None) -> Chapter | None:
-    text = _CIRCLED.sub(lambda match: f"({ord(match[0]) - ord('①') + 1})", (value or "").strip())
+def _counter(value: str | None) -> tuple[Chapter, str, bool] | None:
+    text = (value or "").strip()
+    # Preserve circled split numbers before NFKC, including inside a header wrapper.
+    text = re.sub(r"[①-⑳](?=[】\]≫〉]?$)",
+                  lambda match: f"({ord(match[0]) - ord('①') + 1})", text)
     text = normalized(text)
-    match = _CHAPTER.fullmatch(text)
-    if match is None or _SPECIAL.search(match[3]):
+    if _EXTRA.search(text):
         return None
-    number = int(match[1] or match[2])
-    rest = match[3]
+    if text[:1] in _WRAPPERS:
+        closing = text.find(_WRAPPERS[text[0]], 1)
+        if closing < 0:
+            return None
+        text = text[1:closing] + " " + text[closing + 1:].strip()
+    text = re.sub(r"^((?:第\s*)?[0-9]+)\s+(話|回)(?=\s|\(|$)", r"\1\2", text)
+    match = _COUNTER.fullmatch(text.strip())
+    if match is None:
+        return None
+    number = int(match["number"] or match["bracket"])
+    prefix = match["prefix"].strip().rstrip(".:").casefold()
+    suffix = match["suffix"].casefold()
+    separator, rest = match["separator"], match["rest"]
+    inline_part = re.fullmatch(r"(話|回)(前編|中編|後編)", suffix)
+    if inline_part:
+        suffix, rest = inline_part[1], inline_part[2] + rest
+    if (number == 0 or _NON_CHAPTER.fullmatch(prefix) or _NON_CHAPTER.fullmatch(suffix)
+            or separator == "." and rest[:1].isdigit()):
+        return None
+    if (rest and not separator
+            and not re.match(r"\s|\(|[-・:]?\(?[前中後]編|[「『]", rest)):
+        return None
+    if not prefix and suffix in {"st", "nd", "rd", "th"}:
+        ordinal = ("th" if 10 <= number % 100 <= 20
+                   else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th"))
+        unit = re.fullmatch(r"\s+([A-Za-z]+)(?:\s+(.*))?", rest)
+        if suffix != ordinal or unit is None:
+            return None
+        suffix, rest = "ordinal " + unit[1].casefold(), unit[2] or ""
+    rest = rest.strip()
+    if _SPECIAL.search(rest):
+        return None
+    leading_part = re.match(r"^\(\s*([1-9][0-9]*)\s*\)(?:\s+|$)", rest)
+    part: int | str | None = int(leading_part[1]) if leading_part else None
+    if leading_part:
+        rest = rest[leading_part.end():].strip()
     split = _PART.search(rest)
-    part: int | str | None = None
     if split:
+        if part is not None:
+            return None
         part = int(split[1]) if split[1] else split[2]
         rest = rest[:split.start()].strip()
+        if split[2] and rest in {"-", "・", ":"}:
+            rest = ""
+    for tail in [rest, *re.findall(r"[/+&]\s*(.+)", rest)]:
+        second = _COUNTER.fullmatch(tail)
+        if (second is not None and (second["prefix"].strip() or second["suffix"])
+                and (tail != rest or (
+                    second["prefix"].strip().rstrip(".:").casefold() == prefix
+                    and second["suffix"].casefold() == suffix
+                ))
+                and (not second["rest"] or second["rest"][:1].isspace())):
+            return None
     if re.search(r"[~〜～]|^[-–—.・]\s*[0-9]+", rest):
         return None
-    return Chapter(number, part, rest)
+    common = ((prefix in {"", "第"} and suffix in {"話", "回"})
+              or prefix in _COMMON_PREFIXES and not suffix)
+    template = f"{prefix}|{'()' if match['bracket'] else ''}|{suffix}|{separator}"
+    return Chapter(number, part, rest), template, common
+
+
+def chapter(value: str | None) -> Chapter | None:
+    candidate = _counter(value)
+    return candidate[0] if candidate is not None and candidate[2] else None
+
+
+def chapter_labels(values: list[str | None]) -> list[Chapter | None]:
+    """Recognize custom counters only with a consistent ordered run in this Work."""
+    candidates = [_counter(value) for value in values]
+    templates: dict[str, list[int]] = defaultdict(list)
+    for candidate in candidates:
+        if candidate is not None:
+            templates[candidate[1]].append(candidate[0].number)
+    proven = set()
+    for template, numbers in templates.items():
+        distinct = list(dict.fromkeys(numbers))
+        if (len(distinct) < 3 or numbers != sorted(numbers) and numbers != sorted(numbers, reverse=True)
+                or not any(abs(a - b) == abs(b - c) == 1
+                           for a, b, c in zip(distinct, distinct[1:], distinct[2:]))):
+            continue
+        proven.add(template)
+    return [candidate[0] if candidate is not None and (candidate[2] or candidate[1] in proven)
+            else None for candidate in candidates]
 
 
 def _group_index(labels: list[Chapter | None]) -> dict[int, list[tuple[int, Chapter]]]:
@@ -66,13 +156,13 @@ def _group_index(labels: list[Chapter | None]) -> dict[int, list[tuple[int, Chap
 
 
 def _reference_groups(
-    episodes: tuple[ReferenceEpisode, ...], last_position: int,
+    episodes: tuple[ReferenceEpisode, ...], last_position: int, labels: list[Chapter | None],
 ) -> dict[int, list[tuple[int, Chapter]]]:
     groups: dict[int, list[tuple[int, Chapter]]] = defaultdict(list)
     for index, episode in enumerate(episodes):
         if episode.position > last_position:
             continue
-        label = chapter(episode.title)
+        label = labels[index]
         if label is not None:
             groups[label.number].append((index, label))
             continue
@@ -162,7 +252,7 @@ def match_reference(
     work = inventory.work
     matching_registration = registered_reference(inventory, reference)
     if (normalized(work.title) != normalized(reference.title)
-            or work.author and reference.author and normalized(work.author) != normalized(reference.author)):
+            or work.author and reference.author and not authors_match(work.author, reference.author)):
         return base, ("参照作品の作品名・著者・版に差があります。手動で設定してください。",)
     if (not matching_registration and not edition_confirmed
             and not (work.author and reference.author)):
@@ -170,6 +260,7 @@ def match_reference(
     numbered = tuple(area for area in reference.ranges if area.volume is not None)
     if reference.issues or not numbered:
         return base, reference.issues or ("確定できる巻区間がありません。",)
+    partial_reference = isinstance(reference, PiccomaReference) and bool(reference.unmapped_books)
     active = [
         row for row in inventory.rows
         if row.status != "excluded" and row.source.id not in base.excluded
@@ -177,17 +268,17 @@ def match_reference(
     row_positions = {row.source.id: index for index, row in enumerate(active)}
     classes = {row.source_id: row for row in base.classifications}
     kinds = [classes[row.source.id].kind if row.source.id in classes else row.kind for row in active]
-    episode_labels = [
-        chapter(row.item.order_label or row.item.item_title) if kind == "episode" else None
+    episode_labels = chapter_labels([
+        (row.item.order_label or row.item.item_title) if kind == "episode" else None
         for row, kind in zip(active, kinds, strict=True)
-    ]
+    ])
     last_numbered = numbered[-1].end
-    reference_labels = [
-        chapter(episode.title) if episode.position <= last_numbered.position else None
+    reference_labels = chapter_labels([
+        episode.title if episode.position <= last_numbered.position else None
         for episode in reference.episodes
-    ]
+    ])
     actual_groups = _group_index(episode_labels)
-    reference_groups = _reference_groups(reference.episodes, last_numbered.position)
+    reference_groups = _reference_groups(reference.episodes, last_numbered.position, reference_labels)
     copied = {
         (classes[row.source.id].volume if row.source.id in classes else row.volume): index
         for index, (row, kind) in enumerate(zip(active, kinds, strict=True))
@@ -206,7 +297,7 @@ def match_reference(
     }
     exclusively_exact = len(same_product) == sum(kind == "episode" for kind in kinds)
     matched = []
-    issues = []
+    issues = list(reference.notices) if isinstance(reference, PiccomaReference) else []
     unresolved = []
     for area in numbered:
         group = reference.episodes[area.start.position - 1:area.end.position]
@@ -264,6 +355,13 @@ def match_reference(
     last = base.last_episode
     if last is None and exclusively_exact and last_index is not None and active[last_index].status == "ready":
         last = active[last_index].source.id
+    if last is None and partial_reference and not exclusively_exact and (matched or base.boundaries):
+        end = _cross_site_end(
+            last_numbered, reference.episodes, active, actual_groups, reference_groups,
+            episode_labels, reference_labels, reference.site,
+        )
+        if end is not None:
+            last = active[end].source.id
     separate_sources = []
     for area in reference.ranges:
         if area.volume is not None:
@@ -276,7 +374,8 @@ def match_reference(
         if sources:
             separate_sources.extend(sources)
             issues.append(f"『{area.label}』の入力があります。本編の出力範囲を確認してください。")
-    if (last is None and not exclusively_exact and (matched or base.boundaries) and active
+    if (last is None and not partial_reference and not exclusively_exact
+            and (matched or base.boundaries) and active
             and all(area.volume is not None for area in reference.ranges)
             and kinds[-1] == "episode" and active[-1].status == "ready"):
         last = active[-1].source.id
@@ -290,11 +389,28 @@ def match_reference(
     ), tuple(issues)
 
 
+def _cross_site_end(
+    end: ReferenceEpisode, episodes: tuple[ReferenceEpisode, ...], rows: list[InputArchive],
+    local_groups, ref_groups, local_labels, ref_labels, reference_site: str,
+) -> int | None:
+    label = ref_labels[end.position - 1]
+    if label is None:
+        return None
+    group = ref_groups.get(label.number, [])
+    if not group or group[-1][0] != end.position - 1:
+        return None
+    start = _cross_site_start(
+        episodes[group[0][0]], rows, local_groups, ref_groups, local_labels, ref_labels,
+        reference_site,
+    )
+    return local_groups[label.number][-1][0] if start is not None else None
+
+
 def _cross_site_start(
     start: ReferenceEpisode, rows: list[InputArchive], local_groups, ref_groups, local_labels, ref_labels,
     reference_site: str,
 ) -> int | None:
-    reference_chapter = chapter(start.title)
+    reference_chapter = ref_labels[start.position - 1]
     if reference_chapter is None:
         return None
     reference = ref_groups.get(reference_chapter.number, [])

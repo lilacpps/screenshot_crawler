@@ -69,8 +69,22 @@ class PiccomaReference:
     def url(self) -> str:
         return f"{ORIGIN}/web/product/{self.product}/episodes"
 
+    @property
+    def unmapped_books(self) -> tuple[ReferenceBook, ...]:
+        if self.issues or not self.ranges:
+            return ()
+        mapped = {area.volume for area in self.ranges}
+        return tuple(book for book in self.books if book.number not in mapped)
+
+    @property
+    def notices(self) -> tuple[str, ...]:
+        return tuple(
+            f"第{book.number}巻: 話一覧で巻区間を確認できないため、自動照合の対象外です。"
+            for book in self.unmapped_books
+        )
+
     def to_dict(self) -> dict:
-        return {**asdict(self), "url": self.url}
+        return {**asdict(self), "url": self.url, "notices": list(self.notices)}
 
 
 def product_id(value: str) -> str | None:
@@ -138,7 +152,7 @@ def resolve_ranges(
     episodes: tuple[ReferenceEpisode, ...], books: tuple[ReferenceBook, ...],
     *, product: str | None = None, title: str | None = None,
 ) -> tuple[tuple[ReferenceRange, ...], tuple[str, ...]]:
-    """Pair verified oldest-first groups with a complete same-product volume list."""
+    """Pair complete oldest-first groups with the same-product numbered books."""
     expected = tuple(range(1, len(books) + 1))
     if (product == "15876" and len(books) == 13
             and normalized(books[-1].label) == _GAKKOU_SUPPLEMENT):
@@ -154,7 +168,11 @@ def resolve_ranges(
             return (), ("モンキーターンの巻内の話番号と全30巻の構成が一致しません。",)
     else:
         groups = _marked_groups(episodes)
-        if len(groups) != len(books) or groups[0][0].position != 1:
+        if (not groups or len(groups) > len(books) or groups[0][0].position != 1
+                or len(groups) < len(books) and (
+                    any(book.number is None for book in books)
+                    or groups[-1][1] != episodes[-1]
+                )):
             return (), ("全巻に対応する話一覧の開始・終了標識がそろっていません。",)
     if any(current[0].position != previous[1].position + 1
            for previous, current in pairwise(groups)):
@@ -163,7 +181,7 @@ def resolve_ranges(
         return (), ("巻区間の先頭か末尾にサムネイルがありません。",)
     cover_volumes = {book.cover: book.external_id for book in books}
     ranges = []
-    for book, (first, last) in zip(books, groups, strict=True):
+    for book, (first, last) in zip(books[:len(groups)], groups, strict=True):
         group = episodes[first.position - 1:last.position]
         if any(episode.cover in cover_volumes and cover_volumes[episode.cover] != book.external_id
                for episode in group):

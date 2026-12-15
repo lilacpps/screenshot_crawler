@@ -1757,6 +1757,7 @@ class WorkFinalizationDialog(QDialog):
         if not data.get("ranges"):
             lines.extend(f"{item['label']}" for item in data.get("books", []))
         lines.extend(data.get("issues", []))
+        lines.extend(data.get("notices", []))
         self.reference_summary.setPlainText("\n".join(lines))
         self.reference_summary.show()
 

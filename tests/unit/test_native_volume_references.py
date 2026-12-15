@@ -9,6 +9,7 @@ from screenshot_crawler.maintenance.volume_builder import reference_service as s
 from screenshot_crawler.maintenance.volume_builder.piccoma_reference import (
     ReferenceSearch,
     find_reference,
+    matches_work,
 )
 from screenshot_crawler.maintenance.volume_builder.reference_sources import acquisition_listing
 from screenshot_crawler.registration.observation import ObservationUnavailable
@@ -24,6 +25,56 @@ from screenshot_crawler.volume_reference import (
     ReferenceBook,
     native_reference,
 )
+
+
+@pytest.mark.parametrize(("local", "public", "matched"), [
+    ("合成原作者/合成漫画家", "合成原作者 合成漫画家", True),
+    ("合成原作者 ／ 合成漫画家", "合成原作者　合成漫画家", True),
+    ("合成原作者 合成漫画家", "合成原作者/合成漫画家", True),
+    ("Alice Smith/Bob Jones", "Alice Smith Bob Jones", True),
+    ("合成原作者", "合成原作者", True),
+    ("合成原作者/合成漫画家", "合成漫画家 合成原作者", False),
+    ("合成原作者/合成漫画家", "合成原作者 別作者", False),
+    ("合成原作者/合成漫画家", "合成原作者", False),
+    ("合成原作者/合成漫画家", "合成原作者合成漫画家", False),
+    ("合成原作者/", "合成原作者", False),
+    ("/合成原作者", "合成原作者", False),
+    ("合成原作者//合成漫画家", "合成原作者 合成漫画家", False),
+])
+def test_volume_reference_author_comparison_preserves_names_and_order(local, public, matched):
+    reference = SimpleNamespace(title="合成作品", author=public)
+    work = SimpleNamespace(title="合成作品", author=local)
+    assert matches_work(reference, work, require_author=True) == matched
+    work.title = "合成作品 特装版"
+    assert not matches_work(reference, work, require_author=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin", ["saved", "registered", "search"])
+async def test_piccoma_reference_accepts_author_separator_changes_in_each_lookup_path(origin):
+    work = SimpleNamespace(title="合成作品", author="合成原作者/合成漫画家")
+    reference = native_reference(
+        "piccoma", "10", "https://piccoma.com/web/product/10/episodes",
+        work.title, "合成原作者 合成漫画家",
+        [(ReferenceBook("10:99", "第1巻", 1, None), [("10:1", "第1話")])],
+    )
+    calls = []
+
+    class Session:
+        async def reference(self, product):
+            calls.append("reference")
+            assert product == "10"
+            return reference
+
+        async def search(self, title):
+            calls.append("search")
+            return SearchPage((WorkCandidate("10", title),), True)
+
+    saved = {**reference.to_dict(), "author": work.author} if origin == "saved" else None
+    registered = (reference.url,) if origin == "registered" else ()
+    result = await find_reference(Session(), work, registered, saved)
+    assert result.reference is reference and not result.candidates
+    assert calls == (["search", "reference"] if origin == "search" else ["reference"])
 
 
 def test_fuz_group_headers_prove_book_ends_and_separate_newest_episodes():

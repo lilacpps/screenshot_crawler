@@ -30,7 +30,7 @@ from screenshot_crawler.site_adapters.piccoma.work_search import (
     exact_candidate,
     search_works,
 )
-from screenshot_crawler.volume_reference import NativeVolumeReference
+from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match
 
 from .inventory import FinalizationError
 
@@ -130,7 +130,7 @@ def matches_work(reference: PiccomaReference | NativeVolumeReference, work: Work
     if normalized(reference.title) != normalized(work.title):
         return False
     if work.author and reference.author:
-        return normalized(work.author) == normalized(reference.author)
+        return authors_match(work.author, reference.author)
     return not require_author
 
 
@@ -168,7 +168,11 @@ async def find_reference(
         ref = await confirm(saved_product)
         if ref:
             same_title = normalized(ref.title) == normalized(str(saved.get("title", "")))
-            same_author = normalized(ref.author or "") == normalized(str(saved.get("author") or ""))
+            saved_author = str(saved.get("author") or "")
+            same_author = (
+                normalized(ref.author or "") == normalized(saved_author)
+                or authors_match(ref.author or "", saved_author)
+            )
             if same_title and same_author and has_numbered_ranges(ref) and matches_work(
                 ref, work, require_author=ref.product not in registered_products,
             ):

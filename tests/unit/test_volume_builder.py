@@ -2243,7 +2243,10 @@ def _split_reference(work, site="piccoma"):
     (("第29話", "第３０話①", "第30話②", "第30話③", "第31話", "第32話", "第33話"), True),
     (("第29話", "#30 前編", "#30 中編", "#30 後編", "第31話", "第32話", "第33話"), True),
     (("第29話", "第30話", "第31話", "第32話", "第33話"), True),
+    (("拷問29", "拷問30", "拷問31", "拷問32", "拷問33"), True),
+    (("航海29", "航海30", "航海31", "航海32", "航海33"), True),
     (("第29話", "第30話②", "第30話③", "第31話", "第32話", "第33話"), False),
+    (("航海29", "航海30②", "航海30③", "航海31", "航海32", "航海33"), False),
     (("第29話", "第30話①", "第30話③", "第31話", "第32話", "第33話"), False),
     (("第29話", "第30話〜第31話", "第32話", "第33話"), False),
     (("第29話", "第30話", "第31話", "第30話", "第32話", "第33話"), False),
@@ -2269,6 +2272,8 @@ def test_cross_site_start_matches_only_the_unique_leading_part(library, labels, 
 @pytest.mark.parametrize("label", [
     "番外編 第30話", "第30話 特典", "第30.5話", "第30巻", "第30話 11/27", "第30話～第31話",
     "第30話 2.5", "第30話 2026/11/27", "第30話 11-27",
+    "拷問30.5", "拷問30〜31", "拷問30 番外編", "拷問30 / 拷問31", "拷問30 第31話",
+    "拷問30 / #31", "拷問30 / EPISODE.31", "第30話 / #31",
 ])
 def test_matcher_refuses_extras_ranges_dates_and_decimal_chapters(label):
     assert chapter(label) is None
@@ -2376,6 +2381,49 @@ def test_exact_product_uses_ids_and_blocks_a_partial_volume(library, site):
     assert issues and draft.unresolved_volumes == (2,) and not build_plan(partial, draft).ready
 
 
+@pytest.mark.parametrize("mode", ["exact", "cross_site", "later", "missing_end", "split_end", "manual_end"])
+def test_partial_piccoma_reference_matches_confirmed_volumes_and_bounds_the_last_one(library, mode):
+    catalog, watchlist, root, work, _, add = library
+    reference = _split_reference(work)
+    episodes = reference.episodes
+    if mode == "split_end":
+        episodes = (*episodes[:-1], replace(episodes[-1], title="第33話 (1)", last=False),
+                    ReferenceEpisode("98:7", "第33話 (2)", 7, False, True, "episode-7"))
+    reference = make_reference(
+        "98", (work.title, work.author, episodes),
+        (work.title, (*reference.books, ReferenceBook("98:14", "第4巻", 4, "c4"))),
+    )
+    for index, episode in enumerate(episodes, 1):
+        label = "終了未確認" if mode == "missing_end" and index == len(episodes) else episode.title
+        add(index, label=label)
+    if mode in {"later", "missing_end", "manual_end"}:
+        add(len(episodes) + 1, label="第34話")
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    if mode == "exact":
+        rows = tuple(
+            replace(row, source=replace(row.source, site="piccoma", external_id=episode.external_id))
+            for row, episode in zip(inventory.rows, episodes, strict=True)
+        )
+        inventory = replace(inventory, rows=rows, source_reference_urls=(("piccoma", reference.url),))
+    manual = inventory.rows[-1].source.id if mode == "manual_end" else None
+    draft, issues = match_reference(inventory, MappingDraft(last_episode=manual), reference)
+    assert [entry.volume for entry in draft.boundaries] == [1, 2, 3]
+    assert not draft.unresolved_volumes
+    assert any("第4巻" in issue and "自動照合の対象外" in issue for issue in issues)
+    expected_last = (None if mode == "missing_end" else
+                     manual if mode == "manual_end" else inventory.rows[len(episodes) - 1].source.id)
+    assert draft.last_episode == expected_last
+    assert draft.last_episode_is_auto == (mode not in {"missing_end", "manual_end"})
+    plan = build_plan(inventory, draft)
+    # Later local chapters are never silently appended to the last confirmed volume.
+    assert plan.ready == (mode in {"exact", "cross_site", "split_end", "manual_end"})
+    if mode == "later":
+        last_source = inventory.rows[-1].source.id
+        plan = build_plan(inventory, replace(draft, excluded=(last_source,)))
+        assert plan.ready
+        assert plan.volumes[-1].rows[-1].source.id == expected_last
+
+
 def test_unnumbered_supplement_is_shown_and_cannot_leak_into_the_last_main_volume(library):
     catalog, watchlist, root, work, _, add = library
     title = "がっこうぐらし！"
@@ -2468,7 +2516,7 @@ def test_catalog_lock_blocks_export_in_parallel(library):
             attempt.result(timeout=10.0)
 
 
-@pytest.mark.parametrize("site", ["piccoma", "zeblack"])
+@pytest.mark.parametrize("site", ["piccoma", "piccoma_partial", "piccoma_custom", "piccoma_generic", "zeblack"])
 def test_work_row_search_match_manual_override_and_export(library, monkeypatch, site):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
@@ -2482,14 +2530,37 @@ def test_work_row_search_match_manual_override_and_export(library, monkeypatch, 
     from screenshot_crawler.management.inventory import InventoryService
 
     catalog, watchlist, root, work, _, add = library
+    if site == "piccoma_custom":
+        work = catalog.upsert_work(WorkInput(work.work_key, work.title, "合成原作者/合成漫画家", work.genre))
     for index, label in enumerate(("第29話", "第30話①", "第30話②", "第31話", "第32話", "第33話"), 1):
-        add(index, label=label)
+        if site == "piccoma_custom":
+            label = label.replace("第", "拷問").replace("話", "")
+        add(index, label=label, owner=work)
     protected = {
         file: file.read_bytes()
         for file in (catalog.path, watchlist, *root.rglob("*.zip"))
     }
     monkeypatch.chdir(root.parent.parent)
     reference = _split_reference(work, site)
+    if site == "piccoma_generic":
+        reference = make_reference(
+            "98", (work.title, work.author, tuple(
+                replace(episode, title=episode.title.replace("第", "航海").replace("話", ""))
+                for episode in reference.episodes
+            )), (work.title, reference.books),
+        )
+    if site == "piccoma_custom":
+        reference = make_reference(
+            "98", (work.title, "合成原作者 合成漫画家", tuple(
+                replace(episode, title=episode.title.replace("第", "拷問").replace("話", ""))
+                for episode in reference.episodes
+            )), (work.title, reference.books),
+        )
+    if site == "piccoma_partial":
+        reference = make_reference(
+            "98", (work.title, work.author, reference.episodes),
+            (work.title, (*reference.books, ReferenceBook("98:14", "第4巻", 4, "c4"))),
+        )
     assert reference_from_data(reference.to_dict()) == reference
 
     async def fake_reference(*_args):
@@ -2524,6 +2595,10 @@ def test_work_row_search_match_manual_override_and_export(library, monkeypatch, 
         wait()
         dialog.match_button.click()
         assert len(dialog.draft.boundaries) == 3
+        if site == "piccoma_partial":
+            assert "第4巻: 話一覧で巻区間を確認できない" in dialog.reference_summary.toPlainText()
+            assert "第4巻: 話一覧で巻区間を確認できない" in dialog.preview.toPlainText()
+            assert not dialog.draft.unresolved_volumes
         assert dialog.draft.last_episode == dialog.inventory.rows[-1].source.id
         assert dialog.draft.last_episode_is_auto and dialog.generate_button.isEnabled()
         dialog.table.selectRow(1)

@@ -4,8 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
+
+
+def authors_match(left: str, right: str) -> bool:
+    """Compare ordered public credits, allowing slash/space separator differences."""
+    def key(value: str) -> str | None:
+        parts = unicodedata.normalize("NFKC", value).split("/")
+        if any(not part.strip() for part in parts):
+            return None
+        return " ".join(" ".join(part.split()) for part in parts)
+
+    expected = key(left)
+    return expected is not None and expected == key(right)
 
 
 @dataclass(frozen=True, slots=True)
