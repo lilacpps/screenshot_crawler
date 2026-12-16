@@ -1,6 +1,63 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
-## 第47話の最終本文取得停止（2026-12-14調査・未修正）
+## 次話タイトルの権利gate誤検出と終端カードの遅延挿入（2026-12-16）
+
+12月16日03:23開始の通常Batch（`84071d51617f4ec88464ac87283899e3`）は
+6件completed、1件failed。『ザ・ファブル The second contact』第17話
+（Item 63039 / Source 63346、CrawlRun 41908）は18枚中17枚の後、
+`PageChangeTimeoutError: ... viewer shows a login, quota or resource gate` で停止した。
+診断の本文は18/18、同一話のnative応答はresponse-boundで、表示中の次話タイトル
+「第１８話／レンタルおっちゃんの女‥‥。」の「レンタル」が誤検出されていた。
+`episode-modal-header` / `episode-modal-text` とそのタイトル要素が、class名のmodalと
+キーワードによるgate検出に入っていた。証拠は
+`output/batch/yanmaga/item-63039-source-63346-20261216T032859529022+0900-6f85ebc9d3d2453fb3cc20c4d8dbdf95/diagnostics/`。
+
+現在はuniqueなnative `#rental` 内の既知の
+`#js-modal-content.rental-modal > .mod-modal-content.wrapper-mod-modal >
+.mod-modal-content-inner.episode-modal > .episode-modal-header` と、その直下の
+`.episode-modal-text`、さらに直下の `p.episode-modal-title` / `p.episode-modal-eptitle`
+だけをタイトルmetadataとして扱う。header/textコンテナの全文が既知タイトル欄に属する
+場合だけ除外し、同じheaderへの追加ログイン/エラー文言はgateとして検出する。
+semantic dialogは除外対象にしない。
+別階層・カード外・未知のmodalは従来のgate判定を維持し、ENDは従来どおり同一話の
+native応答との照合、本文連番、geometry/ownership、既知の終端controlを必要とする。
+
+12月15日21:25のBatch（`4292c2cdef864ed5af2267a97ec647f7`）では
+『ザ・ファブル The third secret』（Item 63104 / Source 63411、CrawlRun 41825）が
+最終本文のcapture中にタイトル・wait・engagement・response-bound等のfield変化で停止した。
+下記第47話と同じ変更fieldであり、取得前DOMは残っていないため挿入過程は断定しない。
+人工Chromiumでは、空の `#rental` にmain-readerのnative応答とカード本文が遅れて
+到着する構造を再現した。現在は単独の最終本文capture前に、同一話のnative応答と
+表示カードがboundするまで `PAGE_CHANGE_TIMEOUT_MS`（既定15秒）を上限に待つ。
+待機中もroute、本文の全snapshot、access/menu/ownershipを検証する。
+本文変更・応答欠落/不一致はUNKNOWNで停止し、最終本文を保存しない。
+bound後に既存のnext-note画像待機と安定snapshotを取り、通常のcapture比較を行う。
+画像リストが空であることだけでは取得を開始しない。
+entry GET、ticket操作、navigationの再試行は追加しない。CLI/config/output形式は不変。
+
+共有CDPの専用Pageで、両Sourceの期限内grantとfresh Rental Historyを通常Adapterで
+再確認した後、各1回のSource GETだけで再取得した。Source 63346は18枚、63411は
+20枚のnative WebPで `stop_reason=end`、response-bound/all-body-sequenceの正の終端に
+到達した。両runとも `first_free_release_state=not_attempted`、撮り直し0、first-party
+non-GETの試行0。全画像のデコード/1600px高/Manifest SHAを照合し、production packagerの
+隔離ZIPについて順序・CRC・全メンバーSHAを照合した。旧失敗runの17枚/19枚は、今回の
+対応ページと全件SHAが一致した。証拠は
+`output/verification/yanmaga-20261216/report.json`。通常Catalog/Watchlist/既存ZIPは
+変更しておらず、失敗Itemをこの検証でcompletedへ書き換えていない。
+自然な速度での完走は遅延挿入の再現証拠とは区別し、その競合は人工Chromiumで検証する。
+
+検証はAdapter/Discovery/Policy UnitとAdapter/Discovery/Rental History browser Integrationの
+6ファイル。初回575ケースは574 pass、1 fail、skip 0（631.30秒）。失敗は1ページ話の
+native応答とタイトルが不一致でも本文を1枚保存する旧期待値で、今回の保存前停止に合わせて
+更新し、対応する1ページ話7ケースを再実行して全pass。最終header判定（header内の追加
+ログイン文言も停止）と作品タイトル単独の回帰を含む7ケースも全passした。
+重複を除き576ケースを検証済み、skip 0。変更箇所Ruffとdiff checkはpass。
+全体 `ruff check src tests` は未変更のマンガPark関連DTZ001が2件残る。
+Full pytest/他サイトIntegration/既存Research suiteは、shared Core・Batch・調査helperを
+変更していないsite-local修正のため未実施。初回ログは
+`.tmp/yanmaga-20261216-all.log`。実サイトの新規ticket/初回無料消費は再検証していない。
+
+## 第47話の最終本文取得停止（2026-12-14調査、上記待機で対応）
 
 16:05開始の通常Batch（run `26a280b4b40347bdbb3a2bc608e598e6`）は実行10件中
 9件completed、1件failedだった。失敗は『ゲーム中盤で死ぬ悪役貴族に転生したので、
@@ -16,13 +73,15 @@
 `/viewer/rental_episode` 応答は16:09:12.422 JSTに記録されている。
 popup側の別応答をmain-readerの終端証拠とは扱わない。
 
-現行の最終本文前の待機は `#rental .next-note > img` の全画像のcompleteを確認する。
+当時の最終本文前の待機は `#rental .next-note > img` の全画像のcompleteを確認していた。
 該当画像がまだ存在しない場合も判定はtrueとなり、カード本体や同一話のnative応答の
 到着までは保証しない。今回のfield変化は、本文取得中のカード本体/応答の遅延読み込みと
 整合する。ただし取得直前DOMそのものは保存されておらず、挿入過程の断定はしない。
 既存の1回撮り直しは前後ともresponse-boundかつ `rental_engagement_exact` の
 false→trueだけを許可するため、今回の複数field変化には適用されない。
-この既知の制約は未修正。UNKNOWNや応答証明の停止条件は緩めていない。
+現在は上記のresponse-bound待機で、カード未到着のままcaptureする経路を修正した。
+UNKNOWNや応答証明の停止条件は緩めていない。第47話自体は修正前の12月16日03:23の
+通常Batchでcompletedとなっており、その非再現時の成功と今回の修正の検証は区別する。
 
 読み取り監査で保存済み19枚の連番・19 unique hashes・decode・寸法・manifestの
 SHA-256一致を確認した。記録は `.tmp/yanmaga-check-20261214/audit.json`。
@@ -45,7 +104,7 @@ UNKNOWNの停止を緩める修正は行っていない。
 人工Chromiumで同じ `next-note > img` と終端タイトルの並びを再現したところ、
 最終capture中の画像読み込みで `rental_title_geometry` が変わり、同じエラーになった。
 既存の `rental_engagement_exact` だけのfalse→trueに限る撮り直しには該当しない。
-現在は単独の最終本文を取得するとき、終端の `#rental .next-note > img` が
+現在は上記のresponse-bound待機後、単独の最終本文を取得するとき、終端の `#rental .next-note > img` が
 読み込み完了（成功または失敗）になるまで最大2秒（`PAGE_CHANGE_TIMEOUT_MS` が短い場合はその値）
 待ち、その後に安定snapshotを取り直してcaptureの基準にする。未完了はUNKNOWNで停止する。
 404で読み込みが完了してもENDとは判断せず、従来の同一話native応答・本文・終端検証を使う。

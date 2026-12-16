@@ -545,8 +545,23 @@ def _read_snapshot_js() -> str:
         'dl.episode-modal-point--posession,dl.episode-modal-point--necessary,' +
         '.episode-modal-short';
       const knownInlineRentalCard = node => {
-        if (!rental || !rental.contains(node) || !node.matches(inlineRentalSelector) ||
-            node.matches(semanticGateSelector)) return false;
+        if (!rental || !rental.contains(node) || node.matches(semanticGateSelector)) return false;
+        // Native card headings are metadata, even when a work/episode title
+        // contains words such as rental or purchase. Unknown headings and
+        // semantic dialogs remain gates; END still needs response binding.
+        const nativeHeader =
+          '#js-modal-content.rental-modal > .mod-modal-content.wrapper-mod-modal > ' +
+          '.mod-modal-content-inner.episode-modal > .episode-modal-header';
+        const nativeTitle = nativeHeader +
+          ' > .episode-modal-text > p:is(.episode-modal-title,.episode-modal-eptitle)';
+        if (node.matches(inlineRentalSelector) || node.matches(nativeTitle)) return true;
+        if (!node.matches(nativeHeader + ',' + nativeHeader + ' > .episode-modal-text')) return false;
+        // A header container is metadata only when all of its text belongs to
+        // these title fields; an additional login/error message remains a gate.
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          if (text.textContent.trim() && !text.parentElement.closest(nativeTitle)) return false;
+        }
         return true;
       };
       const accessGateVisible = [...document.querySelectorAll(
@@ -2519,6 +2534,27 @@ class YanmagaAdapter(SiteAdapter):
             snapshot.current == snapshot.total
             and tuple(item.index for item in snapshot.visible_pages) == (snapshot.total,)
         ):
+            # An empty #rental can precede the reader's asynchronous card
+            # insertion. Do not let an empty image list become a baseline.
+            deadline = monotonic() + PAGE_CHANGE_TIMEOUT_MS / 1000
+            while not snapshot.rental_response_bound:
+                if monotonic() >= deadline:
+                    raise UnknownPageStateError(
+                        "Yanmaga final card did not bind to the current episode response"
+                    )
+                await page.wait_for_timeout(RENDER_POLL_MS)
+                self._validate_viewer_route(page)
+                candidate = await self._read_snapshot(page)
+                if candidate is None:
+                    raise UnknownPageStateError("Yanmaga final body state disappeared")
+                self._validate_snapshot(candidate)
+                if (
+                    candidate.current != snapshot.current
+                    or candidate.total != snapshot.total
+                    or candidate.body_pages != snapshot.body_pages
+                ):
+                    raise UnknownPageStateError("Yanmaga final body changed while awaiting its card")
+                snapshot = candidate
             # Loading the native next-note image can move the end-card
             # title/controls while the final body is encoded.
             # Let this request finish before taking the capture's baseline;

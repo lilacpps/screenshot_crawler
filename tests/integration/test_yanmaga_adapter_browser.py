@@ -2541,11 +2541,12 @@ async def test_yanmaga_single_page_hides_native_menu_then_requires_terminal_proo
     else:
         with pytest.raises((UnknownPageStateError, PageChangeTimeoutError)):
             await CrawlerRunner(config).run(browser_page, adapter)
+    capture_allowed = hideable and control != "ready_wait_wrong_title"
     assert keys.count("d") == int(menu_visible)
-    assert keys.count("ArrowLeft") == int(hideable)
+    assert keys.count("ArrowLeft") == int(capture_allowed)
     assert not any(urlsplit(url).path == "/viewer/rental" for url in requested)
     assert not any(NEXT_EPISODE_ID in urlsplit(url).path for url in requested)
-    assert len(list(config.output_dir.glob("page-*.png"))) == int(hideable)
+    assert len(list(config.output_dir.glob("page-*.png"))) == int(capture_allowed)
 
 
 @pytest.mark.parametrize(
@@ -2624,6 +2625,59 @@ async def test_yanmaga_refuses_uncleared_menu_or_edge_overlay_before_saving_page
     assert not list((tmp_path / "isolated-output").glob("page-*.png"))
 
 
+@pytest.mark.parametrize(
+    "case", ["episode-title", "work-title", "dialog", "foreign", "wrong-structure",
+             "header-message", "unbound"]
+)
+async def test_yanmaga_terminal_header_access_words_are_metadata_only_in_native_structure(
+    browser_page, tmp_path, monkeypatch, case,
+) -> None:
+    html = _viewer_html
+
+    def with_native_header(**kwargs):
+        document = html(**kwargs)
+        original = f'<span class="episode-modal-eptitle">{WAIT_NEXT_ORDER_LABEL}</span>'
+        episode = (
+            WAIT_NEXT_ORDER_LABEL if case == "work-title" else "第１８話／レンタルおっちゃんの女……。"
+        )
+        work = "レンタル作品" if case == "work-title" else "Synthetic work"
+        header = (
+            '<div class="episode-modal-header"><div class="episode-modal-text">'
+            f'<p class="episode-modal-title">{work}</p>'
+            f'<p class="episode-modal-eptitle">{episode}</p></div></div>'
+        )
+        if case == "dialog":
+            header = header.replace('class="episode-modal-eptitle"',
+                                    'class="episode-modal-eptitle" role="dialog"')
+        elif case == "wrong-structure":
+            header = header.replace('class="episode-modal-text"', 'class="unexpected"')
+        elif case == "header-message":
+            header = header.replace('</p></div>', '</p><span>ログインしてください</span></div>')
+        document = document.replace(original, "").replace(
+            '<div class="mod-modal-content-inner episode-modal">',
+            '<div class="mod-modal-content-inner episode-modal">' + header,
+        )
+        if case == "foreign":
+            document = document.replace('</body>', header + '</body>')
+        return document
+
+    monkeypatch.setattr(sys.modules[__name__], "_viewer_html", with_native_header)
+    requested = await _set_routes(
+        browser_page, monkeypatch, terminal_control="wait_countdown",
+        inline_rental_card=True,
+        terminal_response_case="wrong_code" if case == "unbound" else "valid",
+    )
+    monkeypatch.setattr(adapter_module, "PAGE_CHANGE_TIMEOUT_MS", 300)
+    adapter = YanmagaAdapter()
+    if case in {"episode-title", "work-title"}:
+        result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+        assert result.stop_state is PageState.END and len(result.pages) == 4
+    else:
+        with pytest.raises((UnknownPageStateError, PageChangeTimeoutError)):
+            await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+    assert not any(urlsplit(url).path == "/viewer/rental" for url in requested)
+
+
 @pytest.mark.parametrize("case", ["asset-only", "body-change", "unbound-response"])
 async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_same_body(
     browser_page, tmp_path, monkeypatch, case,
@@ -2631,13 +2685,15 @@ async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_sa
     await _set_routes(browser_page, monkeypatch, native_capture=True,
                       terminal_control="engagement",
                       terminal_response_case="wrong_code" if case == "unbound-response" else "valid")
+    monkeypatch.setattr(adapter_module, "PAGE_CHANGE_TIMEOUT_MS", 400)
     release = asyncio.Event()
 
     async def delayed_note(route):
         await release.wait()
         await route.fallback()
 
-    await browser_page.route(ENGAGEMENT_NOTE_SRC, delayed_note)
+    if case != "unbound-response":
+        await browser_page.route(ENGAGEMENT_NOTE_SRC, delayed_note)
     native = adapter_module.capture_yanmaga_native_webp
     final_calls = 0
 
@@ -2662,7 +2718,7 @@ async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_sa
     if case != "asset-only":
         with pytest.raises(UnknownPageStateError):
             await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
-        assert final_calls == 1
+        assert final_calls == (0 if case == "unbound-response" else 1)
         assert len(adapter._captured_indices) == 3
         return
     result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
@@ -2672,6 +2728,94 @@ async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_sa
     assert all(page.mime_type == 'image/webp' for page in result.pages)
     manifest = json.loads((tmp_path/'isolated-output'/'manifest.json').read_text(encoding='utf-8'))
     assert manifest['pages'][-1]['metadata']['terminal_capture_recaptures'] == 1
+
+
+@pytest.mark.parametrize("case", ["loaded", "missing", "wrong-response", "body-change"])
+async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_response(
+    browser_page, tmp_path, monkeypatch, case,
+) -> None:
+    html = _viewer_html
+
+    def with_late_card(**kwargs):
+        document, response = html(**kwargs).split("<!--NATIVE_RESPONSE-->", 1)
+        start = document.index('<div id="rental" style="display:none">')
+        end = document.index('<div id="ads">', start)
+        document = document[:start] + '<div id="rental" style="display:none"></div>' + document[end:]
+        document = document.replace(
+            "&viewer_type=comics&vm=2');",
+            "&viewer_type=comics&vm=2').then(r=>r.ok?r.text():'').then(html=>{"
+            "if(!html)return;const doc=new DOMParser().parseFromString(html,'text/html');"
+            "rental.innerHTML=doc.querySelector('#rental').innerHTML;});",
+        )
+        return document + "<!--NATIVE_RESPONSE-->" + response
+
+    monkeypatch.setattr(sys.modules[__name__], "_viewer_html", with_late_card)
+    requested = await _set_routes(
+        browser_page, monkeypatch, native_capture=True, terminal_control="wait_countdown",
+        terminal_response_case={"missing": "missing", "wrong-response": "wrong_code"}.get(
+            case, "valid"
+        ),
+    )
+    monkeypatch.setattr(adapter_module, "PAGE_CHANGE_TIMEOUT_MS", 600)
+    release = asyncio.Event()
+
+    async def delayed_response(route):
+        await release.wait()
+        await asyncio.sleep(0.08)
+        if case == "body-change":
+            await browser_page.locator('#content-p4 img').first.evaluate(
+                '(image,source)=>{image.src=source}', _segment_data('#f000ff', 1),
+            )
+        await route.fallback()
+
+    await browser_page.route("https://yanmaga.jp/viewer/rental_episode?**", delayed_response)
+    adapter = YanmagaAdapter()
+    in_capture = False
+    capture = adapter.capture_page
+
+    async def capture_scope(*args, **kwargs):
+        nonlocal in_capture
+        in_capture = True
+        try:
+            return await capture(*args, **kwargs)
+        finally:
+            in_capture = False
+
+    monkeypatch.setattr(adapter, "capture_page", capture_scope)
+    stable = adapter._wait_for_stable_snapshot
+
+    async def snapshot_then_release(*args, **kwargs):
+        snapshot = await stable(*args, **kwargs)
+        if in_capture and adapter._captured_indices == [1, 2, 3]:
+            release.set()
+        return snapshot
+
+    monkeypatch.setattr(adapter, "_wait_for_stable_snapshot", snapshot_then_release)
+    native = adapter_module.capture_yanmaga_native_webp
+    final_calls = 0
+
+    async def capture_final(page, page_id):
+        nonlocal final_calls
+        if page_id == "content-p4":
+            final_calls += 1
+            snapshot = await adapter._read_snapshot(page)
+            assert snapshot.rental_response_bound and snapshot.rental_title
+        return await native(page, page_id)
+
+    monkeypatch.setattr(adapter_module, "capture_yanmaga_native_webp", capture_final)
+    try:
+        if case == "loaded":
+            result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+            assert result.stop_state is PageState.END and len(result.pages) == 4
+            assert final_calls == 1 and adapter._terminal_capture_recaptures == 0
+        else:
+            with pytest.raises(UnknownPageStateError):
+                await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+            assert adapter._captured_indices == [1, 2, 3] and final_calls == 0
+    finally:
+        release.set()
+    assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1
+    assert not any(urlsplit(url).path == "/viewer/rental" for url in requested)
 
 
 @pytest.mark.parametrize("case", ["loaded", "failed", "never-finishes", "body-change"])
@@ -3875,7 +4019,7 @@ async def test_yanmaga_terminal_requires_current_episode_native_response(
     else:
         with pytest.raises(UnknownPageStateError):
             await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
-        assert len(list((tmp_path / "isolated-output").glob("page-*.png"))) == 4
+        assert len(list((tmp_path / "isolated-output").glob("page-*.png"))) == 3
     assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1
     assert not any(urlsplit(url).path == urlsplit(WORK_URL).path for url in requested)
 

@@ -10,14 +10,38 @@ Shared Core exposes only site-neutral access-grant and entry-only hooks.
 
 ## Direct episode entry (2026-11-21)
 
-Before capturing a single final body, wait at most two seconds (capped by the
+Before capturing a single final body, wait up to the page-change timeout
+(15 seconds by default) for the displayed card to bind to the current episode's
+native main-reader response. An empty `#rental` and its empty image list do not
+authorize capture. Route, body snapshot, access, menu and ownership checks remain
+active while waiting; changed body pixels/sources or missing/conflicting response
+evidence stop before the final image is saved. Then wait at most two seconds (capped by the
 page-change timeout) for the terminal card's `.next-note > img` requests to finish, then take
 a fresh stable capture baseline. These images can move the end-card title while
 loading. An unfinished request stops; a failed image is not END evidence. All
 normal body/source/pixel and terminal-response checks remain in force. The
 capture mismatch error names changed snapshot fields without their values. The
-layout change was reproduced in synthetic Chromium from the observed card
-structure; the December 11 failures have not yet been reverified live.
+layout change and delayed whole-card insertion were reproduced in synthetic
+Chromium from the observed card structure.
+
+The observed native card header, its direct `.episode-modal-text`, and direct
+`p.episode-modal-title` / `p.episode-modal-eptitle` children are metadata within
+the exact known rental hierarchy. Access words in those work/episode titles
+do not indicate a gate. Semantic dialogs, unknown structures and card-external
+modal text retain gate detection. Header containers qualify only when all their
+text belongs to those title fields; an added login/error message remains a gate.
+Completion still requires native response
+binding and every existing body/terminal proof. This fixes the December 16
+Chapter 17 failure caused by “rental” in the next episode's title.
+Isolated shared-CDP checks completed the reported Chapter 17 (18 native WebP
+pages) and the prior night's Chapter 16 (20 pages), each with positive END,
+one Source GET, fresh existing-rental proof and no first-party non-GET attempt.
+Both ZIPs passed order/CRC/Manifest hash audits; all 17/19 previously saved pages
+matched the new captures. Normal Catalog/Watchlist and prior artifacts were
+preserved. Evidence: `output/verification/yanmaga-20261216/report.json`.
+The current six-file Unit/browser selection verified 576 unique cases with
+zero skips, including the corrected single-page pre-save-stop expectations
+and final header checks. Details and lint limitations are in `note/14_yanmaga.md`.
 
 For a single final body, the same native terminal response's note image may
 finish loading during capture. Only `rental_engagement_exact` changing from
@@ -149,7 +173,7 @@ normal Catalog writes (`output/ydirect/grant-full2/`). A native next/read card
 also matched its same-episode response in a UI-only probe; that probe is not a
 40-page capture claim. Fresh first-free or Work Ticket consumption was not
 repeated live in this change; those paths are covered by synthetic browser tests.
-The final six-file Yanmaga Unit/browser suite passed 529 tests with zero skips;
+The earlier six-file Yanmaga Unit/browser suite passed 529 tests with zero skips;
 `ruff check src tests` and the changed-file diff check passed. Full pytest,
 other-site Integration and existing Research suites were not rerun for this
 site-local change. Verification details are in `note/14_yanmaga.md`.
