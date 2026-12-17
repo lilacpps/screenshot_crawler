@@ -88,6 +88,7 @@ class YanmagaListingRow:
     wait_free_marker: bool = False
     paid_marker: bool = False
     unpublished: bool = False
+    publication_ended: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1222,20 +1223,36 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
                 const scheduled = scheduledDates.length === 1 ? scheduledDates[0] : null;
                 const scheduledChildren = scheduled ? [...scheduled.children] : [];
                 const scheduledDate = scheduledChildren[1]?.textContent.trim() || null;
-                const unpublishedExact = !!unpublished && row.children.length === 1 &&
+                const nonpublicBaseExact = !!unpublished && row.children.length === 1 &&
                   row.firstElementChild === unpublished &&
                   unpublished.matches('div.mod-episode-link.mod-episode-nopublic') &&
-                  visible(unpublished) && anchors.length === 0 && titleNodes.length === 0 &&
+                  visible(unpublished) && anchors.length === 0 &&
                   row.querySelectorAll('a,button,form,input,[role="button"]').length === 0 &&
                   row.querySelectorAll('[class*="mod-episode-point"],.mod-episode-free_browse,.by_wait,.js-modal').length === 0 &&
                   !row.classList.contains('js-modal') && row.dataset.isFree === 'false' &&
-                  row.dataset.modal === 'registration' && !!row.dataset.episodeTitle?.trim() &&
+                  row.dataset.modal === 'registration' && !!row.dataset.episodeTitle?.trim();
+                const unpublishedExact = nonpublicBaseExact && titleNodes.length === 0 &&
                   scheduled?.matches('div.mod-episode-nopublic > div.mod-episode-body > div.mod-episode-text > p.mod-episode-date.mod-episode-date-before-publication') &&
                   visible(scheduled) && scheduledChildren.length === 2 &&
                   scheduledChildren[0].tagName === 'SPAN' &&
                   scheduledChildren[0].textContent.trim() === '次回公開予定：' &&
                   scheduledChildren[1].tagName === 'TIME' && visible(scheduledChildren[1]) &&
                   /^\d{4}\/\d{2}\/\d{2}\([日月火水木金土]\)$/.test(scheduledDate || '');
+                // A retired publication uses the same linkless wrapper, but
+                // has an exact end label and a visible title instead of a date.
+                // It can occur inside the listing; never follow its hidden URL.
+                const endedTexts = unpublished ? [...unpublished.querySelectorAll(
+                  ':scope > div.mod-episode-body > div.mod-episode-text')] : [];
+                const endedText = endedTexts.length === 1 ? endedTexts[0] : null;
+                const endedChildren = endedText ? [...endedText.children] : [];
+                const publicationEndedExact = nonpublicBaseExact && scheduledDates.length === 0 &&
+                  endedChildren.length === 2 && endedChildren[0].tagName === 'P' &&
+                  endedChildren[0].className === 'mod-episode-date' &&
+                  endedChildren[0].children.length === 0 && visible(endedChildren[0]) &&
+                  endedChildren[0].textContent.trim() === '公開は終了しました' &&
+                  titleNodes.length === 1 && endedChildren[1] === titleNodes[0] &&
+                  titleNodes[0].tagName === 'P' && titleNodes[0].children.length === 0 &&
+                  visible(titleNodes[0]) && titleNodes[0].textContent.trim() === row.dataset.episodeTitle.trim();
                 return {
                   index,
                   tag: row.tagName,
@@ -1263,6 +1280,7 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
                   originalUrl: originalURL,
                   unpublishedCandidate: unpublishedNodes.length > 0,
                   unpublishedExact,
+                  publicationEndedExact,
                   scheduledDate,
                   unpublishedTitle: row.dataset.episodeTitle || null,
                   anchorUrl: href?.href || null,
@@ -1434,7 +1452,8 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
             if raw_row.get("tag") != "LI" or raw_row.get("visible") is not True:
                 raise DiscoveryIncompleteError("Yanmaga episode row is hidden or malformed")
             unpublished = raw_row.get("unpublishedCandidate") is True
-            if unpublished:
+            publication_ended = raw_row.get("publicationEndedExact") is True
+            if unpublished and not publication_ended:
                 date_text = raw_row.get("scheduledDate")
                 try:
                     scheduled_date = date.fromisoformat(str(date_text)[:10].replace("/", "-"))
@@ -1460,7 +1479,8 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
                 rows.append(YanmagaListingRow(
                     episode_id=episode.episode_id, title=title, url=href,
                     free_marker=False, red_marker_present=False, known_restricted=True,
-                    unpublished=True,
+                    unpublished=not publication_ended,
+                    publication_ended=publication_ended,
                 ))
                 continue
 
@@ -1669,9 +1689,12 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
 
         episode_ids: list[str] = []
         seen: set[str] = set()
-        unpublished_ids = {row.episode_id for row in snapshot.rows if row.unpublished}
+        unpublished_ids = {
+            row.episode_id for row in snapshot.rows if row.unpublished or row.publication_ended
+        }
         for row in snapshot.rows:
-            if row.unpublished or row.free_marker or row.first_free_marker or row.wait_free_marker:
+            if (row.unpublished or row.publication_ended
+                    or row.free_marker or row.first_free_marker or row.wait_free_marker):
                 continue
             if row.episode_id not in seen:
                 seen.add(row.episode_id)
@@ -1768,7 +1791,7 @@ class YanmagaDiscoveryAdapter(DiscoveryAdapter):
         records: list[DiscoveredRecord] = []
         for index in reversed(range(total)):
             row = snapshot.rows[index]
-            if row.unpublished:
+            if row.unpublished or row.publication_ended:
                 continue
             external_id = f"{work.slug}:{row.episode_id}"
             history_grant = (history_grants or {}).get(row.episode_id)

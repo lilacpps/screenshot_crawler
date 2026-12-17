@@ -379,6 +379,35 @@ The user's normal Catalog and original failed output were left unchanged.
 
 ## Discovery
 
+### Native publication-ended row (2026-12-17)
+
+The native linkless `.mod-episode-nopublic` wrapper also represents a retired
+publication, including inside a listing. It is distinct from the trailing
+upcoming row below. Accept only the observed body/text hierarchy with exactly
+two visible plain paragraphs: `.mod-episode-date` with exact text
+`公開は終了しました`, and `.mod-episode-title` matching `data-episode-title`.
+The common no-link/control/free/price/wait/modal checks, registration/false
+attributes, same-work strict hidden URL, and unique episode ID still apply.
+Unknown labels, mismatched titles, extra date/control nodes and hidden rows
+remain incomplete before emission.
+
+These rows use the site-local `publication_ended=True` snapshot flag, retain
+native order/More offsets/display positions, and emit no Catalog record or
+acquisition target. Like upcoming rows, they are excluded from Rental History
+even when a previous grant names the ID. Their hidden URL is never opened.
+Ordinary complete Full Discovery marks an existing omitted Source unavailable
+and preserves its Item/history/artifacts. Incremental Discovery does not infer
+absence or clear prior availability. A normal published row can be discovered
+again through the existing path. Shared Core/Policy/schema/CLI are unchanged.
+
+The reported ヤニねこ listing failed because a publication-ended guest row at
+native position 350 was incorrectly required to have an upcoming date and be
+last. A read-only shared-CDP probe observed 439 rows, with that ended row and
+a separate upcoming row at position 439, and zero episode/viewer/non-GET entry.
+Synthetic browser tests reproduce and cover the correction; post-change live
+Discovery is pending while another Batch owns shared Chrome. Details are in
+`note/14_yanmaga.md`.
+
 ### Native upcoming row (2026-11-19)
 
 The observed single trailing `.mod-episode-nopublic` row has no episode anchor

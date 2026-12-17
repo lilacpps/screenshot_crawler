@@ -84,6 +84,19 @@ def _upcoming_row(episode_id: str) -> str:
     </li>'''
 
 
+def _ended_row(episode_id: str) -> str:
+    return f'''<li class="mod-episode-item" data-episode-title="Synthetic retired"
+      data-is-free="false" data-modal="registration" data-original-url="{WORK_URL}/{episode_id}">
+      <div class="mod-episode-link mod-episode-nopublic">
+        <div class="mod-episode-thumbnail"><div class="mod-episode-thumbnail-image"></div></div>
+        <div class="mod-episode-body"><div class="mod-episode-text">
+          <p class="mod-episode-date">公開は終了しました</p>
+          <p class="mod-episode-title">Synthetic retired</p>
+        </div></div>
+      </div>
+    </li>'''
+
+
 def _listing_html(
     rows: list[tuple[str, str, str]],
     *,
@@ -502,11 +515,11 @@ async def test_yanmaga_missing_limit_continuation_pages_before_catalog_emit(
             "offset=5&sort=older", "offset=155&sort=older", "offset=305&sort=older&limit=38"]
 
 
-@pytest.mark.parametrize("upcoming", [False, True])
+@pytest.mark.parametrize("upcoming", [False, True, "ended"])
 async def test_yanmaga_full_expands_complete_oldest_list_and_repeat_refreshes_catalog(
     browser_page,
     tmp_path: Path,
-    upcoming: bool,
+    upcoming: bool | str,
 ) -> None:
     path = f"/comics/{quote(SLUG, safe='')}/episodes"
     html = _listing_html(
@@ -515,7 +528,8 @@ async def test_yanmaga_full_expands_complete_oldest_list_and_repeat_refreshes_ca
         insert_row=_row(_episode_id(2), "第2話", "red"),
         raw_row_html=(
             _row(_episode_id(1), "第1話") + _row(_episode_id(3), "第3話", "wait")
-            + _upcoming_row(_episode_id(4)) if upcoming else None
+            + (_ended_row if upcoming == "ended" else _upcoming_row)(_episode_id(4))
+            if upcoming else None
         ),
     )
     catalog, result, service, _state = await _run_discovery(browser_page, tmp_path, html)
@@ -1685,19 +1699,20 @@ async def test_yanmaga_invalid_or_incomplete_listing_fails_before_catalog_reconc
     assert catalog.list_items()
 
 
+@pytest.mark.parametrize("variant", ["upcoming", "ended"])
 @pytest.mark.parametrize("failure", [
     None, "missing_class", "foreign", "missing_url", "missing_title", "missing_date",
     "wrong_label", "bad_date", "wrong_weekday", "duplicate_time", "link", "free",
     "hidden", "duplicate_id", "not_last",
 ])
 async def test_yanmaga_upcoming_row_is_metadata_only_and_never_entered(
-    browser_page, tmp_path, failure,
+    browser_page, tmp_path, failure, variant,
 ) -> None:
     catalog, initial, service, state = await _run_discovery(
         browser_page, tmp_path, _listing_html([(_episode_id(1), "existing", "red")]))
     assert initial.complete is True
     original = catalog.list_sources(site="yanmaga")
-    upcoming = _upcoming_row(_episode_id(3))
+    upcoming = (_upcoming_row if variant == "upcoming" else _ended_row)(_episode_id(3))
     changes = {
         "missing_class": ('mod-episode-nopublic', 'unknown'),
         "foreign": (f'{WORK_URL}/{_episode_id(3)}', f'{BASE}/comics/other/{_episode_id(3)}'),
@@ -1713,22 +1728,36 @@ async def test_yanmaga_upcoming_row_is_metadata_only_and_never_entered(
         "hidden": ('class="mod-episode-link', 'style="display:none" class="mod-episode-link'),
         "duplicate_id": (_episode_id(3), _episode_id(1)),
     }
+    if variant == "ended":
+        changes.update({
+            "missing_date": ('class="mod-episode-date"', 'class="other"'),
+            "wrong_label": ('公開は終了しました', '公開中'),
+            "bad_date": ('公開は終了しました', '公開は終了しました？'),
+            "wrong_weekday": ('Synthetic retired</p>', 'Different title</p>'),
+            "duplicate_time": ('</p>', '</p><time>2026/11/24(火)</time>'),
+            "link": ('</p>', '</p><a href="/customers/sign-up">読む</a>'),
+            "free": ('</p>', '</p><span class="mod-episode-point--free">無料</span>'),
+        })
     if failure in changes:
         upcoming = upcoming.replace(*changes[failure])
     published = _row(_episode_id(1), "existing") + _row(_episode_id(2), "second")
     raw = published + upcoming
+    if variant == "ended":
+        raw = _row(_episode_id(1), "existing") + upcoming + _row(_episode_id(2), "second")
     if failure == "not_last":
         raw = upcoming + published
     state['html'] = _listing_html([], raw_row_html=raw)
     result = await service.discover(browser_page, _target(), "full")
-    if failure:
+    rejected = failure is not None and not (variant == "ended" and failure == "not_last")
+    if rejected:
         assert result.complete is False and result.observed_count == 0
         assert catalog.list_sources(site="yanmaga") == original
     else:
         assert result.complete is True and result.observed_count == 2
         sources = catalog.list_sources(site="yanmaga")
         assert {s.external_id for s in sources} == {f'{SLUG}:{_episode_id(i)}' for i in (1, 2)}
-        assert sorted(s.display_position for s in sources) == [1, 2]
+        assert sorted(s.display_position for s in sources) == ([2, 3] if failure == "not_last"
+            else [1, 3] if variant == "ended" else [1, 2])
         assert catalog.get_source(original[0].id).external_id == original[0].external_id
         repeated = await service.discover(browser_page, _target(), "incremental")
         assert repeated.observed_count == 2
@@ -1737,6 +1766,16 @@ async def test_yanmaga_upcoming_row_is_metadata_only_and_never_entered(
         released = await service.discover(browser_page, _target(), "full")
         assert released.complete is True and released.observed_count == 3
         assert len(catalog.list_sources(site="yanmaga")) == 3
+        if variant == "ended":
+            old = next(s for s in catalog.list_sources(site="yanmaga")
+                       if s.external_id == f'{SLUG}:{_episode_id(3)}')
+            catalog.mark_item_completed(old.item_id)
+            completed = catalog.get_item(old.item_id)
+            state['html'] = _listing_html([], raw_row_html=raw)
+            ended = await service.discover(browser_page, _target(), "full")
+            assert ended.complete is True and ended.observed_count == 2
+            assert catalog.get_source(old.id).available is False
+            assert catalog.get_item(old.item_id) == completed
     assert all(r['method'] == 'GET' and r['path'].split('/')[-1] not in {
         _episode_id(1), _episode_id(2), _episode_id(3), 'sign-up'
     } for r in state['requests'])

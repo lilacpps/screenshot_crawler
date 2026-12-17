@@ -1,5 +1,49 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## ヤニねこのDiscoveryと公開終了行（2026-12-17）
+
+05:41の `yani-neko-yanmaga` Full Discoveryは、
+`Yanmaga unpublished episode row is malformed`、observed/new/known=0、incompleteで停止した。
+ログは `output/management/logs/20977cb7-7e31-4fd3-88c9-e2f60fcae350/stdout.log`。
+既存の公開予定行と同じ `.mod-episode-nopublic` が、公開終了の出張掲載話にも使われていた。
+共有CDPの専用Pageで再現し、native 439行中350番目が「公開は終了しました」とvisibleな
+話titleを持つリンクなし行、439番目が通常の公開予定行であることを確認した。
+従来は350番目にも公開予定日と末尾配置を要求して拒否していた。
+証拠は `.tmp/yanineko-20261217/probe.json`。このprobeでは作品一覧だけを読み、
+話/Viewerへ入場せず、first-party non-GETの試行も0だった。
+
+現在は `publication_ended=True` をsite-localなlisting snapshotに保持する。
+既知の `div.mod-episode-link.mod-episode-nopublic > div.mod-episode-body >
+div.mod-episode-text` の直下に、表示されたplainなPがちょうど2個あり、
+最初がclass `mod-episode-date` と完全一致の「公開は終了しました」、次が唯一の
+`mod-episode-title` と `data-episode-title` の一致を持つ場合だけ受け入れる。
+既存の非公開行と同じく、LI直下のunique wrapper、リンク/control/form/input/role buttonや
+無料/価格/wait/modal markerなし、`data-is-free=false`、`data-modal=registration`、非空title、
+同一作品のstrict hidden話URL/一意IDを要求する。予定行には従来どおり有効な日付/曜日と
+末尾配置を要求する。未知文言・不正構造・title不一致・余分な日付・リンク・badge・hiddenは
+listing全体をincompleteにし、部分emitしない。
+
+公開終了行は位置にかかわらずnative順序・安定性・重複検出・More offset・display positionの
+計算に残すが、Discovery record/新規Item/Source/取得targetを生成しない。
+旧grantにそのIDがあってもRental History対象から除外し、hidden URLを開かない。
+既存の同ID Sourceがある場合はcomplete Fullの通常のmissing-source処理でavailable=falseとし、
+Itemのcompletedや履歴/Artifactは保持する。incrementalは既存契約どおり不在からavailableを
+変更しない。再公開で通常行へ戻れば既存の通常Discoveryで再登録/再有効化する。
+Core/Policy/共通model/Catalog schema/CLI/config変更はない。
+
+公開終了行の人工Chromium再現は旧コードで同じエラー、新コードでFull/incrementalと
+再公開→再終了・既存completedの保持まで検証する。More展開と旧grantからの履歴対象除外も
+既存testを拡張した。修正後の実サイト再Discoveryは、別Batchがshared Chromeを使用中のため
+未実施であり、実サイトでの解消済みとは扱わない。通常Catalog/Watchlist/出力ZIPへの書込み、
+新しいticket/初回無料の消費は行っていない。
+
+Discovery/Policy/Adapter UnitとDiscovery browser Integrationの4ファイルは222 passed、
+skip 0（174.23秒、既存pytest-asyncio/Python 3.14 deprecation warnings 23件）。
+変更箇所Ruffとdiff checkはpass。全体Ruffは未変更のマンガPark関連DTZ001が2件残る。
+Full pytest/他サイトIntegration/既存Research suiteは、site-localなDiscovery parserと
+内部snapshotだけの変更で共通Core・Catalog契約・capture・調査helperを変更していないため
+未実施。ログは `.tmp/yanineko-20261217/all-tests.log`。
+
 ## 次話タイトルの権利gate誤検出と終端カードの遅延挿入（2026-12-16）
 
 12月16日03:23開始の通常Batch（`84071d51617f4ec88464ac87283899e3`）は
@@ -574,7 +618,7 @@ metricsの403/429/5xxは0。末尾の第98話が、リンクも本文title要素
 保存DOMとshared-CDPの作品一覧GETで、同一作品の`data-original-url`、
 `data-episode-title`、`次回公開予定：`と`2026/11/24(火)`のnative構造を再確認した。
 
-現在は単一の末尾公開予定行だけをsite-localな`unpublished=True`で保持する。
+公開予定行は単一の末尾行だけをsite-localな`unpublished=True`で保持する。
 既知のLI/div/body/text/p/span/time構造と表示、リンク・button/form/input/role control・
 無料/価格/wait/modal markerがないこと、`data-is-free=false`、
 `data-modal=registration`、非空title、同一作品のstrict話URL/一意IDを検証。
