@@ -10,7 +10,8 @@ Shared Core exposes only site-neutral access-grant and entry-only hooks.
 
 ## Direct episode entry (2026-11-21)
 
-Before capturing a single final body, wait up to the page-change timeout
+Before capturing a group containing the final body (including a final spread),
+wait up to the page-change timeout
 (15 seconds by default) for the displayed card to bind to the current episode's
 native main-reader response. An empty `#rental` and its empty image list do not
 authorize capture. Route, body snapshot, access, menu and ownership checks remain
@@ -39,20 +40,38 @@ one Source GET, fresh existing-rental proof and no first-party non-GET attempt.
 Both ZIPs passed order/CRC/Manifest hash audits; all 17/19 previously saved pages
 matched the new captures. Normal Catalog/Watchlist and prior artifacts were
 preserved. Evidence: `output/verification/yanmaga-20261216/report.json`.
-The current six-file Unit/browser selection verified 576 unique cases with
+The December 16 six-file Unit/browser selection verified 576 unique cases with
 zero skips, including the corrected single-page pre-save-stop expectations
 and final header checks. Details and lint limitations are in `note/14_yanmaga.md`.
 
-For a single final body, the same native terminal response's note image may
-finish loading during capture. Only `rental_engagement_exact` changing from
-false to true, with the entire remaining ReaderSnapshot identical and both
-snapshots bound to the same episode response, can discard that group and take
-one fresh complete capture on the same Page. The fresh capture retains all
-normal state/source/pixel checks. Body/source, access, menu, route, other card
-changes or a second mismatch stop. No entry GET, navigation or right operation
-is replayed. Diagnostics record `terminal_capture_recaptures`. The reported
-19-page episode reached END and ZIP under the controlled late-image condition
-with exactly one recapture; normal Catalog/Watchlist data remained untouched.
+For a single final body, two narrowly observed card changes can discard the
+unstable group and take one fresh complete capture on the same Page. Both
+snapshots must bind to the same episode response, and every other ReaderSnapshot
+field must be exactly equal. One case is `rental_engagement_exact` changing from
+false to true. The other requires a presented title and exact native next/read
+control, with both `rental_title_geometry` and `rental_next_geometry` changing.
+The fresh capture retains all normal state/source/pixel checks. Body/source,
+access, menu, route, card-content changes or a second mismatch stop. No entry
+GET, navigation or right operation is replayed. Diagnostics record
+`terminal_capture_recaptures`.
+
+The December 17 normal Batch completed 93 candidates and failed two: センゴク権兵衛
+Vol.6 changed only those two geometry fields at body 20/20; ヤニねこ 5mg received
+its card during capture of the last 4/5 spread. A bounded live response-delay
+probe reproduced the latter exact failure before the spread wait was added.
+The geometry failure was reproduced synthetically; separate live delayed-like-
+note/thumbnail controls completed, so its original asset/timing cause is
+unproven. Verification and limits are recorded in `note/14_yanmaga.md`.
+Post-change isolated live checks reached END with 20/5 native WebP pages and
+one Source GET each, with no first-free entry or first-party non-GET attempt.
+The first used a controlled title/next geometry change and exactly one
+recapture; the second began final-spread capture before the delayed native
+response arrived and waited successfully. Both ZIPs passed order/CRC/hash
+audits. Normal Catalog and prior archives were preserved.
+Adapter Unit and browser Integration passed 315 cases with zero skips; the
+focused 20-case selection also passed. Changed-file Ruff and diff checks passed.
+Full-suite and unrelated-area checks were not rerun; repository-wide Ruff still
+reports two pre-existing Manga Park DTZ001 findings. See the note for details.
 
 `YanmagaAdapter` validates the saved public episode URL against the configured
 `<decoded-work-slug>:<episode-id>` and enters it directly. Capture initialization

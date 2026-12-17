@@ -1,5 +1,70 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## 最後の見開きのカード到着と次話案内の位置変化（2026-12-17夜）
+
+19:03開始の通常Batch（`164926f833814df088bd462fe8ba602f`）は95 started / 93 completed /
+2 failedだった。センゴク権兵衛Vol.6（Item 64571 / Source 64878、CrawlRun 43399）は
+19枚保存後の20/20で、`rental_title_geometry` と `rental_next_geometry` だけが変化して停止。
+ヤニねこ5mg（Item 65316 / Source 65623、CrawlRun 43407）は3枚保存後の4/5見開きで、
+title/nextの内容・geometry/countと `rental_response_bound` が変化して停止した。
+403/429/5xx/challenge/captchaは0。ログは
+`output/management/logs/4813bc80-c966-4eb6-a892-41616e267da1/`、各失敗診断は
+`output/batch/yanmaga/item-64571-source-64878-20261217T201658931615+0900-b5096ba582824335b98a2296e71f96d3/diagnostics/` と
+`output/batch/yanmaga/item-65316-source-65623-20261217T202418113129+0900-256e292e2c424e6eb313073e99fbe44f/diagnostics/`。
+
+以前のresponse-bound待機はcounterがtotalと等しい単独の最終本文だけが対象だった。
+現在は、visibleな取得群に最終本文が含まれれば、最後の見開きにも同じ有界待機を適用する。
+`PAGE_CHANGE_TIMEOUT_MS`（既定15秒）以内に同一話のnative応答と表示カードを照合し、
+従来のnext-note画像待機と安定baselineを通してからcaptureする。
+待機中の本文/route/access/menu/ownership検証と全snapshot比較は維持する。
+カード内容の変化をcapture前後比較から除外したり、既存画像のまま受理したりはしない。
+
+単独の最終本文では、同一話response-boundの表示されたtitleとuniqueな
+「次の話を読む」controlについて、上記2つのgeometryだけが両方変わり、残りの
+ReaderSnapshot全fieldが完全一致する場合、未保存の取得群を破棄して1回だけ新しく取得する。
+従来のengagement proofのfalse→trueだけに限る撮り直しも維持し、両分岐で上限1回を共有する。
+新しい取得にも通常のsource/pixel/geometry/状態比較をすべて要求する。
+本文・カード内容・native binding・URL・access/menuの変化や、二度目の不一致は停止する。
+診断の既存 `terminal_capture_recaptures` に回数を残す。CLI/config/Core/Batch/Catalog/schemaや
+出力形式は変更せず、entry GET・navigation・ticket操作を再実行しない。
+
+共有CDPの専用Pageでfreshな公開無料（first-freeではない）を一覧から確認した後、
+ヤニねこのmain-reader native応答だけを最後の見開きのcaptureまで遅延させ、旧コードで
+同じ7fieldの不一致と3枚保存後の停止を再現した。センゴクのlike-note/thumbnailをそれぞれ
+遅延させた別runは20枚とENDまで完走し、元のgeometry変化のasset/timing原因は未特定。
+その2fieldだけの位置変化は人工Chromiumで同じエラーを再現した。
+旧コードの有界probe記録は `output/verification/yanmaga-two-20261217-before/report.json` と
+`output/verification/yanmaga-two-20261217-thumbnail/report.json`。
+最初のQA guardは不要なrecommendation GETもabortしていたため、その点を修正した。
+Sourceは各probeで1 GET、first-party non-GETは0。通常Catalog/Watchlist/既存ZIPは変更しない。
+
+修正後の同じ公開無料Sourceを隔離出力で取得した。センゴクは実Pageでtitleとnext controlの
+transformだけを1px変えるQA条件を入れ、差分が上記2fieldだけであることを確認した後、
+1回の撮り直しで20枚・正のENDまで成功した。これは元の画像遅延原因を特定した主張ではない。
+ヤニねこは最終見開きcaptureのbaselineがresponse-bound=falseであることを記録し、
+main-reader応答を遅延させたままcaptureに入り、到着待機後に5枚・正のENDまで成功した。
+撮り直し0。両runともSource GET 1回、first-free未試行、first-party non-GET試行0。
+全25枚はnative pre-JPEG lossless WebPで、全画像decode/寸法/Manifest SHAと、production
+packagerによる隔離ZIPの順序・CRC・全member SHAを照合した。
+証拠は `output/verification/yanmaga-two-20261217-after/report.json`。
+
+元の失敗runとの比較は、センゴクの19枚すべてがSHA一致。ヤニねこは3枚中2枚がSHA一致し、
+1枚目は1127×1600の86画素でB channelだけ1異なり、R/G/alphaは一致した。
+新しい5枚の先頭3枚は、修正前コードで今回再現したcontrol runの3枚と全件SHA一致する。
+したがって元のrunを含む全世代でpixel/byteが同一とは主張しない。
+通常CatalogのItem状態や既存ZIPは変更していない。
+
+重点20ケースはpass。Adapter UnitとAdapter browser Integrationの2ファイル全体は
+315 passed、skip 0（546.93秒、既存pytest-asyncio/Python 3.14 deprecation warnings 23件）。
+新しいgeometry分岐の成功、本文/カード変更・二度目の変化・unboundの拒否、最後の見開きの
+native応答待機、応答欠落/不一致/待機中本文変更、既存のengagement撮り直しと終端/Batch境界を
+確認した。変更箇所Ruffとdiff checkはpass。全体Ruffには未変更のマンガPark関連DTZ001が2件残る。
+Full pytest/他サイトIntegration/Discovery・Policyの再実行/既存Research suiteは、変更が
+site-localなcapture待機と撮り直しだけで共通Core・Catalog・Discovery・Policy・encoder・
+調査helperの本番契約を変更していないため未実施。実サイトの新規ticket/初回無料消費は
+再検証していない。テストログは `.tmp/yanmaga-two-20261217-target.log` と
+`.tmp/yanmaga-two-20261217-all.log`。
+
 ## ヤニねこのDiscoveryと公開終了行（2026-12-17）
 
 05:41の `yani-neko-yanmaga` Full Discoveryは、
@@ -71,7 +136,7 @@ native応答との照合、本文連番、geometry/ownership、既知の終端co
 最終本文のcapture中にタイトル・wait・engagement・response-bound等のfield変化で停止した。
 下記第47話と同じ変更fieldであり、取得前DOMは残っていないため挿入過程は断定しない。
 人工Chromiumでは、空の `#rental` にmain-readerのnative応答とカード本文が遅れて
-到着する構造を再現した。現在は単独の最終本文capture前に、同一話のnative応答と
+到着する構造を再現した。現在は最終本文を含む取得群（単独/見開き）のcapture前に、同一話のnative応答と
 表示カードがboundするまで `PAGE_CHANGE_TIMEOUT_MS`（既定15秒）を上限に待つ。
 待機中もroute、本文の全snapshot、access/menu/ownershipを検証する。
 本文変更・応答欠落/不一致はUNKNOWNで停止し、最終本文を保存しない。
@@ -148,7 +213,7 @@ UNKNOWNの停止を緩める修正は行っていない。
 人工Chromiumで同じ `next-note > img` と終端タイトルの並びを再現したところ、
 最終capture中の画像読み込みで `rental_title_geometry` が変わり、同じエラーになった。
 既存の `rental_engagement_exact` だけのfalse→trueに限る撮り直しには該当しない。
-現在は上記のresponse-bound待機後、単独の最終本文を取得するとき、終端の `#rental .next-note > img` が
+現在は上記のresponse-bound待機後、最終本文を含む取得群を取得するとき、終端の `#rental .next-note > img` が
 読み込み完了（成功または失敗）になるまで最大2秒（`PAGE_CHANGE_TIMEOUT_MS` が短い場合はその値）
 待ち、その後に安定snapshotを取り直してcaptureの基準にする。未完了はUNKNOWNで停止する。
 404で読み込みが完了してもENDとは判断せず、従来の同一話native応答・本文・終端検証を使う。
@@ -185,7 +250,7 @@ Artifact 28608はpresentだった。読み取り専用の監査で18枚の連番
 `rental_engagement_exact` だけがfalseからtrueに変化していた。
 
 その不安定なcapture群を保存せず破棄し、同じPage・同じ最終本文を最大1回だけ
-新しく取得する。条件は単独の最終本文、前後とも同一話のnative応答にbound、
+新しく取得する。この分岐の条件は単独の最終本文、前後とも同一話のnative応答にbound、
 `rental_engagement_exact` のfalse→true以外はReaderSnapshot全fieldが同一であること。
 撮り直しも通常のsource/画素/geometry/状態比較をすべて通し、二度目の不一致は停止する。
 本文/source変更、native応答不一致、別ページ、access/menu/URL変更や他の状態変化は

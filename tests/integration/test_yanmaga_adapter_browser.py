@@ -2730,10 +2730,69 @@ async def test_yanmaga_final_note_load_discards_group_and_recaptures_only_the_sa
     assert manifest['pages'][-1]['metadata']['terminal_capture_recaptures'] == 1
 
 
-@pytest.mark.parametrize("case", ["loaded", "missing", "wrong-response", "body-change"])
-async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_response(
+@pytest.mark.parametrize("case", ["geometry-only", "body-change", "card-change", "again", "unbound"])
+async def test_yanmaga_recaptures_once_for_only_same_card_title_and_next_geometry(
     browser_page, tmp_path, monkeypatch, case,
 ) -> None:
+    requested = await _set_routes(
+        browser_page, monkeypatch, native_capture=True,
+        terminal_response_case="wrong_code" if case == "unbound" else "valid",
+    )
+    monkeypatch.setattr(adapter_module, "PAGE_CHANGE_TIMEOUT_MS", 500)
+    adapter = YanmagaAdapter()
+    native = adapter_module.capture_yanmaga_native_webp
+    final_calls = 0
+
+    async def capture_then_move_card(page, page_id):
+        nonlocal final_calls
+        result = await native(page, page_id)
+        if page_id == "content-p4":
+            final_calls += 1
+            if final_calls == 1 or case == "again":
+                before = await adapter._read_snapshot(page)
+                await page.locator('#rental .episode-modal-eptitle').evaluate(
+                    "node => {const spacer=document.createElement('div');"
+                    "spacer.style.height='4px';node.before(spacer)}"
+                )
+                after = await adapter._read_snapshot(page)
+                assert before.body_pages == after.body_pages
+                assert before.rental_title_geometry != after.rental_title_geometry
+                assert before.rental_next_geometry != after.rental_next_geometry
+                if case == "body-change":
+                    await page.locator('#content-p4 img').first.evaluate(
+                        '(image,source)=>{image.src=source}', _segment_data('#f000ff', 1),
+                    )
+                elif case == "card-change":
+                    await page.locator('#rental .episode-modal-eptitle').evaluate(
+                        "node=>{node.textContent='different episode'}"
+                    )
+        return result
+
+    monkeypatch.setattr(adapter_module, "capture_yanmaga_native_webp", capture_then_move_card)
+    if case == "geometry-only":
+        result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+        assert result.stop_state is PageState.END and len(result.pages) == 4
+        assert final_calls == 2 and adapter._terminal_capture_recaptures == 1
+        manifest = json.loads((tmp_path/'isolated-output'/'manifest.json').read_text(encoding='utf-8'))
+        assert manifest['pages'][-1]['metadata']['terminal_capture_recaptures'] == 1
+    else:
+        with pytest.raises(UnknownPageStateError):
+            await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
+        assert adapter._captured_indices == [1, 2, 3]
+        assert final_calls == (0 if case == "unbound" else 2 if case == "again" else 1)
+        assert adapter._terminal_capture_recaptures == (1 if case == "again" else 0)
+    assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1
+    assert not any(urlsplit(url).path == "/viewer/rental" for url in requested)
+
+
+@pytest.mark.parametrize("layout", ["single", "spread"])
+@pytest.mark.parametrize("case", ["loaded", "missing", "wrong-response", "body-change"])
+async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_response(
+    browser_page, tmp_path, monkeypatch, case, layout,
+) -> None:
+    spread = layout == "spread"
+    prior_indices = [1] if spread else [1, 2, 3]
+    total = 3 if spread else 4
     html = _viewer_html
 
     def with_late_card(**kwargs):
@@ -2751,7 +2810,8 @@ async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_re
 
     monkeypatch.setattr(sys.modules[__name__], "_viewer_html", with_late_card)
     requested = await _set_routes(
-        browser_page, monkeypatch, native_capture=True, terminal_control="wait_countdown",
+        browser_page, monkeypatch, native_capture=not spread, odd_terminal_only=spread,
+        terminal_control="valid_next" if spread else "wait_countdown",
         terminal_response_case={"missing": "missing", "wrong-response": "wrong_code"}.get(
             case, "valid"
         ),
@@ -2763,7 +2823,7 @@ async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_re
         await release.wait()
         await asyncio.sleep(0.08)
         if case == "body-change":
-            await browser_page.locator('#content-p4 img').first.evaluate(
+            await browser_page.locator(f'#content-p{total} img').first.evaluate(
                 '(image,source)=>{image.src=source}', _segment_data('#f000ff', 1),
             )
         await route.fallback()
@@ -2786,12 +2846,13 @@ async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_re
 
     async def snapshot_then_release(*args, **kwargs):
         snapshot = await stable(*args, **kwargs)
-        if in_capture and adapter._captured_indices == [1, 2, 3]:
+        if in_capture and adapter._captured_indices == prior_indices:
             release.set()
         return snapshot
 
     monkeypatch.setattr(adapter, "_wait_for_stable_snapshot", snapshot_then_release)
     native = adapter_module.capture_yanmaga_native_webp
+    rendered = adapter_module.capture_locator
     final_calls = 0
 
     async def capture_final(page, page_id):
@@ -2802,16 +2863,27 @@ async def test_yanmaga_final_capture_waits_for_late_card_insertion_and_native_re
             assert snapshot.rental_response_bound and snapshot.rental_title
         return await native(page, page_id)
 
-    monkeypatch.setattr(adapter_module, "capture_yanmaga_native_webp", capture_final)
+    async def capture_final_spread(target):
+        nonlocal final_calls
+        if await target.get_attribute("id") in {"content-p2", "content-p3"}:
+            final_calls += 1
+            snapshot = await adapter._read_snapshot(browser_page)
+            assert snapshot.rental_response_bound and snapshot.rental_title
+        return await rendered(target)
+
+    if spread:
+        monkeypatch.setattr(adapter_module, "capture_locator", capture_final_spread)
+    else:
+        monkeypatch.setattr(adapter_module, "capture_yanmaga_native_webp", capture_final)
     try:
         if case == "loaded":
             result = await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
-            assert result.stop_state is PageState.END and len(result.pages) == 4
-            assert final_calls == 1 and adapter._terminal_capture_recaptures == 0
+            assert result.stop_state is PageState.END and len(result.pages) == total
+            assert final_calls == (2 if spread else 1) and adapter._terminal_capture_recaptures == 0
         else:
             with pytest.raises(UnknownPageStateError):
                 await CrawlerRunner(_config(tmp_path)).run(browser_page, adapter)
-            assert adapter._captured_indices == [1, 2, 3] and final_calls == 0
+            assert adapter._captured_indices == prior_indices and final_calls == 0
     finally:
         release.set()
     assert sum(urlsplit(url).path == urlsplit(SOURCE_URL).path for url in requested) == 1

@@ -2530,12 +2530,10 @@ class YanmagaAdapter(SiteAdapter):
         snapshot = await self._wait_for_stable_snapshot(
             page, timeout_ms=PAGE_CHANGE_TIMEOUT_MS
         )
-        if (
-            snapshot.current == snapshot.total
-            and tuple(item.index for item in snapshot.visible_pages) == (snapshot.total,)
-        ):
+        if any(item.index == snapshot.total for item in snapshot.visible_pages):
             # An empty #rental can precede the reader's asynchronous card
-            # insertion. Do not let an empty image list become a baseline.
+            # insertion, including beside the last two-page spread. Do not
+            # let an empty image list become a capture baseline.
             deadline = monotonic() + PAGE_CHANGE_TIMEOUT_MS / 1000
             while not snapshot.rental_response_bound:
                 if monotonic() >= deadline:
@@ -2665,18 +2663,34 @@ class YanmagaAdapter(SiteAdapter):
             page, timeout_ms=PAGE_CHANGE_TIMEOUT_MS
         )
         if self._snapshot_signature(after) != self._snapshot_signature(snapshot):
-            # The same native terminal card's note asset can finish loading
-            # beside the final body during encoding. Discard this whole group;
-            # only false -> true for that exact proof, with every other snapshot
-            # field unchanged, may take one fresh capture of the same body.
+            # Discard an unstable group. A single final body's same bound
+            # card may settle its engagement proof or just its title/next
+            # geometry. All other snapshot fields must be exactly unchanged;
+            # the fresh capture still passes every normal proof and comparison.
+            engagement_settled = (
+                snapshot.rental_engagement_exact is False
+                and after.rental_engagement_exact is True
+                and replace(after, rental_engagement_exact=False) == snapshot
+            )
+            next_card_geometry_settled = (
+                snapshot.rental_title_count == snapshot.rental_next_count == 1
+                and snapshot.rental_title_presented
+                and snapshot.rental_next_presented
+                and snapshot.rental_next_label == "次の話を読む"
+                and snapshot.rental_title_geometry != after.rental_title_geometry
+                and snapshot.rental_next_geometry != after.rental_next_geometry
+                and replace(
+                    after,
+                    rental_title_geometry=snapshot.rental_title_geometry,
+                    rental_next_geometry=snapshot.rental_next_geometry,
+                ) == snapshot
+            )
             terminal_settled = (
                 snapshot.current == snapshot.total
                 and tuple(item.index for item in snapshot.visible_pages) == (snapshot.total,)
                 and snapshot.rental_response_bound
                 and after.rental_response_bound
-                and snapshot.rental_engagement_exact is False
-                and after.rental_engagement_exact is True
-                and replace(after, rental_engagement_exact=False) == snapshot
+                and (engagement_settled or next_card_geometry_settled)
             )
             if recapture_after_terminal_settle and terminal_settled:
                 self._terminal_capture_recaptures += 1
