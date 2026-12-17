@@ -116,6 +116,28 @@ the complete normalized Reader title. This is not a general conversion from
 parentheses to bare digits: missing or inconsistent cover evidence is rejected.
 The Reader title is then pinned.
 
+The same parenthesized caption can also bind the observed space-separated
+`作品名 01` through `作品名 09` cover form when the complete normalized base
+matches and the explicit caption volume equals that single significant digit.
+The base must not end in a digit. Keep the complete cover title as the entry
+alias; do not strip leading zeroes from arbitrary titles. Joined padded digits,
+three-digit padding, padded kan-volume/subtitle/bonus forms, missing or
+inconsistent covers and different volumes remain unsupported. After entry,
+the pinned Reader must still retain the complete normalized padded title.
+
+This fixes the DearS volume 7 failure: the owned caption is `DearS（7）`, while
+its own cover alt and Reader both say `DearS 07`. A shared-CDP check reproduced
+the old zero-page rejection. After the change, a bounded normal Runner check
+saved three 843×1200 C/WebP pages with verified source ROI proof and consecutive
+ordinals, then intentionally stopped at `max_pages=3`. Encoded/RGBA hashes and
+decodes passed audit; full-book END/ZIP was not tested. Normal Catalog,
+Watchlist and prior artifacts were preserved; no purchase/basket action was
+performed. Details are in `note/15_ebookjapan.md`.
+Adapter Unit and Reader browser Integration passed 377 cases with zero skips,
+including full neutral Reader→END→ZIP and rejection cases. Changed-file Ruff
+and diff checks passed. Repository-wide Ruff retains two unrelated Manga Park
+DTZ001 findings; full-suite and unrelated-area checks were not rerun.
+
 The observed `作品名 N巻【特典付き】` cover title is also supported for that
 same parenthesized card caption. The exact `【特典付き】` suffix is set aside
 only while parsing the cover's work name and volume. Entry and the pinned

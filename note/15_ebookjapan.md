@@ -1,5 +1,52 @@
 # ebookjapan purchased-only Discovery - current implementation
 
+## 同一購入済み表紙で証明する2桁ゼロ埋め巻番号（2026-12-17）
+
+20:29開始の通常Batch（`4c517c2bef854a219147bec359ee3c83`）は最初の1冊、
+DearS 7巻（Item 60842 / Source 61149、`A001587983`、CrawlRun 43408）で
+`ebookjapan purchased Reader title differs from its owned card` により0枚で停止した。
+12月16日のCrawlRun 42210も同じ対象/原因だった。403/429/5xx/challenge/captchaは0。
+失敗診断は
+`output/batch/ebookjapan/item-60842-source-61149-20261217T202905595182+0900-6973d90014dc49b79507524a1014813a/diagnostics/`。
+
+同じ購入済みカードとReaderをshared CDPの専用Pageで確認し、caption `DearS（7）`、
+同じ商品リンク内のcover alt `DearS 07`、Reader `DearS 07`、counter `1/204` を観測した。
+従来のcover aliasはゼロ埋めを認識せず、alias=Noneのためcaptionとの比較で拒否していた。
+その実サイト0枚停止と、人工Readerの同じ不一致を旧コードで再現した。
+
+現在の `resolve_owned_subtitled_title` は、明確な `作品名(N)` のcaptionと、その同じ商品リンクの
+uniqueな表紙が、NFKC後に明示空白で区切る `作品名 01`〜`作品名 09` である場合を扱う。
+captionの完全なbaseとsignificant digitの巻番号が一致し、base末尾が数字でない場合だけ、
+表紙の完全タイトルを既存の入場aliasへ渡す。Readerはその完全タイトルとの一致が必要。
+`07` を数値化して一般のタイトルからゼロを消す処理ではない。区切りなし`作品名07`、
+3桁以上のゼロ埋め、ゼロ巻、ゼロ埋めの巻/副題/特典形式、別作品/別巻・表紙欠落は拒否する。
+単独のcaption→Reader比較ではゼロ埋めaliasを許可しない。カード安定化とclick直前再確認にも
+既存のcover aliasの検証を使う。入場後は `DearS 07` のように実Readerの完全タイトルをpinし、
+後から `(7)` や `7` へ変われば従来どおり停止する。全文のNFKC/Unicode空白正規化だけは維持する。
+静的/可視の購入済み証拠、商品path/A-ID/Reader route、source/画素/END/保存guardは変更しない。
+作品名/商品IDのハードコード、Catalog metadata変更、所有確認の省略は行っていない。
+
+修正後の通常Runnerは隔離出力でC/source ROI lossless WebPを3枚保存した。
+843×1200、slot ordinal 203→202→201、source ID `A001587983`。
+全ファイルのdecode/寸法/encoded SHAをManifestと照合し、RGBA SHAとencoded SHAを記録済み
+C proofのoutput/source hash、comparison_passed、lossless roundtripへ照合した。
+監査はsource ROI再構成を独立に再実行したものではない。`max_pages=3` の意図した停止であり、
+全204ページの取得/END/ZIPは未確認。通常Catalog/Watchlist/既存ZIP・失敗履歴は保持し、
+購入/basket操作は行わない。既知の非購入Reader API以外の非GETはQA guardでabortした。
+証拠は `output/verification/ej-dears-20261217-before/report.json`、
+`output/verification/ej-dears-20261217-after/report.json` と `audit.json`。
+CLI/config/共通Core/Discovery/Batch/Catalog/schema/出力形式は変更しない。
+
+重点94ケースはpass。Adapter UnitとReader browser Integrationの2ファイル全体は
+377 passed、skip 0（198.16秒、既存Python 3.14/pytest-asyncio deprecation warnings 158件）。
+2桁ゼロ埋めcoverの肯定・全半角・別作品/別巻・3桁padding・表紙欠落の拒否、
+Reader→END→ZIPと不正入場の0枚/未完了保持、pin後に非ゼロ埋め表記へ変わることの拒否を検証した。
+変更箇所Ruffとdiff checkはpass。全体Ruffには未変更のマンガPark関連DTZ001が2件残る。
+Full pytest/他サイトIntegration/Discovery・Policy・source/encoder系の再実行/独立Researchは、
+変更がsite-localな入場title aliasのpure helperに閉じ、画素・終端・共通契約を変更していないため
+未実施。実サイト全巻END/ZIPは上記3枚上限のため未確認。
+テストログは `.tmp/ej-dears-20261217-target.log` と `.tmp/ej-dears-20261217-all.log`。
+
 ## 1441/1445px幅と表紙に証明された副題（2026-12-14）
 
 2026-12-13 22:31開始の通常Batchは6冊をcompletedとして記録し、その後の5冊が

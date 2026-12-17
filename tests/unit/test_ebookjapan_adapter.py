@@ -370,6 +370,7 @@ def test_title_normalization_only_folds_width_and_whitespace() -> None:
         ("シリーズ2 10巻", "シリーズ2(10)", False),
         ("シリーズ 1000巻", "シリーズ(1000)", False),
         ("漫画 2巻", "別漫画(2)", False),
+        ("漫画(2)", "漫画 02", False),
     ],
 )
 def test_reader_title_accepts_only_exact_or_observed_one_way_volume_alias(
@@ -440,7 +441,13 @@ def test_abbreviated_card_title_requires_a_complete_consistent_cover_title(
         ("Different Fixture 2巻", None),
         ("Neutral Fixture 02巻", None),
         ("Neutral Fixture 2巻 Subtitle!", None),
-        ("Neutral Fixture 02", None),
+        ("Neutral Fixture 02", "Neutral Fixture 02"),
+        ("Neutral Fixture　０２", "Neutral Fixture　０２"),
+        ("Neutral Fixture 03", None),
+        ("Different Fixture 02", None),
+        ("Neutral Fixture 002", None),
+        ("Neutral Fixture (02)", None),
+        ("Neutral Fixture 00", None),
         ("Neutral Fixture 20 Subtitle!", None),
         ("Neutral Fixture 02 Subtitle!", None),
         (None, None),
@@ -452,9 +459,12 @@ def test_subtitled_cover_requires_the_exact_card_base_and_volume(
     assert resolve_owned_subtitled_title("Neutral Fixture（2）", cover_alt) == expected
 
 
-@pytest.mark.parametrize("cover", ["Series210", "Series２１０", "Series21 0"])
-def test_joined_cover_volume_does_not_guess_a_numeric_work_name(cover: str) -> None:
-    assert resolve_owned_subtitled_title("Series2(10)", cover) is None
+@pytest.mark.parametrize(("caption", "cover"), [
+    ("Series2(10)", "Series210"), ("Series2(10)", "Series２１０"),
+    ("Series2(10)", "Series21 0"), ("Series2(2)", "Series2 02"),
+])
+def test_joined_cover_volume_does_not_guess_a_numeric_work_name(caption: str, cover: str) -> None:
+    assert resolve_owned_subtitled_title(caption, cover) is None
 
 
 def test_toolbar_shortcut_frame_guard_binds_viewport_nodes_and_paint() -> None:

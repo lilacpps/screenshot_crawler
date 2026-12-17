@@ -43,11 +43,22 @@ def resolve_owned_card_title(caption: str, cover_alt: object) -> str | None:
 
 
 def resolve_owned_subtitled_title(caption: str, cover_alt: object) -> str | None:
-    """Bind a cover's kan-volume or bare-number/subtitled title to its card."""
+    """Bind a cover-proven volume format or complete subtitle to its card."""
     short_title = _READER_VOLUME_SUFFIX.fullmatch(normalize_title(caption))
     if short_title is None or not isinstance(cover_alt, str):
         return None
     full_title = unicodedata.normalize("NFKC", cover_alt).strip()
+    # The observed owned cover/Reader can use a space-separated 01..09 while
+    # the caption has an explicit (N). Retain that complete cover title as an
+    # entry alias; never strip zeroes from general titles or pinned Readers.
+    padded = re.fullmatch(r"(?P<base>.+?)\s+0(?P<number>[1-9])", full_title)
+    if (
+        padded is not None
+        and not short_title["base"][-1:].isdigit()
+        and normalize_title(padded["base"]) == short_title["base"]
+        and padded["number"] == short_title["number"]
+    ):
+        return cover_alt.strip()
     # The card's explicit (N) fixes the volume boundary. Match known plain
     # cover forms after the same whole-title width/whitespace normalization
     # used for Reader equality, without requiring an artificial separator.

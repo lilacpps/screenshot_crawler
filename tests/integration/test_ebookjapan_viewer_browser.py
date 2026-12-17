@@ -445,6 +445,17 @@ def _runner_listing_html(*, account_mode: str = "present", mode: str = "normal")
             cover = '<img class="lazy-img" alt="Neutral Fixture -Reading-3巻">'
         elif mode == "hyphen-subtitle-missing-cover-wrong-title":
             cover = ""
+    elif mode.startswith("padded-volume-"):
+        title = "Neutral Fixture (2)"
+        cover = '<img class="lazy-img" alt="Neutral Fixture 02">'
+        if mode == "padded-volume-unproven-wrong-title":
+            cover = '<img class="lazy-img" alt="Other Fixture 02">'
+        elif mode == "padded-volume-cover-wrong-title":
+            cover = '<img class="lazy-img" alt="Neutral Fixture 03">'
+        elif mode == "padded-volume-padding-wrong-title":
+            cover = '<img class="lazy-img" alt="Neutral Fixture 002">'
+        elif mode == "padded-volume-missing-cover-wrong-title":
+            cover = ""
     elif mode.startswith("joined-volume-"):
         title = "Neutral Fixture (2)"
         cover = '<img class="lazy-img" alt="Neutral Fixture２">'
@@ -668,6 +679,12 @@ async def _run_neutral_core_flow(
                 "joined-volume-wrong-title": "Neutral Fixture3",
                 "joined-volume-unproven-wrong-title": "Neutral Fixture2",
                 "joined-volume-missing-cover-wrong-title": "Neutral Fixture2",
+                "padded-volume-title": "Neutral Fixture 02",
+                "padded-volume-wrong-title": "Neutral Fixture 03",
+                "padded-volume-unproven-wrong-title": "Neutral Fixture 02",
+                "padded-volume-cover-wrong-title": "Neutral Fixture 02",
+                "padded-volume-padding-wrong-title": "Neutral Fixture 02",
+                "padded-volume-missing-cover-wrong-title": "Neutral Fixture 02",
             }.get(mode, TITLE)
             reader_body = (
                 _runner_multi_slot_reader_html(mode=mode, total=total_slots)
@@ -701,7 +718,7 @@ async def _run_neutral_core_flow(
 
 @pytest.mark.parametrize(
     ("mode", "total"),
-    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7), ("kan-volume-title", 7), ("kan-bonus-volume-title", 7), ("joined-volume-title", 7), ("hyphen-subtitle-title", 7)],
+    [("normal", 7), ("abbreviated-title", 7), ("abbreviated-kan-volume-title", 7), ("subtitled-title", 8), ("bare-volume-title", 7), ("kan-volume-title", 7), ("kan-bonus-volume-title", 7), ("joined-volume-title", 7), ("hyphen-subtitle-title", 7), ("padded-volume-title", 7)],
 )
 async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
     browser_page: Page, tmp_path, monkeypatch, mode: str, total: int,
@@ -749,6 +766,12 @@ async def test_core_runner_completes_neutral_owned_entry_capture_end_and_zip(
         assert adapter._reader_title_matches("Ｎｅｕ　ｔｒａｌ\tFixture ２") is True
         assert adapter._reader_title_matches("Neutral Fixture(2)") is False
         assert adapter._reader_title_matches("Neutral Fixture3") is False
+    if mode == "padded-volume-title":
+        assert adapter._reader_title == "Neutral Fixture 02"
+        assert adapter._reader_title_matches("Ｎｅｕｔｒａｌ　Ｆｉｘｔｕｒｅ　０２") is True
+        assert adapter._reader_title_matches("Neutral Fixture (2)") is False
+        assert adapter._reader_title_matches("Neutral Fixture 2") is False
+        assert adapter._reader_title_matches("Neutral Fixture 03") is False
     output = tmp_path / "catalog-isolated" / "run"
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
     assert [page["sequence"] for page in manifest["pages"]] == list(range(1, total + 1))
@@ -935,6 +958,11 @@ async def test_core_runner_rejects_missing_account_shell_before_reader_entry(
         ("joined-volume-wrong-title", 5, UnknownPageStateError),
         ("joined-volume-unproven-wrong-title", 5, UnknownPageStateError),
         ("joined-volume-missing-cover-wrong-title", 5, UnknownPageStateError),
+        ("padded-volume-wrong-title", 5, UnknownPageStateError),
+        ("padded-volume-unproven-wrong-title", 5, UnknownPageStateError),
+        ("padded-volume-cover-wrong-title", 5, UnknownPageStateError),
+        ("padded-volume-padding-wrong-title", 5, UnknownPageStateError),
+        ("padded-volume-missing-cover-wrong-title", 5, UnknownPageStateError),
         ("half-spread", 5, UnknownPageStateError),
     ],
 )
