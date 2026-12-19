@@ -40,10 +40,13 @@ def process_is_alive(pid: int) -> bool:
         kernel32.CloseHandle.restype = wintypes.BOOL
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
-            # ERROR_INVALID_PARAMETER means the PID does not exist. Other
-            # failures (notably access denied) are unknown and stay live to
-            # prevent an unsafe restart.
-            return ctypes.get_last_error() != 87
+            # Windows can return ACCESS_DENIED even for an exited PID. Only a
+            # complete, independently validated snapshot can prove absence;
+            # an unavailable or malformed snapshot still means unknown/live.
+            if ctypes.get_last_error() == 87:  # ERROR_INVALID_PARAMETER
+                return False
+            state = _windows_snapshot_process_state(pid)
+            return state is None or state[0]
         try:
             code = wintypes.DWORD()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
@@ -123,18 +126,32 @@ class _SystemProcessPrefix(ctypes.Structure):
 
 
 def _snapshot_start_identity(data: bytes, pid: int, reference_pid: int, reference_start: str) -> str | None:
-    """Validate every offset and an independent creation-time reference."""
+    state = _snapshot_process_state(data, pid, reference_pid, reference_start)
+    return state[1] if state is not None else None
+
+
+def _snapshot_process_state(
+    data: bytes, pid: int, reference_pid: int, reference_start: str,
+) -> tuple[bool, str | None] | None:
+    """Return (present, creation identity) only for a validated full snapshot.
+
+    None means unknown, while (False, None) proves absence. A present PID
+    without a readable creation identity must never become absence evidence.
+    """
     offset = 0
     result = reference = None
+    found = False
     size = ctypes.sizeof(_SystemProcessPrefix)
     while offset + size <= len(data):
         entry = _SystemProcessPrefix.from_buffer_copy(data, offset)
         if entry.pid == reference_pid:
             reference = str(entry.create_time)
-        if entry.pid == pid and entry.create_time > 0:
-            result = str(entry.create_time)
+        if entry.pid == pid:
+            found = True
+            if entry.create_time > 0:
+                result = str(entry.create_time)
         if entry.next_offset == 0:
-            return result if reference == reference_start else None
+            return (found, result) if reference == reference_start else None
         if entry.next_offset < size or offset + entry.next_offset + size > len(data):
             return None
         offset += entry.next_offset
@@ -142,6 +159,11 @@ def _snapshot_start_identity(data: bytes, pid: int, reference_pid: int, referenc
 
 
 def _windows_snapshot_start_identity(pid: int) -> str | None:
+    state = _windows_snapshot_process_state(pid)
+    return state[1] if state is not None else None
+
+
+def _windows_snapshot_process_state(pid: int) -> tuple[bool, str | None] | None:
     """Bounded read-only fallback for processes denying OpenProcess.
 
     NtQuerySystemInformation may change or be unavailable. A failed query,
@@ -164,7 +186,7 @@ def _windows_snapshot_start_identity(pid: int) -> str | None:
             if status == 0:
                 if not 0 < returned.value <= capacity:
                     return None
-                return _snapshot_start_identity(buffer.raw[:returned.value], pid, os.getpid(), reference)
+                return _snapshot_process_state(buffer.raw[:returned.value], pid, os.getpid(), reference)
             if status & 0xFFFFFFFF != 0xC0000004:  # STATUS_INFO_LENGTH_MISMATCH
                 return None
             capacity = max(capacity * 2, returned.value)

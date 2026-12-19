@@ -23,6 +23,10 @@ def test_snapshot_creation_identity_requires_valid_reference_and_bounds(problem)
     result = identity._snapshot_start_identity(data, 789 if problem == "missing" else 456,
                                              123, "wrong" if problem == "reference" else "100")
     assert result == ("200" if problem is None else None)
+    state = identity._snapshot_process_state(data, 789 if problem == "missing" else 456,
+                                            123, "wrong" if problem == "reference" else "100")
+    expected = {None: (True, "200"), "missing": (False, None), "zero": (True, None)}
+    assert state == expected.get(problem)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows native process identity boundary")
@@ -32,6 +36,8 @@ def test_windows_snapshot_and_access_denied_fallback(monkeypatch):
     assert direct is not None
     assert identity._windows_snapshot_start_identity(pid) == direct
     assert identity._windows_snapshot_start_identity(0x7FFFFFFF) is None
+    assert identity._windows_snapshot_process_state(pid) == (True, direct)
+    assert identity._windows_snapshot_process_state(0x7FFFFFFF) == (False, None)
     original = identity._windows_handle_start_identity
     calls = []
 
@@ -42,6 +48,21 @@ def test_windows_snapshot_and_access_denied_fallback(monkeypatch):
     monkeypatch.setattr(identity, "_windows_handle_start_identity", denied_once)
     assert identity.process_start_identity(pid) == direct
     assert len(calls) == 2
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native process liveness boundary")
+@pytest.mark.parametrize("state", [None, (True, "200"), (True, None), (False, None)])
+def test_access_denied_liveness_requires_validated_absence(monkeypatch, state):
+    from types import SimpleNamespace
+
+    def denied(*_args):
+        ctypes.set_last_error(5)  # ERROR_ACCESS_DENIED
+
+    native = SimpleNamespace(OpenProcess=denied, GetExitCodeProcess=lambda *_: None,
+                             CloseHandle=lambda *_: None)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: native)
+    monkeypatch.setattr(identity, "_windows_snapshot_process_state", lambda _pid: state)
+    assert identity.process_is_alive(456) is (state != (False, None))
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows native process identity boundary")
@@ -77,4 +98,7 @@ def test_windows_snapshot_query_failure_is_bounded(monkeypatch, problem):
 
     monkeypatch.setattr(ctypes, "WinDLL", lambda _name: Native(), raising=False)
     assert identity._windows_snapshot_start_identity(123) is None
+    assert len(calls) == (4 if problem == "resizing" else 1)
+    calls.clear()
+    assert identity._windows_snapshot_process_state(123) is None
     assert len(calls) == (4 if problem == "resizing" else 1)
