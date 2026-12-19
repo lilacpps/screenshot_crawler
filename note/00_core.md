@@ -4671,8 +4671,20 @@ Catalogの削除前・削除後fingerprintをtransactionで検証し、復旧時
 旧jobでfileがない場合だけ、現在launcherの数値creation identityが記録済みchildより厳密に後なら
 再利用と証明する。process名やjobの古さでは除外しない。管理DB/job state/historyは変更しない。
 WindowsはGetProcessTimesを優先し、OpenProcess拒否等では有界NtQuerySystemInformationへfallback。
+生存確認でもOpenProcessが拒否された場合は同じsnapshotを使い、完全な列挙と自processの
+独立した作成値の一致を確認でき、対象PIDが存在しない場合だけ終了済みと扱う。
+対象PIDが存在する場合や列挙失敗・不完全・reference不一致は従来どおり生存/不明として停止する。
+これにより終了済みPIDへのACCESS_DENIEDで古い中断jobが全作品の終了処理を無効化する誤判定を防ぐ。
+既存GUIへの反映は再起動で行う。job state/history、identity file、Catalog、ZIPは書き換えない。
 buffer offset/sizeを検証し、同じsnapshot内の自process作成値が独立したGetProcessTimes値と一致する
 場合だけ内部layoutを採用する。最大4回/16MiB、API非対応/不明はNoneで停止を維持する。
+2026-12-19の確認では、古い中断jobの起動側PIDはOpenProcessでACCESS_DENIEDだが検証済みの
+完全snapshotには存在しなかった。修正後の管理DB読取専用確認は対象43件・blocker 0件。
+`test_process_identity.py`、`test_management_jobs.py`、`test_job_dispatch.py`、
+`test_work_deletion.py`の201件がPASS、skip 0。変更PythonのRuffと`git diff --check`はPASS。
+全体Ruffは変更外のMangaparkに既存DTZ001が2件。GUI画面での反映確認は再起動後に必要。
+Browser Integration、Research、実サイト、full suiteは未実行（変更はOSの終了判定に限定し、
+関連する管理ジョブ・削除前確認と実Windows APIを検証済み）。
 
 今回の実装ファイル: `maintenance/work_deletion.py`、`management/process_identity.py`、
 `management/job_controller.py`、`gui/work_deletion.py`、`cli.py`（すべて`src/screenshot_crawler/`配下）。
