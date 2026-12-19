@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlsplit
+from typing import Literal
+from urllib.parse import parse_qsl, urlsplit
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page
+from playwright.async_api import Page, Request, Response
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from screenshot_crawler.core.access_guard import AccessGuard, AccessProfile
@@ -63,6 +65,14 @@ RANGE_PACING_MS = 3_000
 MAX_RANGE_PAGES = 100
 RANGE_PAGE_SIZE = 30
 MAX_LISTING_ROWS = MAX_RANGE_PAGES * RANGE_PAGE_SIZE
+MAX_NATIVE_SECONDS = 15 * 24 * 60 * 60
+MAX_NATIVE_WORK_SECONDS = 72 * 60 * 60
+MAX_NATIVE_RESPONSE_BYTES = 256 * 1024
+MAX_NATIVE_RESPONSE_NODES = 8_000
+MAX_NATIVE_RESPONSE_DEPTH = 48
+MAX_NATIVE_REQUESTS_PER_RANGE = 4
+NATIVE_AUTH_FRESH_SECONDS = 60
+NATIVE_RESPONSE_FLUSH_SECONDS = 0.25
 LATEST_LABEL = "最新話から"
 STABILITY_INTERVAL_MS = 250
 MISSIONS_TELEMETRY_PATH = "/api/missions"
@@ -93,6 +103,14 @@ class ChampioncrossAccessObservation:
     raw_labels: tuple[str, ...] = ()
     free_badge_marker: str | None = None
     rental_remaining: timedelta | None = None
+    rental_marker_present: bool = False
+    native_grant: ChampioncrossNativeGrantObservation | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ChampioncrossNativeGrantObservation:
+    state: Literal["positive", "negative", "unknown"]
+    expiry: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +119,374 @@ class ChampioncrossListingRow:
     title: str
     access: ChampioncrossAccessObservation
     global_position: int
+
+
+@dataclass(frozen=True, slots=True)
+class _NativeRequestMetadata:
+    kind: Literal["auth", "series"]
+    started_at: datetime
+    document_url: str
+    query_range: tuple[int, int] | None = None
+    query_valid: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _NativeResponseObservation:
+    metadata: _NativeRequestMetadata
+    status: int | None
+    payload: object | None = None
+    account_id: int | None = None
+    error: str | None = None
+
+
+def _championcross_native_account_id(payload: object) -> int | None:
+    user = payload.get("user") if isinstance(payload, dict) else None
+    if type(user) is int and user > 0:
+        return user
+    if isinstance(user, dict) and type(user.get("id")) is int and user["id"] > 0:
+        return user["id"]
+    return None
+
+
+def _championcross_native_query(
+    url: str, *, work_id: str
+) -> tuple[bool, tuple[int, int] | None]:
+    try:
+        pairs = parse_qsl(urlsplit(url).query, keep_blank_values=True, max_num_fields=8)
+    except (TypeError, ValueError):
+        return False, None
+    keys = [key for key, _ in pairs]
+    values = {key: value for key, value in pairs}
+    if values.get("seriesHash") != work_id:
+        return False, None
+    if len(pairs) != 3 or len(set(keys)) != 3 or set(keys) != {
+        "seriesHash", "episodeFrom", "episodeTo"
+    }:
+        return True, None
+    start_text, end_text = values["episodeFrom"], values["episodeTo"]
+    if (
+        re.fullmatch(r"[1-9][0-9]{0,6}", start_text) is None
+        or re.fullmatch(r"[1-9][0-9]{0,6}", end_text) is None
+    ):
+        return True, None
+    start, end = int(start_text), int(end_text)
+    if end < start or end - start >= RANGE_PAGE_SIZE:
+        return True, None
+    return True, (start, end)
+
+
+def _championcross_native_rows(
+    payload: object, *, target_ids: set[str]
+) -> dict[str, list[dict[str, object]]]:
+    matches = {episode_id: [] for episode_id in target_ids}
+    stack: list[tuple[object, int]] = [(payload, 0)]
+    visited = 0
+    while stack:
+        value, depth = stack.pop()
+        visited += 1
+        if visited > MAX_NATIVE_RESPONSE_NODES or depth > MAX_NATIVE_RESPONSE_DEPTH:
+            raise ValueError("native response exceeded its traversal bound")
+        if isinstance(value, dict):
+            episode_id = value.get("episodeId")
+            if isinstance(episode_id, str) and episode_id in matches:
+                matches[episode_id].append(value)
+            stack.extend((child, depth + 1) for child in value.values())
+        elif isinstance(value, list):
+            stack.extend((child, depth + 1) for child in value)
+    return matches
+
+
+def _championcross_native_work_identity(row: dict[str, object], *, work_id: str) -> bool:
+    identities: list[object] = [
+        row[key] for key in ("seriesHash", "workId", "seriesId") if key in row
+    ]
+    nested = row.get("series")
+    if isinstance(nested, dict) and "id" in nested:
+        identities.append(nested["id"])
+    return not identities or all(value == work_id for value in identities)
+
+
+def _championcross_native_grant(
+    row: dict[str, object], *, work_id: str, started_at: datetime, now: datetime
+) -> ChampioncrossNativeGrantObservation:
+    if (
+        not _championcross_native_work_identity(row, work_id=work_id)
+        or type(row.get("hasAccess")) is not bool
+        or not isinstance(row.get("accessType"), str)
+        or not row["accessType"]
+        or len(row["accessType"]) > 64
+    ):
+        return ChampioncrossNativeGrantObservation("unknown")
+    access_type = row["accessType"]
+    has_access = row["hasAccess"]
+    timer_present = "timeRemainingInSeconds" in row
+    remaining = row.get("timeRemainingInSeconds")
+    timer_integer = type(remaining) is int
+    if has_access is True and access_type in {"waitAndFree", "purchased"}:
+        maximum = MAX_NATIVE_WORK_SECONDS if access_type == "waitAndFree" else MAX_NATIVE_SECONDS
+        if not timer_integer or not 0 < remaining <= maximum:
+            return ChampioncrossNativeGrantObservation("unknown")
+        try:
+            expiry = started_at + timedelta(seconds=remaining - 1)
+        except OverflowError:
+            return ChampioncrossNativeGrantObservation("unknown")
+        if expiry <= now:
+            return ChampioncrossNativeGrantObservation("unknown")
+        return ChampioncrossNativeGrantObservation("positive", expiry)
+    recognized_negative = access_type in {"waitAndFree", "paidContent"}
+    if has_access is False and recognized_negative and (
+        (not timer_present)
+        or (timer_integer and remaining == 0)
+    ):
+        return ChampioncrossNativeGrantObservation("negative")
+    return ChampioncrossNativeGrantObservation("unknown")
+
+
+class _ChampioncrossNativeListingObserver:
+    """Join only natural same-Work auth and series responses for one range Page."""
+
+    def __init__(self, page: Page, *, work_id: str, document_url: str) -> None:
+        self.page = page
+        self.work_id = work_id
+        self.document_url = document_url
+        self._requests: dict[int, _NativeRequestMetadata] = {}
+        self._responses: list[_NativeResponseObservation] = []
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._inflight_response_metadata: dict[
+            asyncio.Task[None], _NativeRequestMetadata
+        ] = {}
+        self._incomplete_responses: list[_NativeRequestMetadata] = []
+        self._request_count = 0
+        self._closed = False
+        self.overflow = False
+        self.ambiguous_series_request = False
+        self._request_listener = self._on_request
+        self._response_listener = self._on_response
+        self._failed_listener = self._on_request_failed
+        page.on("request", self._request_listener)
+        page.on("response", self._response_listener)
+        page.on("requestfailed", self._failed_listener)
+
+    @staticmethod
+    def _key(request: Request) -> int:
+        return id(getattr(request, "_impl_obj", request))
+
+    def _on_request(self, request: Request) -> None:
+        try:
+            parsed = urlsplit(request.url)
+            if (
+                parsed.scheme != "https"
+                or parsed.netloc.lower() not in {ALLOWED_HOST, f"{ALLOWED_HOST}:443"}
+                or request.method.upper() != "GET"
+                or request.is_navigation_request()
+                or request.frame != self.page.main_frame
+                or request.resource_type not in {"fetch", "xhr"}
+                or request.frame.url != self.document_url
+            ):
+                return
+            if parsed.path == "/api/auth/session" and not parsed.query:
+                metadata = _NativeRequestMetadata(
+                    "auth", datetime.now(UTC), self.document_url
+                )
+            elif parsed.path == "/api/series/access":
+                same_work, query_range = _championcross_native_query(
+                    request.url, work_id=self.work_id
+                )
+                if not same_work:
+                    return
+                if query_range is None:
+                    self.ambiguous_series_request = True
+                metadata = _NativeRequestMetadata(
+                    "series", datetime.now(UTC), self.document_url,
+                    query_range=query_range, query_valid=query_range is not None,
+                )
+            else:
+                return
+            self._request_count += 1
+            if self._request_count > MAX_NATIVE_REQUESTS_PER_RANGE:
+                self.overflow = True
+                return
+            self._requests[self._key(request)] = metadata
+        except (PlaywrightError, TypeError, ValueError):
+            self.overflow = True
+
+    def _on_response(self, response: Response) -> None:
+        metadata = self._requests.pop(self._key(response.request), None)
+        if metadata is None:
+            return
+        if len(self._tasks) >= MAX_NATIVE_REQUESTS_PER_RANGE:
+            self.overflow = True
+            return
+        task = asyncio.create_task(self._consume(response, metadata))
+        self._tasks.add(task)
+        self._inflight_response_metadata[task] = metadata
+
+        def completed(done: asyncio.Task[None]) -> None:
+            self._tasks.discard(done)
+            self._inflight_response_metadata.pop(done, None)
+
+        task.add_done_callback(completed)
+
+    def _on_request_failed(self, request: Request) -> None:
+        metadata = self._requests.pop(self._key(request), None)
+        if metadata is None:
+            return
+        self._responses.append(
+            _NativeResponseObservation(metadata, None, error="request_failed")
+        )
+
+    async def _consume(
+        self, response: Response, metadata: _NativeRequestMetadata
+    ) -> None:
+        if response.url != response.request.url or response.status != 200:
+            self._responses.append(
+                _NativeResponseObservation(metadata, response.status, error="http_status")
+            )
+            return
+        try:
+            body = await asyncio.wait_for(response.body(), timeout=2.0)
+            if len(body) > MAX_NATIVE_RESPONSE_BYTES:
+                raise ValueError("native response too large")
+            payload = json.loads(body)
+        except (PlaywrightError, TimeoutError, TypeError, ValueError, UnicodeDecodeError):
+            self._responses.append(
+                _NativeResponseObservation(metadata, response.status, error="invalid_json")
+            )
+            return
+        if metadata.kind == "auth":
+            self._responses.append(
+                _NativeResponseObservation(
+                    metadata, response.status, account_id=_championcross_native_account_id(payload)
+                )
+            )
+        else:
+            self._responses.append(
+                _NativeResponseObservation(metadata, response.status, payload=payload)
+            )
+
+    async def grants_for_rows(
+        self, rows: Sequence[ChampioncrossListingRow]
+    ) -> dict[str, ChampioncrossNativeGrantObservation | None]:
+        if self._tasks:
+            _done, pending = await asyncio.wait(
+                tuple(self._tasks), timeout=NATIVE_RESPONSE_FLUSH_SECONDS
+            )
+            self._incomplete_responses.extend(
+                metadata
+                for task, metadata in self._inflight_response_metadata.items()
+                if task in pending
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        inflight_responses = (
+            *self._inflight_response_metadata.values(),
+            *self._incomplete_responses,
+        )
+        result: dict[str, ChampioncrossNativeGrantObservation | None] = {}
+        if self.overflow:
+            return {
+                row.episode_id: ChampioncrossNativeGrantObservation("unknown")
+                for row in rows
+            }
+        auth_rows = [row for row in self._responses if row.metadata.kind == "auth"]
+        auth_ids = {row.account_id for row in auth_rows if row.status == 200 and row.account_id is not None}
+        unresolved_auth = any(
+            metadata.kind == "auth" for metadata in self._requests.values()
+        ) or any(metadata.kind == "auth" for metadata in inflight_responses)
+        auth_valid = bool(auth_rows) and len(auth_ids) == 1 and all(
+            row.status == 200 and row.account_id is not None for row in auth_rows
+        ) and not unresolved_auth
+        account_id = next(iter(auth_ids)) if auth_valid else None
+        series_rows = [row for row in self._responses if row.metadata.kind == "series"]
+        for row in rows:
+            relevant_pending = [
+                metadata
+                for metadata in self._requests.values()
+                if metadata.kind == "series"
+                and metadata.query_range is not None
+                and metadata.query_range[0] <= row.global_position <= metadata.query_range[1]
+            ]
+            relevant_pending.extend(
+                metadata
+                for metadata in inflight_responses
+                if metadata.kind == "series"
+                and metadata.query_range is not None
+                and metadata.query_range[0] <= row.global_position <= metadata.query_range[1]
+            )
+            relevant = [
+                item
+                for item in series_rows
+                if item.metadata.query_range is not None
+                and item.metadata.query_range[0] <= row.global_position <= item.metadata.query_range[1]
+            ]
+            if self.ambiguous_series_request or relevant_pending:
+                result[row.episode_id] = ChampioncrossNativeGrantObservation("unknown")
+                continue
+            if not relevant:
+                result[row.episode_id] = None
+                continue
+            if len(relevant) != 1 or not auth_valid:
+                result[row.episode_id] = ChampioncrossNativeGrantObservation("unknown")
+                continue
+            response = relevant[0]
+            metadata = response.metadata
+            fresh_auth = any(
+                item.status == 200
+                and item.account_id == account_id
+                and item.metadata.started_at <= metadata.started_at
+                and (metadata.started_at - item.metadata.started_at).total_seconds()
+                <= NATIVE_AUTH_FRESH_SECONDS
+                for item in auth_rows
+            )
+            if (
+                not fresh_auth
+                or response.status != 200
+                or response.error is not None
+                or response.payload is None
+            ):
+                result[row.episode_id] = ChampioncrossNativeGrantObservation("unknown")
+                continue
+            try:
+                matches = _championcross_native_rows(
+                    response.payload, target_ids={row.episode_id}
+                )[row.episode_id]
+            except (TypeError, ValueError):
+                result[row.episode_id] = ChampioncrossNativeGrantObservation("unknown")
+                continue
+            if len(matches) != 1:
+                result[row.episode_id] = ChampioncrossNativeGrantObservation("unknown")
+                continue
+            native = _championcross_native_grant(
+                matches[0], work_id=self.work_id,
+                started_at=metadata.started_at, now=datetime.now(UTC),
+            )
+            if native.state == "negative" and row.access.rental_marker_present:
+                native = ChampioncrossNativeGrantObservation("unknown")
+            result[row.episode_id] = native
+        return result
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for event, listener in (
+            ("request", self._request_listener),
+            ("response", self._response_listener),
+            ("requestfailed", self._failed_listener),
+        ):
+            try:
+                self.page.remove_listener(event, listener)
+            except PlaywrightError:
+                pass
+        for task in tuple(self._tasks):
+            if not task.done():
+                task.cancel()
+        if self._tasks:
+            await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+        self._requests.clear()
+        self._responses.clear()
 
 
 def _strict_match(url: str, pattern: re.Pattern[str]) -> re.Match[str] | None:
@@ -407,7 +793,10 @@ def classify_championcross_access(
         # The public row supplies the access mode. The matched signed-in row
         # can additionally supply a countdown for an existing rental.
         remaining = parse_rental_countdown(member_row.get("rental_countdown")) if member_row else None
-        return ChampioncrossAccessObservation("quota", rental_remaining=remaining)
+        marker = member_row.get("rental_marker_present") is True if member_row else False
+        return ChampioncrossAccessObservation(
+            "quota", rental_remaining=remaining, rental_marker_present=marker
+        )
 
     price = paid.get("price")
     if (
@@ -425,7 +814,11 @@ def classify_championcross_access(
         and isinstance(price, str)
         and POSITIVE_PRICE.fullmatch(price) is not None
     ):
-        return ChampioncrossAccessObservation("paid")
+        remaining = parse_rental_countdown(member_row.get("rental_countdown")) if member_row else None
+        marker = member_row.get("rental_marker_present") is True if member_row else False
+        return ChampioncrossAccessObservation(
+            "paid", rental_remaining=remaining, rental_marker_present=marker
+        )
     return ChampioncrossAccessObservation("unknown", label_tuple)
 
 def _access_profile() -> AccessProfile:
@@ -758,6 +1151,8 @@ async def _read_range_rows(
           title: titles.length === 1 ? (titles[0].textContent || '').replace(/\s+/g, ' ').trim() : null,
           rental_countdown: row.children.length === 1 && links.length === 1 &&
             links[0].contains(accessWrapper) ? rentalCountdown(row) : null,
+          rental_marker_present: row.children.length === 1 && links.length === 1 &&
+            links[0].contains(accessWrapper) && row.querySelectorAll('[data-e2e="eliRentStat"]').length > 0,
           labels: accessTexts.map(node => (node.textContent || '').replace(/\s+/g, ' ').trim()),
           free_badges: freeBadges,
           access_text: accessText,
@@ -922,6 +1317,7 @@ async def _read_range_rows(
 def _records_from_rows(
     *, rows_oldest_first: Sequence[ChampioncrossListingRow], work_id: str, work_title: str,
     observed_at: datetime,
+    previous_sources: Mapping[str, DiscoverySourceSnapshot] | None = None,
 ) -> list[DiscoveredRecord]:
     if not rows_oldest_first or len(rows_oldest_first) > MAX_LISTING_ROWS:
         raise DiscoveryIncompleteError("Championcross listing is empty or exceeds its row bound")
@@ -929,8 +1325,14 @@ def _records_from_rows(
     positions = [row.global_position for row in rows_oldest_first]
     if len(ids) != len(set(ids)) or positions != list(range(1, len(rows_oldest_first) + 1)):
         raise DiscoveryIncompleteError("Championcross listing identities or positions are incomplete")
-    newest_first = [
-        DiscoveredRecord(
+    newest_first = []
+    for row in rows_oldest_first:
+        external_id = f"{work_id}:{row.episode_id}"
+        previous = previous_sources.get(external_id) if previous_sources is not None else None
+        expiry, expiry_observed = _grant_fields(
+            row.access, previous=previous, observed_at=observed_at
+        )
+        newest_first.append(DiscoveredRecord(
             item=DiscoveredItem(
                 canonical_title=work_title,
                 kind="episode",
@@ -938,19 +1340,85 @@ def _records_from_rows(
                 order_label=row.title,
             ),
             source=DiscoveredSource(
-                external_id=f"{work_id}:{row.episode_id}",
+                external_id=external_id,
                 url=f"https://{ALLOWED_HOST}/episodes/{row.episode_id}",
                 access_mode=row.access.access_mode,
                 available=True,
                 access_checked_at=observed_at,
-                access_granted_until=rental_grant_until(observed_at, row.access.rental_remaining),
-                access_granted_until_observed=row.access.access_mode != "unknown",
+                access_granted_until=expiry,
+                access_granted_until_observed=expiry_observed,
                 global_display_position=row.global_position,
             ),
-        )
-        for row in rows_oldest_first
-    ]
+        ))
     return list(reversed(newest_first))
+
+
+def _grant_fields(
+    access: ChampioncrossAccessObservation,
+    *,
+    previous: DiscoverySourceSnapshot | None,
+    observed_at: datetime,
+) -> tuple[datetime | None, bool]:
+    grant = access.native_grant
+    if grant is not None:
+        if grant.state == "positive" and grant.expiry is not None:
+            return grant.expiry, True
+        if grant.state == "negative":
+            return None, True
+        return None, False
+    if not access.rental_marker_present:
+        return None, False
+    display_expiry = rental_grant_until(observed_at, access.rental_remaining)
+    if display_expiry is None:
+        return None, False
+    previous_expiry = _snapshot_expiry(previous)
+    if previous_expiry is not None and previous_expiry > observed_at:
+        return previous_expiry, True
+    return display_expiry, True
+
+
+def _record_with_grant_fields(
+    record: DiscoveredRecord,
+    *,
+    access: ChampioncrossAccessObservation,
+    previous: DiscoverySourceSnapshot | None,
+) -> DiscoveredRecord:
+    checked_at = record.source.access_checked_at
+    if not isinstance(checked_at, datetime) or checked_at.tzinfo is None:
+        return record
+    expiry, observed = _grant_fields(
+        access, previous=previous, observed_at=checked_at.astimezone(UTC)
+    )
+    return replace(
+        record,
+        source=replace(
+            record.source,
+            access_granted_until=expiry,
+            access_granted_until_observed=observed,
+        ),
+    )
+
+
+def _snapshot_expiry(
+    snapshot: DiscoverySourceSnapshot | None,
+) -> datetime | None:
+    if snapshot is None:
+        return None
+    value = snapshot.access_granted_until
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(
+                value[:-1] + "+00:00" if value.endswith("Z") else value
+            )
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
 
 
 def _apply_discovery_scope(
@@ -992,6 +1460,32 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
     supports_exclusion_only_scope = True
     supports_exclusion_replay = True
     allow_inferred_display_positions = False
+
+    def __init__(self) -> None:
+        self._source_snapshots: dict[str, DiscoverySourceSnapshot] = {}
+        self._last_access_observations: dict[str, ChampioncrossAccessObservation] = {}
+        self._prepared_access_observations: dict[str, ChampioncrossAccessObservation] = {}
+
+    def configure_source_snapshots(
+        self,
+        target: WatchlistTarget,
+        snapshots: tuple[DiscoverySourceSnapshot, ...],
+    ) -> None:
+        work_id = parse_championcross_work_url(target.url)
+        if target.site != "championcross" or work_id is None:
+            raise DiscoveryIncompleteError("Championcross source snapshots require a canonical Work")
+        parsed: dict[str, DiscoverySourceSnapshot] = {}
+        for snapshot in snapshots:
+            match = re.fullmatch(r"([0-9a-f]{13}):([0-9a-f]{13})", snapshot.external_id)
+            if (
+                match is None
+                or match.group(1) != work_id
+                or snapshot.discovery_key != target.key
+                or snapshot.external_id in parsed
+            ):
+                raise DiscoveryIncompleteError("Championcross run-start source snapshots are ambiguous")
+            parsed[snapshot.external_id] = snapshot
+        self._source_snapshots = parsed
 
     def resolve_registration_url(self, url: str) -> UrlResolution:
         work_id = parse_championcross_work_url(url)
@@ -1161,6 +1655,8 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
 
     async def preview_complete_listing(self, page: Page, target: WatchlistTarget) -> ListingPreview:
         self._prepared_listing_replay = None
+        self._prepared_access_observations = {}
+        self._source_snapshots = {}
         preview, _records = await self._read_preview_records(page, target)
         return preview
 
@@ -1168,10 +1664,13 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
         self, page: Page, target: WatchlistTarget
     ) -> ListingPreview:
         self._prepared_listing_replay = None
+        self._prepared_access_observations = {}
+        self._source_snapshots = {}
         preview, records = await self._read_preview_records(page, target)
         self._prepared_listing_replay = PreparedListingReplay.create(
             page, target, preview, records
         )
+        self._prepared_access_observations = dict(self._last_access_observations)
         return preview
 
     async def _read_preview_records(
@@ -1198,8 +1697,12 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
         assert work_id is not None
         observed_at = datetime.now(UTC)
         work_title, rows = await self._read_listing(page, work_id)
+        self._last_access_observations = {
+            f"{work_id}:{row.episode_id}": row.access for row in rows
+        }
         return _records_from_rows(
-            rows_oldest_first=rows, work_id=work_id, work_title=work_title, observed_at=observed_at
+            rows_oldest_first=rows, work_id=work_id, work_title=work_title,
+            observed_at=observed_at, previous_sources=self._source_snapshots,
         )
 
     async def find_episode(
@@ -1253,48 +1756,59 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
                 await page.wait_for_timeout(RANGE_PACING_MS)
                 await _guard_checkpoint(guard, page)
                 request_guard.raise_if_failed()
-                await _navigate_document(page, request_guard, episode_range.url)
-                await _guard_checkpoint(guard, page)
-                await _wait_for_listing(page, guard)
+                native_observer = _ChampioncrossNativeListingObserver(
+                    page, work_id=work_id, document_url=episode_range.url
+                )
+                try:
+                    await _navigate_document(page, request_guard, episode_range.url)
+                    await _guard_checkpoint(guard, page)
+                    await _wait_for_listing(page, guard)
 
-                async def read_snapshot(episode_range=episode_range):
-                    canonical = await _read_canonical(page, episode_range.url)
-                    title = await _read_work_title(page)
-                    entries = await _read_range_entries(page)
-                    validate_page_range_map(
-                        entries, work_id=work_id, ranges=ranges, selected=episode_range
-                    )
-                    page_rows, raw_rows = await _read_range_rows(
-                        page,
-                        first_position=episode_range.start_position,
-                    )
-                    return (canonical, title, entries, raw_rows, page_rows), page_rows
-
-                first_snapshot, page_rows = await read_snapshot()
-                await page.wait_for_timeout(STABILITY_INTERVAL_MS)
-                second_snapshot, _repeated_rows = await read_snapshot()
-                if second_snapshot != first_snapshot or first_snapshot[1] != work_title:
-                    raise DiscoveryIncompleteError(
-                        "Championcross public range changed while reading"
-                    )
-                expected_count = episode_range.end_position - episode_range.start_position + 1
-                if len(page_rows) != expected_count:
-                    raise DiscoveryIncompleteError(
-                        "Championcross row count disagrees with its declared range"
-                    )
-                for row in page_rows:
-                    if row.episode_id in seen_ids:
-                        raise DiscoveryIncompleteError(
-                            "Championcross ranges overlap or repeat episode IDs"
+                    async def read_snapshot(episode_range=episode_range):
+                        canonical = await _read_canonical(page, episode_range.url)
+                        title = await _read_work_title(page)
+                        entries = await _read_range_entries(page)
+                        validate_page_range_map(
+                            entries, work_id=work_id, ranges=ranges, selected=episode_range
                         )
-                    seen_ids.add(row.episode_id)
-                rows_oldest_first.extend(page_rows)
-                await _guard_checkpoint(guard, page)
-                request_guard.raise_if_failed()
-                if episode_id is not None:
+                        page_rows, raw_rows = await _read_range_rows(
+                            page,
+                            first_position=episode_range.start_position,
+                        )
+                        return (canonical, title, entries, raw_rows, page_rows), page_rows
+
+                    first_snapshot, page_rows = await read_snapshot()
+                    await page.wait_for_timeout(STABILITY_INTERVAL_MS)
+                    second_snapshot, _repeated_rows = await read_snapshot()
+                    if second_snapshot != first_snapshot or first_snapshot[1] != work_title:
+                        raise DiscoveryIncompleteError(
+                            "Championcross public range changed while reading"
+                        )
+                    expected_count = episode_range.end_position - episode_range.start_position + 1
+                    if len(page_rows) != expected_count:
+                        raise DiscoveryIncompleteError(
+                            "Championcross row count disagrees with its declared range"
+                        )
+                    grants = await native_observer.grants_for_rows(page_rows)
+                    page_rows = [
+                        replace(row, access=replace(row.access, native_grant=grants[row.episode_id]))
+                        for row in page_rows
+                    ]
                     for row in page_rows:
-                        if row.episode_id == episode_id:
-                            return work_title, [row]
+                        if row.episode_id in seen_ids:
+                            raise DiscoveryIncompleteError(
+                                "Championcross ranges overlap or repeat episode IDs"
+                            )
+                        seen_ids.add(row.episode_id)
+                    rows_oldest_first.extend(page_rows)
+                    await _guard_checkpoint(guard, page)
+                    request_guard.raise_if_failed()
+                    if episode_id is not None:
+                        for row in page_rows:
+                            if row.episode_id == episode_id:
+                                return work_title, [row]
+                finally:
+                    await native_observer.close()
             if episode_id is not None:
                 raise DiscoveryIncompleteError("Championcross episode is absent from the Work listing")
             if len(rows_oldest_first) != ranges[-1].end_position:
@@ -1327,9 +1841,17 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
         self.reset_complete_listing_inventory()
         replay = take_exclusion_replay(self, page, target, mode)
         if replay is not None:
+            access_observations = self._prepared_access_observations
+            self._prepared_access_observations = {}
             for record in replay:
-                yield record
+                access = access_observations.get(record.source.external_id)
+                previous = self._source_snapshots.get(record.source.external_id)
+                yield (
+                    _record_with_grant_fields(record, access=access, previous=previous)
+                    if access is not None else record
+                )
             return
+        self._prepared_access_observations = {}
         all_records = await self._read_all_records(page, target)
         work_id = parse_championcross_work_url(target.url)
         if work_id is None:

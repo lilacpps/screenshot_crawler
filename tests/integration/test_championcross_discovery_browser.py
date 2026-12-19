@@ -1,14 +1,24 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 
+from screenshot_crawler.catalog import (
+    CatalogService,
+    ItemInput,
+    SourceInput,
+    SourceTargetInput,
+    WorkInput,
+)
+from screenshot_crawler.discovery.models import DiscoverySourceSnapshot
+from screenshot_crawler.discovery.registry import DiscoveryAdapterRegistry
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.site_adapters.championcross import ChampioncrossDiscoveryAdapter
 from screenshot_crawler.site_adapters.championcross import discovery as championcross_discovery
 from screenshot_crawler.watchlist import DiscoveryScope, WatchlistTarget
+from tests.helpers.acquisition_scope import synthetic_discovery_service
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -101,6 +111,7 @@ def _document(
     delayed_user_hydration: bool = False,
     challenge_marker: bool = False,
     rental_countdown: str | None = None,
+    native_enabled: bool = False,
 ) -> str:
     if path == f"/series/{WORK_ID}":
         positions = [TOTAL]
@@ -156,13 +167,18 @@ def _document(
         if post_missions_main
         else ""
     )
+    native = """<script>
+      fetch('/api/auth/session').catch(()=>{});
+      const range=location.pathname.endsWith('/2') ? [31,32] : [1,30];
+      fetch(`/api/series/access?seriesHash=e1aa05ff39ede&episodeFrom=${range[0]}&episodeTo=${range[1]}`).catch(()=>{});
+    </script>""" if native_enabled else ""
     return f'''<!doctype html><html><head><link rel="canonical" href="{BASE}{path}"></head><body>
       <h1 class="series-h-title">Synthetic Fixture Work</h1>
       <div class="series-eplist-wrap"><div class="series-eplist-main">
         <div class="series-eplist"{public_style}><div class="series-eplist-default mode-last">{rows}</div></div>
         {user_root}
         <div class="series-sort">{_range_links(selected_page=selected_page)}</div>
-      </div></div>{challenge}{telemetry}{main_post}{hydration if authenticated and (delayed_user_hydration or not loading_user_rows) else ""}</body></html>'''
+      </div></div>{challenge}{telemetry}{main_post}{native}{hydration if authenticated and (delayed_user_hydration or not loading_user_rows) else ""}</body></html>'''
 
 
 async def _install_routes(
@@ -181,6 +197,7 @@ async def _install_routes(
     status_code: int = 200,
     challenge_marker: bool = False,
     rental_countdown: str | None = None,
+    native_states: dict[int, dict[str, object]] | None = None,
 ) -> list[str]:
     requested: list[str] = []
 
@@ -214,9 +231,32 @@ async def _install_routes(
                 delayed_user_hydration=delayed_user_hydration,
                 challenge_marker=challenge_marker,
                 rental_countdown=rental_countdown,
+                native_enabled=native_states is not None,
             ),
         )
 
+    if native_states is not None:
+        async def native_api(route):
+            from urllib.parse import parse_qs, urlsplit
+
+            parsed = urlsplit(route.request.url)
+            if parsed.path == "/api/auth/session":
+                await route.fulfill(status=200, json={"user": 123})
+                return
+            if parsed.path != "/api/series/access":
+                await route.abort()
+                return
+            query = parse_qs(parsed.query)
+            first = int(query["episodeFrom"][0])
+            last = int(query["episodeTo"][0])
+            rows = []
+            for position in range(first, last + 1):
+                state = native_states.get(position)
+                if state is not None:
+                    rows.append({"episodeId": _episode_id(position), **state})
+            await route.fulfill(status=200, json={"data": rows})
+
+        await page.route(f"{BASE}/api/**", native_api)
     await page.route(f"{BASE}/series/**", fulfill)
     return requested
 
@@ -272,9 +312,97 @@ async def test_discovery_buffers_ranges_and_preserves_global_positions(
     ]
     assert records[-1].source.external_id == f"{WORK_ID}:{_episode_id(1)}"
     quota = records[-3].source
-    assert quota.access_granted_until_observed
+    assert quota.access_granted_until_observed is (grant_offset is not None)
     assert quota.access_granted_until == (quota.access_checked_at + grant_offset if grant_offset else None)
     assert adapter.complete_listing_inventory is not None
+
+
+async def test_discovery_joins_exact_natural_native_grant_and_explicit_negative(
+    browser_page, monkeypatch
+) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(
+        browser_page,
+        native_states={
+            3: {"accessType": "waitAndFree", "hasAccess": True, "timeRemainingInSeconds": 3600},
+            4: {"accessType": "paidContent", "hasAccess": False},
+            5: {"accessType": "trial", "hasAccess": True},
+        },
+    )
+    await _use_fixture_transport(monkeypatch)
+    records = [
+        record async for record in ChampioncrossDiscoveryAdapter().iter_records(
+            browser_page, _target(), "full"
+        )
+    ]
+    by_position = {record.source.global_display_position: record.source for record in records}
+
+    positive = by_position[3]
+    assert positive.access_mode == "quota"
+    assert positive.access_granted_until_observed
+    assert positive.access_granted_until is not None
+    assert timedelta(seconds=3_500) < positive.access_granted_until - positive.access_checked_at
+    negative = by_position[4]
+    assert negative.access_mode == "paid"
+    assert negative.access_granted_until_observed
+    assert negative.access_granted_until is None
+    trial = by_position[5]
+    assert trial.access_mode == "free"
+    assert not trial.access_granted_until_observed
+
+
+async def test_discovery_service_full_and_incremental_persist_native_expiry_updates(
+    browser_page, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    native_states: dict[int, dict[str, object]] = {
+        3: {
+            "accessType": "purchased",
+            "hasAccess": True,
+            "timeRemainingInSeconds": 200_000,
+        }
+    }
+    await _install_routes(browser_page, native_states=native_states)
+    await _use_fixture_transport(monkeypatch)
+    target = _target()
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    work = catalog.create_work(WorkInput(work_key=target.work_key, title=target.label))
+    old_expiry = datetime.now().astimezone() + timedelta(days=10)
+    episode_url = f"{BASE}/episodes/{_episode_id(3)}"
+    catalog.create_discovered_item_source_target(
+        work_id=work.id,
+        item_input=ItemInput(kind="episode", order_key="3", order_label="Episode 3"),
+        source_input=SourceInput(
+            site=target.site,
+            external_id=f"{WORK_ID}:{_episode_id(3)}",
+            discovery_key=target.key,
+            access_mode="quota",
+            access_granted_until=old_expiry,
+        ),
+        web_target_input=SourceTargetInput(backend="web", locator=episode_url),
+    )
+    registry = DiscoveryAdapterRegistry()
+    registry.register("championcross", ChampioncrossDiscoveryAdapter)
+    service = synthetic_discovery_service(catalog, registry)
+
+    full = await service.discover(browser_page, target, "full")
+    source = catalog.find_source(target.site, f"{WORK_ID}:{_episode_id(3)}")
+    assert full.complete is True
+    assert source is not None and source.access_granted_until is not None
+    shortened_expiry = datetime.fromisoformat(source.access_granted_until)
+    assert datetime.now().astimezone() < shortened_expiry < old_expiry
+
+    native_states.clear()
+    incremental = await service.discover(browser_page, target, "incremental")
+    source = catalog.find_source(target.site, f"{WORK_ID}:{_episode_id(3)}")
+    assert incremental.error is None
+    assert source is not None and source.access_granted_until == shortened_expiry.isoformat()
+
+    native_states[3] = {"accessType": "paidContent", "hasAccess": False}
+    cleared = await service.discover(browser_page, target, "full")
+    source = catalog.find_source(target.site, f"{WORK_ID}:{_episode_id(3)}")
+    assert cleared.complete is True
+    assert source is not None and source.access_granted_until is None
 
 
 async def test_incomplete_range_yields_no_records(browser_page, monkeypatch) -> None:
@@ -482,3 +610,60 @@ async def test_exclusion_preview_replays_the_same_complete_records(browser_page,
     assert len(records) == TOTAL - 1
     assert excluded not in {record.source.external_id for record in records}
     assert adapter.complete_listing_inventory is not None
+
+
+async def test_exclusion_replay_merges_late_snapshot_without_extending_display_grant(
+    browser_page, monkeypatch
+) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(browser_page, rental_countdown="2日+23時間")
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    excluded = f"{WORK_ID}:{_episode_id(1)}"
+    target = _target(scope=DiscoveryScope(excluded_external_ids=(excluded,)))
+    await adapter.prepare_exclusion_preview(browser_page, target)
+    display_access = adapter._prepared_access_observations[f"{WORK_ID}:{_episode_id(3)}"]
+    assert display_access.rental_marker_present, display_access
+    assert display_access.rental_remaining == timedelta(days=2, hours=23), display_access
+    old_expiry = datetime.now().astimezone() + timedelta(days=10)
+    snapshot = DiscoverySourceSnapshot(
+        external_id=f"{WORK_ID}:{_episode_id(3)}",
+        discovery_key=target.key,
+        access_mode="quota",
+        available=True,
+        access_granted_until=old_expiry,
+    )
+    adapter.configure_source_snapshots(target, (snapshot,))
+
+    replayed = [record async for record in adapter.iter_records(browser_page, target, "incremental")]
+    source = next(record.source for record in replayed if record.source.external_id == snapshot.external_id)
+    assert source.access_granted_until_observed
+    assert source.access_granted_until == old_expiry
+
+
+async def test_exclusion_replay_applies_explicit_native_negative_after_snapshot_binding(
+    browser_page, monkeypatch
+) -> None:
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    await _install_routes(
+        browser_page,
+        native_states={3: {"accessType": "waitAndFree", "hasAccess": False}},
+    )
+    await _use_fixture_transport(monkeypatch)
+    adapter = ChampioncrossDiscoveryAdapter()
+    excluded = f"{WORK_ID}:{_episode_id(1)}"
+    target = _target(scope=DiscoveryScope(excluded_external_ids=(excluded,)))
+    await adapter.prepare_exclusion_preview(browser_page, target)
+    snapshot = DiscoverySourceSnapshot(
+        external_id=f"{WORK_ID}:{_episode_id(3)}",
+        discovery_key=target.key,
+        access_mode="quota",
+        available=True,
+        access_granted_until=datetime.now().astimezone() + timedelta(days=10),
+    )
+    adapter.configure_source_snapshots(target, (snapshot,))
+
+    replayed = [record async for record in adapter.iter_records(browser_page, target, "full")]
+    source = next(record.source for record in replayed if record.source.external_id == snapshot.external_id)
+    assert source.access_granted_until_observed
+    assert source.access_granted_until is None

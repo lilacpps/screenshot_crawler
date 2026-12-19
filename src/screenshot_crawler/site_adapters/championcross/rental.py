@@ -10,7 +10,7 @@ _COUNTDOWN = re.compile(r"(?:(?:([1-9][0-9]?)日\+)?([0-9]{1,2})時間|([0-9]{1,
 # Used by both the Work listing and the current episode preview. The caller
 # must separately prove the row is in the visible, identity-matched user list.
 RENTAL_COUNTDOWN_JS = r"""const rentalCountdown = row => {
-  if (!row?.classList.contains('mode-read')) return null;
+  if (!row) return null;
   const wrappers = [...row.querySelectorAll('.series-eplist-item-access')];
   const wrapper = wrappers.length === 1 ? wrappers[0] : null;
   const content = wrapper?.children.length === 1 ? wrapper.firstElementChild : null;

@@ -25,21 +25,295 @@
 
 When the public row has the exact waiting/instant-ticket icon pair, the
 matching visible authenticated row may confirm an active rental through
-`mode-read` and `eliRentStat` with the `レンタル中` and `閲覧期限` lines and
-a finite positive countdown. Discovery retains `access_mode=quota` and
-stores a conservative `access_granted_until` at scan start plus the displayed
-duration minus one hour. Durations of at most one hour supply no Batch grant.
-Known free, quota and paid observations replace or clear the previous bound.
-This applies to both Full and Incremental Discovery.
+one exact `eliRentStat` marker with the observed active-rental label and a
+finite positive countdown. `mode-read` is a read-history marker and is not
+required. Discovery retains the independently classified `access_mode`; a
+display countdown supplies a conservative `access_granted_until` only when no
+native timer or future saved grant exists. Durations of at most one hour
+supply no direct grant. Public free, quota and paid labels alone do not replace
+or clear the previous bound. Full and Incremental Discovery use exact native
+timer evidence and the explicit negative tuple documented below.
 
-Batch schedules an available quota source with a future bound as `direct`
-without recording new quota use. The exact episode reader must show the
-matching active rental on its settled authenticated current row, or, when
-both previews omit the target, retain its bound Work and episode identity,
-settled authenticated listing, ungated Viewer and future Catalog grant.
-The adapter rechecks access before capture and END. Manual crawl can use a
-matching current rental row or the bounded Work lookup for an omitted rental.
-Automatic rental and Grant-only remain unsupported.
+Batch schedules an available quota or paid source with an active future grant
+as `direct` without recording new ticket use. The exact episode reader must
+show a supported current access marker and fresh same-target native rental
+proof; `mode-read` is not required. Native target proof requires both the exact
+episode and Work-series rows. The adapter rechecks access before capture and
+END. If either native target row or exact current access marker is absent, the
+reader stops as unknown.
+Automatic paid/coin rental or purchase remains unsupported. Work and Premium
+Ticket use is described separately below.
+
+## Championcross Work Ticket Batch access (2026-12-18)
+
+Championcross supports the existing `work_ticket` resource for one selected
+Catalog episode per Work. The planner keeps the existing Catalog ordering and
+offers quota candidates through the ordinary Batch path; Work selection does
+not navigate to a series or inspect sibling episodes. A local confirmed
+Work Ticket use creates the existing Work-scoped cooldown state, with a
+23-hour minimum, and the fresh native expiry is stored on the selected Source.
+An active grant remains a direct candidate. A local cooldown skip occurs
+before a browser Page is created.
+
+The episode adapter requires positive authentication and exact Catalog,
+canonical, episode-native, Work-header, and `seriesHash` identity. Before an
+action it requires native `waitAndFree` state with no access, bonus disabled
+false, a unique visible enabled uncovered `wfRead` control, and the exact
+site-observed action gate. The observed missing recovery field is accepted only
+with this matching client/UI evidence; explicit null, malformed, positive
+recovery, stale, or conflicting state stops before action. One scoped POST
+containing only the target `articleIds` is permitted after the UI click. The
+adapter does not retry or switch resource after dispatch.
+The served no-recovery Work component sends the compact JSON body as a string
+without setting a Content-Type header. A local synthetic Chromium request
+emitted `text/plain;charset=UTF-8`; the site-local Work/Premium checkout guards
+and Premium observer accept that exact normalized default while retaining prior
+`application/json` support. Bare plain, other charsets, extra plain parameters,
+and other media types remain blocked. No shared transport behavior changed.
+
+Consumption is committed only after the exact checkout response and fresh
+same-account episode and `seriesHash`-bound series access report the target
+grant with a positive bounded native countdown. The source expiry uses the
+native remaining time from request start minus a one-second safety bound.
+Batch persists confirmed consumption before waiting for the Viewer or
+capturing. A later Viewer/capture failure retains that grant and leaves the
+Item pending. Any post-dispatch missing/contradictory proof, observer overflow,
+account change, or non-200 other than 403/429 is an unconfirmed fatal outcome,
+not an expected resource-unavailable skip. HTTP 403/429 remain fatal access
+stops, and no possible debit is recorded as consumption without complete grant
+proof. An unresolved dispatch is not replayed. Normal Batch continues on the
+same Page through END and packaging. Grant-only confirms consumption without
+capturing pages, creating an Artifact, or completing the Item.
+
+The served Work success callback reloads the current episode document. The
+site-local guard permits one exact canonical same-episode main-frame GET only
+after HTTP 200 from the exact Work checkout Request. It consumes the permit
+before transport, rejects query/fragment/off-target/repeated navigation and
+redirects, clamps it to the bounded reconciliation deadline, and revokes it on
+all entry exits. For this reload only, native confirmation requires positive
+same-account authentication plus exact target episode and pinned-series
+requests that all started after reload. Current-grant checks apply the same
+three-request generation boundary. Old authentication or native rows cannot
+prove the refreshed document; missing or pre-reload observations wait only
+within the existing deadline, while wrong, negative, or malformed fresh
+evidence leaves the attempt unconfirmed. The checkout-triggered reload guard
+has synthetic Browser coverage. During C3 preparation, a separate read-only
+same-page reload on the already-granted C1/C2 target (Work `17c3325950e64`,
+episode `09c21ae455176`) returned HTTP 200, followed by fresh HTTP 200 auth,
+exact episode, and same-Work series reads from the live Viewer client. This
+confirms ordinary client refresh behavior, not a checkout-triggered guard pass.
+
+Historical Stage B1 remains an unresolved checkout request without a response
+and is not replayed. The separate C1 Work checkout returned HTTP 200 but its
+Batch stopped at `unexpected_navigation` before same-run native proof, so C1
+consumption remains unconfirmed. A later C2 read showed a positive finite Work
+grant, production Discovery persisted its expiry, and a separate direct/no-
+resource C2 run reached actual Runner END with 16 pages and a ZIP Artifact.
+Those later observations do not retroactively confirm C1 Batch consumption.
+The exact Work-root charge-status label remains unverified; C0 observed the
+availability marker only on the episode page. Stage B1's exception-path
+snapshot is diagnostics-only and did not reach END, ZIP, or Artifact.
+
+A separate C3 normal Work attempt on Source/Item 201, Work `113178d170944`,
+episode `6759fc2ecbd44`, received HTTP 200 for the exact checkout and the
+same-target reload. Fresh auth, episode, and pinned `6..6` reads proved a
+positive finite `waitAndFree` grant, which was persisted with the Work resource
+state. The Runner then stopped on `off_target_episode_api`; Item 201 remained
+pending with no END, ZIP, or Artifact. The confirmed use is retained and never
+replayed. A later exact-target read-only check confirmed the current finite
+grant and no entry controls. A separate read-only request trace found a
+same-target `/api/episodes/<target>/like` GET with query; it was aborted before
+dispatch and was not marked as prefetch. The failing Batch retained only the
+broad guard reason, so this later request shape is consistent with but does
+not prove the trigger. Work and Premium guards silently abort exactly that
+same-target auxiliary GET when exactly one ticket resource is configured,
+without using its response as proof; all other episode suffix/query and
+wrong-target requests remain fail-closed. The live request shape was directly
+observed only on the Work Viewer; Premium handling is synthetic. A corrected
+zero-resource existing-grant Work entry reached the Viewer with fresh native
+proof; the production guard aborted the observed same-target `/like` GET
+without a violation or new resource operation.
+
+Using that saved C3 grant, a separate C4 direct/no-resource Batch reached actual
+Runner END with 23 pages. Item 201 completed and Run 2 produced one ZIP
+Artifact of 10,264,444 bytes. No checkout or resource consumption occurred;
+the Work resource state stayed unchanged. The Source expiry advanced by only
+0.186209 seconds through the native callback. Independent audit passed for all
+23 decoded WebP/VP8L pages, manifest/progress slot coverage, actual END, ZIP
+CRC/order/member hashes, Catalog Run/Artifact/Item state, and first/middle/last
+visual samples. Report: `.tmp/championcross-tickets/tester/p4/c4-independent-artifact-audit.md`.
+C4 capture, output, and audit snapshots are isolated under
+`.tmp/championcross-tickets/p4-stage-c4/`; C3 receipt and failed-run evidence
+are under `.tmp/championcross-tickets/p4-stage-c3/`.
+
+## Championcross Premium Ticket Batch access (2026-12-18)
+
+Championcross also supports the account-wide `premium_ticket` resource. Normal
+Batch and grant-only `all` use explicit `work_ticket` then `premium_ticket`
+passes. Only Premium opts into per-Work stock resolution; Work Ticket selection
+stays on its existing Catalog cooldown and exact episode entry path. Premium
+candidates retain their original Catalog order and are clipped to the fresh
+account stock count N. The resolver checks only the first Catalog candidate for
+that Work. A proven Work-ready state skips Premium for that Work; zero stock
+stops the Premium pass before an entry Page, and unknown state fails closed.
+
+The bounded resolver visits the official home, may use the optional daily free
+gacha only when fresh authenticated state says `canRollGacha=true` and
+`gachaTimes=0`, then reads fresh stock before selecting the first N candidates.
+The gacha action is one bodyless UI dispatch per BrowserContext run, including
+when its outcome is uncertain. A client retry after HTTP 429 is blocked. The
+resolver waits five seconds before refreshing stock. Optional UI failure can
+recover through read-only home/auth/stock checks; an auth contradiction is fatal.
+Unknown dialogs are not dismissed. Resolver preparation does not visit Work
+listings or search sibling episodes.
+
+For an exact Catalog target, the adapter requires fresh same-account stock and
+native target access, opens the selected `ifRead` control once, and confirms
+only the unique matching dialog showing one ticket and the observed 15-day
+term. The single permitted checkout body is
+`{"articleIds":[<target episode id>],"amount":0,"ticketCount":1}`. A
+confirmed Premium use requires HTTP 200, unchanged authenticated account,
+stock reduced by one, unchanged paid coins, and fresh same-target native
+`purchased` access with a positive expiry no longer than 15 days. Premium expiry
+uses that native timer without the Work Ticket cap or a Work cooldown update.
+The Batch layer persists confirmed consumption before Viewer readiness and
+capture. Normal Batch continues on the same Page through END and packaging;
+grant-only records the grant, returns at END with no pages or Artifact, and
+leaves the Item pending. Any uncertain post-dispatch outcome is fatal and is
+never replayed.
+
+These Premium paths have synthetic Browser/Batch coverage. Live verification is
+also complete for one normal Premium flow: E3D confirmed the receipt, finite
+15-day native grant (stock 14→13; coins unchanged), and same-run Runner END25,
+ZIP, Catalog Run 7 / Artifact 3, with independent audit B0 and a successful
+zero-resource revisit. Earlier E3C separately produced a site-observed debit
+(stock 15→14) and purchased grant, but its automatic receipt and same-run capture
+remain unknown; its run is immutable and was not replayed. No live gacha spin was
+performed.
+
+### P5 E2B lifecycle update (2026-12-19)
+
+Work and Premium have different served completion behavior. Work arms a
+one-shot waiter for its exact canonical same-target document reload and requires
+the bound HTTP 200 document plus fresh post-reload native proof before capture.
+Premium completes in the same document. After the exact checkout request gets
+HTTP 200, it performs one bounded auth, stock, target-episode, and exact pinned
+series read set inside the original entry deadline. Receipt requires same
+account, stock decreased by one, unchanged coins, and fresh finite purchased
+proof. Completed contradictions from the checkout epoch stay terminal, and all
+valid pending auth/stock/episode reads block receipt even if a newer good row
+has completed. A shorter positive postcheckout episode timer caps expiry. Once
+the receipt is committed, later Viewer failure retains it; capture still needs
+the same-document current-access proof. Current-grant waits do not issue network
+refreshes. A same-target `/like` GET is aborted before dispatch only when
+exactly one ticket resource is configured, and never supplies access proof.
+
+Live status remains separate from these synthetic gates. P5 E1's Work receipt
+was confirmed and persisted, but its Batch stopped before capture and is never
+replayed. Work2 E4 received checkout/reload HTTP 200 but its automatic receipt
+remains unknown; a later read-only positive native grant was used by a separate
+zero-resource direct Run 2 that completed Item 72 with END20 and audited
+END/ZIP/Catalog. That later Run does not confirm E4 or same-run
+consumption-to-END. Premium E0 verified stock 15 and a unique `1枚`/`15日間`
+modal without confirmation. E3C later had one site-observed Premium debit
+(stock 15→14, coins unchanged) and a fresh finite purchased grant on a separate
+read-only reconciliation. E3C's automatic receipt/Catalog callback and
+same-run END/ZIP remain unconfirmed; no gacha spin has occurred.
+The prior E2B snapshot passed 258 tests with 0 skips across the Championcross
+adapter/policy unit tests, full Viewer browser file, Premium Browser/resolver
+selection, and all five Premium Batch cases. A later Premium E3 attempt stopped
+before confirmation with checkout/debit 0. A bounded read-only comparison
+isolated a valid recovery countdown decrement (`50,253` to `50,250`) as the
+only changed episode field. The narrow comparison correction passed 20
+focused and 148 affected tests with 0 skips, and independent review approved
+the delta. A separate E3B attempt also stopped before confirmation: checkout
+and debit were zero, stock remained 15, and saved DOM showed `rentConf` under
+`.dialog-content-wrap > .dialog-content > .dialog-btns`, not as a direct dialog
+child as the prior selector expected. The exact-chain source/fixture correction
+passed Ruff, compilation, 9 focused tests, and the 151-case affected Premium
+selection with 0 skips; independent review approved it. E3C passed an unpaid
+production preflight and sent one exact checkout POST that returned HTTP 200.
+The Premium path is same-document and did not request a document reload. The
+initial Batch did not complete automatic receipt proof or write a Source
+callback. A later separate read-only reconciliation observed stock 15→14,
+unchanged coins, and a fresh finite purchased grant on the exact target episode
+and pinned series row. This confirms one site-observed Premium debit/grant, but
+not the missing automatic receipt or Catalog completion. E3C produced no
+END/ZIP/Artifact in its own run and is never replayed. The current adapter
+performs one bounded same-document auth/stock/episode/pinned-series read set
+after checkout HTTP 200, preserves completed contradictions and valid pending
+reads, and keeps all proof inside the original deadline. The affected unit and
+browser selections have 307 unique passes and 0 skips; one test-double setup
+failure and one Windows path-length failure passed isolated reruns on the same
+source. See the ticket [PROGRESS](../runbooks/championcross-tickets/PROGRESS.md)
+for commands, output, and final review status.
+
+E3D completed one exact Premium checkout for Source/Item 199 / episode
+`298f6ae5ce349`: receipt confirmed, stock 14→13, coins unchanged, same-document
+Runner END25, ZIP and Catalog Run 7 / Artifact 3 completed Item 199. Independent
+audit B0 verifies same-run slots 1–25, image/hash/progress data, ZIP integrity,
+and visual samples; a separate zero-resource revisit also passed. Work3 used
+one exact Work Ticket for Source/Item 49 / episode `6cfec75258a9d` / Work
+`534bba8740256`, then reached receipt, END15, ZIP and Catalog Run 1 / Artifact 1
+in that same execution. Independent audit B0 and a fresh zero-resource revisit
+passed. Both requested same-run resource flows are verified. The two successful
+same-run verifications used Work 1 and Premium 1; total site-observed Premium
+debits were 2 including E3C, whose automatic receipt remains unknown. Gacha and
+coin spend were 0; historical Work attempts remain separately ledgered. The first Run 6 slot audit
+failure was retracted: body count 23 is cardinality, and prior same-episode DOM
+maps physical slots 0=top PR, 1=blank and body slots 2–24; corrected audit B0
+passes, with no claim that the prior DOM was Run 6 DOM. Details and retained
+failure history are in the ticket [PROGRESS](../runbooks/championcross-tickets/PROGRESS.md).
+
+Full and Incremental Discovery also reconcile Championcross's authenticated
+episode/Work native rental state into the existing Source grant expiry. A fresh
+same-account, exact-query, unique-target `waitAndFree` or `purchased` row with a
+positive bounded timer uses request start plus remaining seconds minus one.
+Work is bounded to 72 hours and Premium to 15 days. A fresh native timer can
+replace an older deadline to represent a verified renewal. Identity-matched
+display rental countdowns are weaker and only establish a conservative expiry
+when neither a fresh native timer nor a future saved expiry exists; display
+evidence never extends or shortens a saved future grant. Incomplete, duplicate,
+unknown or conflicting evidence preserves the existing grant. Clear is limited
+to an authenticated exact query and unique target row with
+`hasAccess=false`, `accessType` `waitAndFree` or `paidContent`, and a missing or
+exact-zero timer. `purchased` is not ownership and does not rewrite the public
+access mode.
+
+An active finite grant can make an independently classified public `quota` or
+`paid` Source eligible for direct access after exact same-target native and
+Viewer proof; unrented `paid` and `unknown` remain ineligible. The unread rental
+Viewer may use the exact paid-price wrapper and does not require historical
+`mode-read`. Existing grants require no new ticket use in normal Batch; a
+grant-only target is an expected already-granted skip with no consumption,
+Artifact, or Item completion. Only exact same-document ordinary, campaign, or
+member-campaign free proof sets `refresh_discovery=True`; a rental is not a
+public-free refresh signal. Native positive updates and explicit clears occur
+through Discovery, not direct Catalog writes or a change to the shared
+consumption callback. That callback remains monotonic for initial grants and
+extensions; it does not persist shortening or clear. During a current Page,
+the effective deadline is the minimum of the saved Source bound, fresh native
+bound and current exact proof. The native/current proof still blocks at the
+earlier deadline, and the next Discovery refresh persists a shorter bound or
+explicit clear.
+
+The synthetic direct-rental fixtures include both exact episode and Work-series
+native rows. They do not establish that every omitted-preview live target is
+present in both responses. No live P3 ticket, gacha, capture, or save action
+was performed.
+
+For the first Catalog quota target in Work `17c3325950e64`, the natural
+same-Work windows omitted the target. A bounded exact-number `10..10` response
+returned that target as its sole row; this is empirical point-response evidence
+for that target only, not proof of the UI's automatic range formula. The
+corrective implementation keeps exact target/query binding, treats pending or
+conflicting observations as unknown, and caps current access at a newer shorter
+same-type timer. The R3 point-mapping preflight was a bounded observation for
+Work `17c3325950e64` / episode `09c21ae455176`; it did not establish the UI's
+automatic range formula or strict-probe header identity. Later, C3 independently
+verified fresh target-bound native proof for Work `113178d170944` / episode
+`6759fc2ecbd44`, and C4 reused that saved grant for a direct capture. These
+later observations do not generalize range mapping to other Works.
 
 ## Championcross campaign free episodes (2026-12-02)
 

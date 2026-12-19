@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import re
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
@@ -16,21 +17,34 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from screenshot_crawler.core.capture import CaptureResult, capture_png_bytes
 from screenshot_crawler.core.errors import (
+    AccessConsumptionUnconfirmedError,
     AccessResourceUnavailableError,
+    AccessStopError,
     UnknownPageStateError,
     UnsupportedAccessStrategyError,
 )
 from screenshot_crawler.core.models import ContentContext, ContentIdentity
 from screenshot_crawler.core.state import PageState
-from screenshot_crawler.site_adapters.base import SiteAdapter
+from screenshot_crawler.site_adapters.base import (
+    AccessAttemptObservation,
+    AccessConsumption,
+    ConfirmedAccessGrant,
+    SiteAdapter,
+)
 from screenshot_crawler.site_adapters.championcross.access import (
     ACCESS_WAIT_MS,
     LISTING_LOOKUP_TIMEOUT_MS,
+    TICKET_RECONCILIATION_TIMEOUT_SECONDS,
     ChampioncrossEpisodeProof,
+    ChampioncrossWorkTicketObserver,
     championcross_access_profile,
+    has_exact_same_document_public_free_access,
     parse_episode_proof_url,
     require_current_episode_access,
+    ticket_work_hash_query,
     wait_for_episode_access,
+    wait_for_exact_document_navigation,
+    wait_for_navigation_armed,
 )
 from screenshot_crawler.site_adapters.championcross.discovery import (
     ALLOWED_HOST,
@@ -39,6 +53,15 @@ from screenshot_crawler.site_adapters.championcross.discovery import (
 from screenshot_crawler.site_adapters.championcross.native_capture import (
     NATIVE_CAPTURE_SCRIPT,
     encode_native_webp,
+)
+from screenshot_crawler.site_adapters.championcross.premium_access import (
+    PREMIUM_RECONCILIATION_SECONDS,
+    RESOLUTION_BUDGET_SECONDS,
+    ChampioncrossPremiumEntry,
+    ChampioncrossPremiumObserver,
+    _is_supported_ticket_content_type,
+    _ticket_checkout,
+    resolve_premium_candidates,
 )
 from screenshot_crawler.site_adapters.reader_visibility import has_visible_reader_body
 
@@ -58,6 +81,52 @@ MAX_CANVAS_BYTES = 32 * 1024 * 1024
 MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_CAPTURE_DATA_URL_CHARS = 4 * ((MAX_CAPTURE_BYTES + 2) // 3) + 2 * len("data:image/png;base64,")
 EXTERNAL_ID_PATTERN = re.compile(r"^(?P<work>[0-9a-f]{13}):(?P<episode>[0-9a-f]{13})$")
+
+
+async def _wait_for_visible_reader_body_until(
+    page: Page, viewer_url: str, *, deadline: float
+) -> bool:
+    """Poll the existing exact body gate within the Viewer readiness deadline."""
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout_at(deadline):
+            while loop.time() < deadline:
+                try:
+                    if await has_visible_reader_body(
+                        page,
+                        viewer_url,
+                        BODY_CANVAS_SELECTOR,
+                        gate_selector=".ep-charge-act-btn",
+                    ):
+                        return loop.time() < deadline
+                except PlaywrightError:
+                    # A transient execution-context replacement during the same
+                    # guarded target reload is not positive body evidence.
+                    pass
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                await page.wait_for_timeout(
+                    min(VIEWER_POLL_MS, max(1, int(remaining * 1000)))
+                )
+            return False
+    except TimeoutError:
+        return False
+
+
+def _native_access_wait_deadline(
+    expiry: datetime | None, *, deadline: float | None = None
+) -> float:
+    loop = asyncio.get_running_loop()
+    remaining = (
+        max(0.0, (expiry - datetime.now(UTC)).total_seconds())
+        if expiry is not None
+        else 0.0
+    )
+    bounded = loop.time() + min(TICKET_RECONCILIATION_TIMEOUT_SECONDS, remaining)
+    return min(bounded, deadline) if deadline is not None else bounded
+
+
 _TOP_EMPTY_MODE = "mode-has-top-emptypage"
 _VIEWER_LAYOUT_MODES = frozenset(
     {
@@ -545,12 +614,227 @@ class _ChampioncrossNavigationGuard:
     def __init__(self, page: Page) -> None:
         self.page = page
         self.expected_url: str | None = None
+        self.work_ticket_episode_id: str | None = None
+        self.work_ticket_work_id: str | None = None
+        self.work_ticket_observer: ChampioncrossWorkTicketObserver | None = None
+        self.work_ticket_armed = False
+        self.work_ticket_dispatched = False
+        self.work_ticket_started_at: datetime | None = None
+        self.work_ticket_dispatch_seen = asyncio.Event()
+        self.work_ticket_checkout_request: object | None = None
+        self.work_ticket_checkout_response_status: int | None = None
+        self.work_ticket_reload_window_active = False
+        self.work_ticket_reload_permit_armed = False
+        self.work_ticket_reload_consumed = False
+        self.work_ticket_reload_deadline: float | None = None
+        self.work_ticket_reload_started_at: datetime | None = None
+        self.work_ticket_reload_request: object | None = None
+        self.work_ticket_reload_document_status: int | None = None
+        self.premium_ticket_episode_id: str | None = None
+        self.premium_ticket_work_id: str | None = None
+        self.premium_ticket_observer: ChampioncrossPremiumObserver | None = None
+        self.premium_ticket_armed = False
+        self.premium_ticket_dispatched = False
+        self.premium_ticket_started_at: datetime | None = None
+        self.premium_ticket_dispatch_seen = asyncio.Event()
+        self.premium_ticket_checkout_request: object | None = None
+        self.premium_ticket_checkout_window_active = False
+        self.premium_ticket_checkout_deadline: float | None = None
         self.initial_navigation_seen = False
         self.violation = False
         self.reason: str | None = None
+        page.on("response", self._on_response)
 
     def allow_initial(self, expected_url: str) -> None:
         self.expected_url = expected_url
+
+    def configure_work_ticket(
+        self,
+        *,
+        episode_id: str,
+        work_id: str,
+        observer: ChampioncrossWorkTicketObserver,
+    ) -> None:
+        self.work_ticket_episode_id = episode_id
+        self.work_ticket_work_id = work_id
+        self.work_ticket_observer = observer
+
+    def arm_work_ticket_checkout(self) -> None:
+        if self.work_ticket_episode_id is None or self.work_ticket_dispatched:
+            raise UnknownPageStateError("Championcross Work Ticket checkout cannot be armed")
+        self.work_ticket_armed = True
+        self.work_ticket_reload_window_active = True
+        self.work_ticket_reload_deadline = (
+            asyncio.get_running_loop().time()
+            + 2.0
+            + TICKET_RECONCILIATION_TIMEOUT_SECONDS
+        )
+
+    def disarm_work_ticket_checkout(self) -> None:
+        self.work_ticket_armed = False
+        if not self.work_ticket_dispatched:
+            self.revoke_work_ticket_reload()
+
+    def revoke_work_ticket_reload(self) -> None:
+        self.work_ticket_reload_window_active = False
+        self.work_ticket_reload_permit_armed = False
+        self.work_ticket_reload_deadline = None
+
+    def clamp_work_ticket_reload_deadline(self, deadline: float) -> None:
+        current = self.work_ticket_reload_deadline
+        if current is not None:
+            self.work_ticket_reload_deadline = min(current, deadline)
+
+    @staticmethod
+    def _same_request(first: object, second: object) -> bool:
+        if first is second:
+            return True
+        first_impl = getattr(first, "_impl_obj", None)
+        second_impl = getattr(second, "_impl_obj", None)
+        return first_impl is not None and first_impl is second_impl
+
+    def _on_response(self, response) -> None:  # type: ignore[no-untyped-def]
+        try:
+            response_request = response.request
+            status = int(response.status)
+        except (PlaywrightError, TypeError, ValueError):
+            return
+        reload_request = self.work_ticket_reload_request
+        if self.work_ticket_reload_consumed and self._same_request(
+            response_request, reload_request
+        ):
+            self.work_ticket_reload_document_status = status
+            if 300 <= status < 400 and status != 304:
+                self.violation = True
+                self.reason = "redirect"
+            return
+        request = self.work_ticket_checkout_request
+        if (
+            not self.work_ticket_reload_window_active
+            or self.violation
+            or not self.work_ticket_dispatched
+            or self.work_ticket_reload_consumed
+            or request is None
+            or self.work_ticket_reload_deadline is None
+            or asyncio.get_running_loop().time() >= self.work_ticket_reload_deadline
+            or not self._same_request(response_request, request)
+        ):
+            return
+        self.work_ticket_checkout_response_status = status
+        if status == 200:
+            self.work_ticket_reload_permit_armed = True
+
+    def _can_consume_work_ticket_reload(self, request, parsed) -> bool:  # type: ignore[no-untyped-def]
+        accepted_request = self.work_ticket_checkout_request
+        return (
+            self.work_ticket_reload_window_active
+            and not self.violation
+            and self.work_ticket_reload_permit_armed
+            and not self.work_ticket_reload_consumed
+            and self.work_ticket_reload_deadline is not None
+            and asyncio.get_running_loop().time() < self.work_ticket_reload_deadline
+            and self.work_ticket_checkout_response_status == 200
+            and accepted_request is not None
+            and parsed.scheme == "https"
+            and parsed.netloc.lower() == ALLOWED_HOST
+            and parsed.path == urlsplit(self.expected_url or "").path
+            and not parsed.query
+            and not parsed.fragment
+            and self.expected_url is not None
+            and request.url == self.expected_url
+            and request.method.upper() == "GET"
+            and request.resource_type == "document"
+            and request.is_navigation_request()
+            and request.frame == self.page.main_frame
+        )
+
+    def configure_premium_ticket(
+        self,
+        *,
+        episode_id: str,
+        work_id: str,
+        observer: ChampioncrossPremiumObserver,
+    ) -> None:
+        self.premium_ticket_episode_id = episode_id
+        self.premium_ticket_work_id = work_id
+        self.premium_ticket_observer = observer
+
+    def arm_premium_ticket_checkout(self) -> None:
+        if self.premium_ticket_episode_id is None or self.premium_ticket_dispatched:
+            raise UnknownPageStateError("Championcross Premium checkout cannot be armed")
+        self.premium_ticket_armed = True
+        self.premium_ticket_checkout_window_active = True
+        self.premium_ticket_checkout_deadline = (
+            asyncio.get_running_loop().time() + 2.0 + PREMIUM_RECONCILIATION_SECONDS
+        )
+
+    def disarm_premium_ticket_checkout(self) -> None:
+        self.premium_ticket_armed = False
+        if not self.premium_ticket_dispatched:
+            self.revoke_premium_ticket_checkout()
+
+    def revoke_premium_ticket_checkout(self) -> None:
+        self.premium_ticket_checkout_window_active = False
+        self.premium_ticket_checkout_deadline = None
+
+    def clamp_premium_ticket_checkout_deadline(self, deadline: float) -> None:
+        current = self.premium_ticket_checkout_deadline
+        if current is not None:
+            self.premium_ticket_checkout_deadline = min(current, deadline)
+
+    def _exact_premium_ticket_checkout(self, request, parsed) -> bool:
+        if (
+            not self.premium_ticket_armed
+            or self.premium_ticket_dispatched
+            or not self.premium_ticket_checkout_window_active
+            or self.premium_ticket_checkout_deadline is None
+            or asyncio.get_running_loop().time() >= self.premium_ticket_checkout_deadline
+            or self.premium_ticket_episode_id is None
+            or parsed.scheme != "https"
+            or parsed.netloc.lower() != ALLOWED_HOST
+            or parsed.path != "/api/checkout/rental"
+            or parsed.query
+            or parsed.fragment
+            or request.method.upper() != "POST"
+            or request.resource_type != "fetch"
+            or request.is_navigation_request()
+            or request.frame != self.page.main_frame
+        ):
+            return False
+        if not _is_supported_ticket_content_type(request.headers.get("content-type")):
+            return False
+        try:
+            return _ticket_checkout(request.post_data_json, self.premium_ticket_episode_id)
+        except (PlaywrightError, TypeError, ValueError):
+            return False
+
+    def _exact_work_ticket_checkout(self, request, parsed) -> bool:
+        if (
+            not self.work_ticket_armed
+            or self.work_ticket_dispatched
+            or not self.work_ticket_reload_window_active
+            or self.work_ticket_reload_deadline is None
+            or asyncio.get_running_loop().time() >= self.work_ticket_reload_deadline
+            or self.work_ticket_episode_id is None
+            or parsed.scheme != "https"
+            or parsed.netloc.lower() != ALLOWED_HOST
+            or parsed.path != "/api/checkout/rental"
+            or parsed.query
+            or parsed.fragment
+            or request.method.upper() != "POST"
+            or request.resource_type != "fetch"
+            or request.is_navigation_request()
+            or request.frame != self.page.main_frame
+        ):
+            return False
+        if not _is_supported_ticket_content_type(request.headers.get("content-type")):
+            return False
+        try:
+            return request.post_data == json.dumps(
+                {"articleIds": [self.work_ticket_episode_id]}, separators=(",", ":")
+            )
+        except (PlaywrightError, TypeError, ValueError):
+            return False
 
     async def __call__(self, route) -> None:
         request = route.request
@@ -580,7 +864,82 @@ class _ChampioncrossNavigationGuard:
             self.reason = "request_identity"
             await route.abort()
             return
+        if (self.work_ticket_episode_id is not None or self.premium_ticket_episode_id is not None) and request.method.upper() == "GET":
+            target_episode_id = self.work_ticket_episode_id or self.premium_ticket_episode_id
+            target_work_id = self.work_ticket_work_id or self.premium_ticket_work_id or ""
+            exactly_one_ticket_resource = (
+                (self.work_ticket_episode_id is None)
+                != (self.premium_ticket_episode_id is None)
+            )
+            configured_ticket_episode_id = (
+                self.work_ticket_episode_id
+                if self.work_ticket_episode_id is not None
+                else self.premium_ticket_episode_id
+            )
+            if (
+                exactly_one_ticket_resource
+                and configured_ticket_episode_id is not None
+                and parsed.scheme == "https"
+                and parsed.netloc.lower() == ALLOWED_HOST
+                and parsed.path == f"/api/episodes/{configured_ticket_episode_id}/like"
+                and not parsed.fragment
+                and request.resource_type == "fetch"
+                and not request.is_navigation_request()
+                and request.frame == self.page.main_frame
+            ):
+                # The Viewer reads this auxiliary current-episode state, but it
+                # is never required for access proof and is not sent upstream.
+                await route.abort()
+                return
+            if parsed.path.startswith("/api/episodes/") and (
+                parsed.path != f"/api/episodes/{target_episode_id}" or parsed.query
+            ):
+                self.violation = True
+                self.reason = "off_target_episode_api"
+                await route.abort()
+                return
+            if parsed.path == "/api/series/access" and not ticket_work_hash_query(
+                parsed.query, expected_work_id=target_work_id
+            ):
+                self.violation = True
+                self.reason = "off_target_series_access_query"
+                await route.abort()
+                return
         if parsed.hostname == ALLOWED_HOST and request.method.upper() != "GET":
+            if self._exact_work_ticket_checkout(request, parsed):
+                self.work_ticket_dispatched = True
+                self.work_ticket_started_at = datetime.now(UTC)
+                self.work_ticket_checkout_request = request
+                self.work_ticket_armed = False
+                self.work_ticket_dispatch_seen.set()
+                if self.work_ticket_observer is not None:
+                    self.work_ticket_observer.note_checkout_dispatch(
+                        request, self.work_ticket_started_at
+                    )
+                try:
+                    await route.fallback()
+                except PlaywrightError:
+                    self.violation = True
+                    self.reason = "checkout_dispatch_failed"
+                    raise
+                return
+            if self._exact_premium_ticket_checkout(request, parsed):
+                self.premium_ticket_dispatched = True
+                self.premium_ticket_started_at = datetime.now(UTC)
+                self.premium_ticket_checkout_request = request
+                self.premium_ticket_armed = False
+                self.premium_ticket_dispatch_seen.set()
+                if self.premium_ticket_observer is not None:
+                    self.premium_ticket_observer.note_checkout_dispatch(
+                        request, self.premium_ticket_started_at
+                    )
+                try:
+                    await route.fallback()
+                except PlaywrightError:
+                    self.violation = True
+                    self.reason = "premium_checkout_dispatch_failed"
+                    raise
+                return
             if not (
                 episode_read
                 or (
@@ -589,25 +948,45 @@ class _ChampioncrossNavigationGuard:
                 )
             ):
                 self.violation = True
-                self.reason = "unexpected_write"
+                self.reason = (
+                    "unexpected_ticket_checkout"
+                    if parsed.path == "/api/checkout/rental"
+                    else "unexpected_write"
+                )
             await route.abort()
             return
         if main:
-            if (
-                self.initial_navigation_seen
-                or request.method.upper() != "GET"
-                or request.url != self.expected_url
-            ):
+            if not self.initial_navigation_seen:
+                if request.method.upper() != "GET" or request.url != self.expected_url:
+                    self.violation = True
+                    self.reason = "unexpected_navigation"
+                    await route.abort()
+                    return
+                self.initial_navigation_seen = True
+            elif self._can_consume_work_ticket_reload(request, parsed):
+                # Consume before transport; a late fetch or second navigation cannot reuse it.
+                self.work_ticket_reload_permit_armed = False
+                self.work_ticket_reload_consumed = True
+                self.work_ticket_reload_started_at = datetime.now(UTC)
+                if self.work_ticket_observer is not None:
+                    self.work_ticket_observer.note_work_ticket_reload_started(
+                        self.work_ticket_reload_started_at
+                    )
+                self.work_ticket_reload_request = request
+            else:
                 self.violation = True
                 self.reason = "unexpected_navigation"
                 await route.abort()
                 return
-            self.initial_navigation_seen = True
             response = None
             try:
                 response = await _fetch_main_document_response_without_redirect(route)
                 if response is None:
                     return
+                if self.work_ticket_reload_consumed and self._same_request(
+                    request, self.work_ticket_reload_request
+                ):
+                    self.work_ticket_reload_document_status = int(response.status)
                 if 300 <= int(response.status) < 400 and response.status != 304:
                     self.violation = True
                     self.reason = "redirect"
@@ -634,12 +1013,78 @@ class _ChampioncrossNavigationGuard:
             )
 
 
+_WORK_TICKET_CONTROL_SCRIPT = r"""({episodeId, workId}) => {
+  const norm = value => (value || '').replace(/\s+/g, ' ').trim();
+  const visible = node => {
+    const rect = node?.getBoundingClientRect();
+    const style = node ? getComputedStyle(node) : null;
+    return !!rect && rect.width > 0 && rect.height > 0 &&
+      style.display !== 'none' && style.visibility !== 'hidden' &&
+      style.opacity !== '0' && node.checkVisibility({checkVisibilityCSS: true});
+  };
+  const buttons = [...document.querySelectorAll('button[data-e2e="wfRead"]')];
+  const visibleConfirmation = [...document.querySelectorAll(
+    'button[data-e2e="rentConf"]')].filter(visible);
+  const headerRoots = [...document.querySelectorAll('header#xHeader')];
+  const headers = headerRoots.length === 1
+    ? [...headerRoots[0].querySelectorAll('a.ep-h-main-h-series')] : [];
+  const canonicals = [...document.querySelectorAll('link[rel="canonical"]')];
+  const contentRoots = [...document.querySelectorAll('.ep-main-content')];
+  if (buttons.length !== 1 || visibleConfirmation.length || headerRoots.length !== 1 ||
+      headers.length !== 1 || canonicals.length !== 1 || contentRoots.length !== 1) return false;
+  const button = buttons[0];
+  const main = contentRoots[0];
+  const action = button.parentElement;
+  const charge = action?.parentElement;
+  const rect = button.getBoundingClientRect();
+  const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const classes = [...button.classList].sort();
+  return location.href === `https://championcross.jp/episodes/${episodeId}` &&
+    canonicals[0].href === location.href &&
+    headerRoots[0].getAttribute('data-series-hash') === workId &&
+    headers[0].href === `https://championcross.jp/series/${workId}` &&
+    main.classList.contains('mode-charge') && action?.classList.contains('ep-charge-act') &&
+    charge?.classList.contains('ep-charge') &&
+    JSON.stringify(classes) === JSON.stringify(['ep-charge-act-btn', 'mode-waitfree']) &&
+    norm(button.innerText) === '待つと無料で読む' && visible(button) && !button.disabled &&
+    button.getAttribute('aria-disabled') !== 'true' &&
+    (!center || center === button || button.contains(center)) &&
+    !['data-price', 'data-cost', 'data-buy-price'].some(name => button.hasAttribute(name)) &&
+    !button.hasAttribute('onclick') && main.contains(button);
+}"""
+
+_WORK_TICKET_VIEWER_SCRIPT = r"""({episodeId, workId}) => {
+  const visible = node => {
+    const rect = node?.getBoundingClientRect();
+    const style = node ? getComputedStyle(node) : null;
+    return !!rect && rect.width > 0 && rect.height > 0 &&
+      style.display !== 'none' && style.visibility !== 'hidden' &&
+      node.checkVisibility({checkVisibilityCSS: true});
+  };
+  const headers = [...document.querySelectorAll('header#xHeader')];
+  const canonical = [...document.querySelectorAll('link[rel="canonical"]')];
+  const content = [...document.querySelectorAll('.ep-main-content')];
+  const viewers = [...document.querySelectorAll('.-cv')];
+  const gates = [...document.querySelectorAll('.ep-charge-act-btn')].filter(visible);
+  const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"]')].filter(visible);
+  return location.href === `https://championcross.jp/episodes/${episodeId}` &&
+    canonical.length === 1 && canonical[0].href === location.href &&
+    headers.length === 1 && headers[0].getAttribute('data-series-hash') === workId &&
+    [...headers[0].querySelectorAll('a.ep-h-main-h-series')].length === 1 &&
+    [...headers[0].querySelectorAll('a.ep-h-main-h-series')][0].href ===
+      `https://championcross.jp/series/${workId}` &&
+    content.length === 1 && content[0].classList.contains('mode-viewer') &&
+    viewers.length === 1 && viewers[0].getAttribute('data-series-id') === workId &&
+    gates.length === 0 && dialogs.length === 0 && visible(viewers[0]);
+}"""
+
+
 async def _fetch_main_document_response_without_redirect(route):
     return await route.fetch(max_redirects=0, max_retries=0, timeout=15_000)
 
 
 class ChampioncrossAdapter(SiteAdapter):
-    """Capture only an exact episode with verified direct free access."""
+    """Capture an exact free, Work Ticket or Premium Ticket episode."""
 
     page_change_timeout_ms = VIEWER_TIMEOUT_MS
 
@@ -652,6 +1097,16 @@ class ChampioncrossAdapter(SiteAdapter):
         self._work_key: str | None = None
         self._proof: ChampioncrossEpisodeProof | None = None
         self._guard: _ChampioncrossNavigationGuard | None = None
+        self._work_ticket_observer: ChampioncrossWorkTicketObserver | None = None
+        self._direct_native_observer: ChampioncrossWorkTicketObserver | None = None
+        self._premium_ticket_entry: ChampioncrossPremiumEntry | None = None
+        self._access_strategy = "auto"
+        self._quota_resource: str | None = None
+        self._work_ticket_action_attempted = False
+        self._work_ticket_expiry: datetime | None = None
+        self._premium_ticket_action_attempted = False
+        self._premium_ticket_attempt_status: Literal["attempting", "confirmed", "unknown"] | None = None
+        self._access_consumption = AccessConsumption()
         self._layout: _ViewerSnapshot | None = None
         self._captured_slots: list[int] = []
         self._last_capture_slots: tuple[int, ...] = ()
@@ -665,9 +1120,47 @@ class ChampioncrossAdapter(SiteAdapter):
     def get_output_metadata(self) -> dict[str, str | None]:
         return {"genre": "漫画"}
 
+    def get_access_consumption(self) -> AccessConsumption:
+        observer, self._work_ticket_observer = self._work_ticket_observer, None
+        if observer is not None:
+            observer.close_nowait()
+        direct_observer, self._direct_native_observer = self._direct_native_observer, None
+        if direct_observer is not None:
+            direct_observer.close_nowait()
+        if self._premium_ticket_entry is not None:
+            self._premium_ticket_entry.close_nowait()
+        return self._access_consumption
+
     def get_initialize_timeout_ms(self, default_ms: int) -> int:
         listing_budget = LISTING_LOOKUP_TIMEOUT_MS if self._expected_work_id is None else 0
         return max(default_ms, ACCESS_WAIT_MS + listing_budget + 2 * VIEWER_TIMEOUT_MS)
+
+    def configure_access_resource_resolution(
+        self,
+        *,
+        timeout_ms: int,
+        page_turn_delay_ms: int,
+        blocked_external_ids: frozenset[str] = frozenset(),
+    ) -> int:
+        del page_turn_delay_ms, blocked_external_ids
+        return max(timeout_ms, int(RESOLUTION_BUDGET_SECONDS * 1000))
+
+    async def resolve_access_resource_candidates(
+        self,
+        page: Page,
+        candidates: tuple[object, ...],
+        quota_resource: str,
+        *,
+        timeout_ms: int = 15_000,
+    ):
+        if quota_resource != "premium_ticket":
+            return None
+        return await resolve_premium_candidates(
+            page,
+            candidates,
+            timeout_ms=timeout_ms,
+            resource=quota_resource,
+        )
 
     def resolve_initial_navigation_url(self, source_url: str) -> str:
         parsed = parse_episode_proof_url(source_url)
@@ -703,16 +1196,76 @@ class ChampioncrossAdapter(SiteAdapter):
             pass
 
     async def configure_run(self, page: Page, access_strategy: str) -> None:
-        del page
-        if access_strategy not in {"auto", "direct"}:
+        if access_strategy not in {"auto", "direct", "quota"}:
             raise UnsupportedAccessStrategyError(
-                "Championcross Viewer supports non-consuming direct access only"
+                "Championcross Viewer supports direct or ticket access only"
+            )
+        self._access_strategy = access_strategy
+        if (
+            access_strategy != "quota"
+            and self._expected_episode_id is not None
+            and self._expected_work_id is not None
+        ):
+            if self._direct_native_observer is not None:
+                raise UnknownPageStateError("Championcross direct native observer is already configured")
+            self._direct_native_observer = ChampioncrossWorkTicketObserver(
+                page,
+                episode_id=self._expected_episode_id,
+                work_id=self._expected_work_id,
             )
 
     async def configure_quota_resource(self, page: Page, quota_resource: str | None) -> None:
-        del page
-        if quota_resource is not None:
-            raise UnknownPageStateError("Championcross Viewer does not support quota resources")
+        if self._access_strategy != "quota":
+            if quota_resource is not None:
+                raise UnsupportedAccessStrategyError(
+                    "Championcross access resources require access_strategy='quota'"
+                )
+            return
+        if quota_resource not in {"work_ticket", "premium_ticket"}:
+            raise UnsupportedAccessStrategyError(
+                "Championcross quota access requires a supported ticket resource"
+            )
+        if (
+            self._expected_work_id is None
+            or self._expected_episode_id is None
+            or self._work_key is None
+            or self._guard is None
+        ):
+            raise UnknownPageStateError(
+                "Championcross Work Ticket requires a configured Catalog target"
+            )
+        self._quota_resource = quota_resource
+        self._access_consumption = AccessConsumption()
+        if quota_resource == "work_ticket":
+            if self._work_ticket_observer is not None:
+                raise UnknownPageStateError("Championcross Work Ticket entry is already configured")
+            self._work_ticket_action_attempted = False
+            self._work_ticket_expiry = None
+            self._work_ticket_observer = ChampioncrossWorkTicketObserver(
+                page,
+                episode_id=self._expected_episode_id,
+                work_id=self._expected_work_id,
+            )
+            self._guard.configure_work_ticket(
+                episode_id=self._expected_episode_id,
+                work_id=self._expected_work_id,
+                observer=self._work_ticket_observer,
+            )
+        else:
+            if self._premium_ticket_entry is not None:
+                raise UnknownPageStateError("Championcross Premium Ticket entry is already configured")
+            self._premium_ticket_action_attempted = False
+            self._premium_ticket_attempt_status = None
+            self._premium_ticket_entry = ChampioncrossPremiumEntry(
+                page,
+                episode_id=self._expected_episode_id,
+                work_id=self._expected_work_id,
+            )
+            self._guard.configure_premium_ticket(
+                episode_id=self._expected_episode_id,
+                work_id=self._expected_work_id,
+                observer=self._premium_ticket_entry.observer,
+            )
 
     async def initialize(self, page: Page) -> None:
         self._require_target(page)
@@ -720,11 +1273,45 @@ class ChampioncrossAdapter(SiteAdapter):
         if self._guard is None or not self._guard.initial_navigation_seen:
             raise UnknownPageStateError("Championcross entry was not loaded through its exact document route")
         assert self._target_url is not None and self._episode_id is not None
-        self._proof = await wait_for_episode_access(
-            page, episode_url=self._target_url, episode_id=self._episode_id,
-            expected_work_id=self._expected_work_id, allow_listing_lookup=self._expected_work_id is None,
-            catalog_grant_until=self._catalog_grant_until,
-        )
+        if self._quota_resource == "work_ticket":
+            await self._initialize_work_ticket_entry(page, entry_only=False)
+        elif self._quota_resource == "premium_ticket":
+            await self._initialize_premium_ticket_entry(page, entry_only=False)
+        else:
+            self._proof = await wait_for_episode_access(
+                page, episode_url=self._target_url, episode_id=self._episode_id,
+                expected_work_id=self._expected_work_id, allow_listing_lookup=self._expected_work_id is None,
+                catalog_grant_until=self._catalog_grant_until,
+            )
+            if self._proof.rental and self._catalog_grant_until is not None:
+                observer = self._direct_native_observer
+                if observer is None or not await observer.wait_for_native_observations():
+                    raise UnknownPageStateError(
+                        "Championcross active Catalog grant lacks same-page native access observations"
+                    )
+                await observer.ensure_target_series_access(page)
+                native_expiry = observer.existing_native_grant_expiry()
+                if native_expiry is None:
+                    raise UnknownPageStateError(
+                        "Championcross active Catalog grant lacks positive finite native access"
+                    )
+                effective_expiry = min(
+                    value for value in (
+                        self._catalog_grant_until,
+                        native_expiry,
+                        self._proof.rental_granted_until,
+                    ) if value is not None
+                )
+                if effective_expiry <= datetime.now(UTC):
+                    raise UnknownPageStateError(
+                        "Championcross active grant expired before Viewer initialization"
+                    )
+                self._proof = replace(
+                    self._proof,
+                    rental_granted_until=effective_expiry,
+                    native_grant=True,
+                )
+                self._record_existing_native_grant(native_expiry)
         first = await self._wait_stable_snapshot(page)
         first_body_slots = tuple(index for index in first.body_slots if index < first.seek_step)
         await self._arm_native_capture(page, first_body_slots)
@@ -745,6 +1332,729 @@ class ChampioncrossAdapter(SiteAdapter):
             raise UnknownPageStateError("Championcross rewound first spread has no body or observed top blank")
         self._layout = rewound
 
+    async def initialize_entry_only(self, page: Page) -> None:
+        if self._access_strategy != "quota" or self._quota_resource not in {
+            "work_ticket", "premium_ticket"
+        }:
+            raise UnsupportedAccessStrategyError(
+                "Championcross entry-only execution requires a ticket resource"
+            )
+        self._require_target(page)
+        self._raise_if_guard_failed()
+        if self._guard is None or not self._guard.initial_navigation_seen:
+            raise UnknownPageStateError(
+                "Championcross entry-only target was not loaded through its exact document route"
+            )
+        try:
+            if self._quota_resource == "work_ticket":
+                await self._initialize_work_ticket_entry(page, entry_only=True)
+            else:
+                await self._initialize_premium_ticket_entry(page, entry_only=True)
+        finally:
+            if self._quota_resource == "work_ticket":
+                observer, self._work_ticket_observer = self._work_ticket_observer, None
+                if observer is not None:
+                    await observer.close()
+            elif self._premium_ticket_entry is not None:
+                await self._premium_ticket_entry.observer.close()
+
+    async def _initialize_premium_ticket_entry(self, page: Page, *, entry_only: bool) -> None:
+        entry = self._premium_ticket_entry
+        guard = self._guard
+        if (
+            self._access_strategy != "quota"
+            or self._quota_resource != "premium_ticket"
+            or self._target_url is None
+            or self._episode_id is None
+            or self._expected_work_id is None
+            or entry is None
+            or guard is None
+        ):
+            raise UnsupportedAccessStrategyError(
+                "Championcross Premium Ticket entry is not configured"
+            )
+        self._raise_if_guard_failed()
+        if page.url != self._target_url:
+            raise AccessResourceUnavailableError("championcross_target_changed")
+        if await has_exact_same_document_public_free_access(
+            page,
+            episode_url=self._target_url,
+            episode_id=self._episode_id,
+            work_id=self._expected_work_id,
+        ):
+            raise AccessResourceUnavailableError(
+                "championcross_public_free_refresh", refresh_discovery=True
+            )
+        try:
+            await entry.enter(
+                page,
+                guard=guard,
+                entry_only=entry_only,
+                read_identity=self._read_premium_identity,
+                wait_for_viewer=self._wait_for_premium_viewer,
+                on_attempt=self._report_premium_ticket_attempting,
+                on_consumption=self._record_premium_ticket_consumption,
+                on_existing_grant=self._record_existing_premium_grant,
+            )
+        except BaseException:
+            if entry.confirmation_attempted and self._premium_ticket_attempt_status == "attempting":
+                self._report_premium_ticket_attempt("unknown")
+            self._raise_if_guard_failed()
+            raise
+        self._raise_if_guard_failed()
+        if self._premium_ticket_attempt_status != "confirmed" and not entry.existing_grant:
+            raise AccessConsumptionUnconfirmedError(
+                "Championcross Premium entry ended without a confirmed ticket grant"
+            )
+
+    async def _wait_for_premium_viewer(self, page: Page) -> None:
+        if self._episode_id is None or self._expected_work_id is None:
+            raise UnknownPageStateError("Championcross Premium target identity is missing")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + VIEWER_TIMEOUT_MS / 1000
+        try:
+            await page.wait_for_function(
+                _WORK_TICKET_VIEWER_SCRIPT,
+                arg={"episodeId": self._episode_id, "workId": self._expected_work_id},
+                timeout=max(1, int((deadline - loop.time()) * 1000)),
+                polling=VIEWER_POLL_MS,
+            )
+        except (PlaywrightError, PlaywrightTimeoutError) as exc:
+            raise AccessConsumptionUnconfirmedError(
+                "Championcross Premium was confirmed but the target Viewer did not become ready"
+            ) from exc
+        if not await _wait_for_visible_reader_body_until(
+            page, self._target_url or "", deadline=deadline
+        ):
+            raise AccessConsumptionUnconfirmedError(
+                "Championcross Premium was confirmed but no readable target body appeared"
+            )
+        entry = self._premium_ticket_entry
+        if entry is None:
+            raise AccessConsumptionUnconfirmedError(
+                "Championcross Premium receipt is preserved, but current native observer is missing"
+            )
+        await self._require_current_access(page, deadline=deadline)
+
+    async def _read_premium_identity(self, page: Page) -> None:
+        self._require_target(page)
+        self._raise_if_guard_failed()
+        if self._target_url is None or self._expected_work_id is None:
+            raise UnknownPageStateError("Championcross Premium target identity is unavailable")
+        try:
+            identity = await page.evaluate(
+                """() => {
+                  const canonical=[...document.querySelectorAll('link[rel="canonical"]')];
+                  const headers=[...document.querySelectorAll('header#xHeader')];
+                  const links=headers.length===1
+                    ? [...headers[0].querySelectorAll('a.ep-h-main-h-series')] : [];
+                  return {route:location.href, canonical:canonical.length===1?canonical[0].href:'',
+                    workId:headers.length===1?headers[0].dataset.seriesHash:'',
+                    workHref:links.length===1?links[0].href:''};
+                }"""
+            )
+        except PlaywrightError as exc:
+            raise UnknownPageStateError("Championcross Premium identity could not be read") from exc
+        if (
+            not isinstance(identity, dict)
+            or identity.get("route") != self._target_url
+            or identity.get("canonical") != self._target_url
+            or identity.get("workId") != self._expected_work_id
+            or identity.get("workHref") != f"https://{ALLOWED_HOST}/series/{self._expected_work_id}"
+        ):
+            raise UnknownPageStateError("Championcross Premium target identity conflicts with Catalog")
+
+    def _report_premium_ticket_attempting(self) -> None:
+        if self._expected_work_id is None or self._episode_id is None:
+            raise UnknownPageStateError("Championcross Premium attempt identity is missing")
+        self._premium_ticket_action_attempted = True
+        self._report_premium_ticket_attempt("attempting")
+
+    def _report_premium_ticket_attempt(
+        self, status: Literal["attempting", "confirmed", "unknown"]
+    ) -> None:
+        if self._expected_work_id is None or self._episode_id is None:
+            raise UnknownPageStateError("Championcross Premium attempt identity is missing")
+        self.report_access_attempt(
+            AccessAttemptObservation(
+                site="championcross",
+                external_id=f"{self._expected_work_id}:{self._episode_id}",
+                resource="premium_ticket",
+                resource_kind="quota_ticket",
+                status=status,
+                observed_at=datetime.now(UTC),
+            )
+        )
+        self._premium_ticket_attempt_status = status
+
+    def _record_premium_ticket_consumption(self, consumption: AccessConsumption) -> None:
+        if (
+            self._expected_work_id is None
+            or self._episode_id is None
+            or consumption.consumed is not True
+            or consumption.resource != "premium_ticket"
+            or consumption.consumed_at is None
+            or consumption.access_granted_until is None
+        ):
+            raise UnknownPageStateError("Championcross Premium consumption evidence is incomplete")
+        self._access_consumption = consumption
+        self.report_confirmed_access_grant(
+            ConfirmedAccessGrant(
+                site="championcross",
+                external_id=f"{self._expected_work_id}:{self._episode_id}",
+                observed_at=consumption.consumed_at,
+                access_granted_until=consumption.access_granted_until,
+                expiry_evidence="site_countdown_lower_bound",
+            )
+        )
+        self._report_premium_ticket_attempt("confirmed")
+
+    def _record_existing_premium_grant(self, expiry: datetime) -> None:
+        if self._expected_work_id is None or self._episode_id is None:
+            raise UnknownPageStateError("Championcross existing grant identity is missing")
+        self.report_confirmed_access_grant(
+            ConfirmedAccessGrant(
+                site="championcross",
+                external_id=f"{self._expected_work_id}:{self._episode_id}",
+                observed_at=datetime.now(UTC),
+                access_granted_until=expiry,
+                expiry_evidence="site_countdown_lower_bound",
+            )
+        )
+
+    def _record_existing_native_grant(self, expiry: datetime) -> None:
+        if self._expected_work_id is None or self._episode_id is None:
+            raise UnknownPageStateError("Championcross existing grant identity is missing")
+        if getattr(self, "_confirmed_access_grant_observer", None) is None:
+            return
+        self.report_confirmed_access_grant(
+            ConfirmedAccessGrant(
+                site="championcross",
+                external_id=f"{self._expected_work_id}:{self._episode_id}",
+                observed_at=datetime.now(UTC),
+                access_granted_until=expiry,
+                expiry_evidence="site_countdown_lower_bound",
+            )
+        )
+
+    async def _initialize_work_ticket_entry(self, page: Page, *, entry_only: bool) -> None:
+        observer = self._work_ticket_observer
+        guard = self._guard
+        if (
+            self._access_strategy != "quota"
+            or self._quota_resource != "work_ticket"
+            or self._target_url is None
+            or self._episode_id is None
+            or self._expected_work_id is None
+            or observer is None
+            or guard is None
+        ):
+            raise UnsupportedAccessStrategyError(
+                "Championcross Work Ticket entry is not configured"
+            )
+        if self._work_ticket_action_attempted:
+            raise AccessConsumptionUnconfirmedError(
+                "Championcross Work Ticket was already attempted; retry is forbidden"
+            )
+        self._raise_if_guard_failed()
+        if page.url != self._target_url:
+            raise AccessResourceUnavailableError("championcross_target_changed")
+        if await has_exact_same_document_public_free_access(
+            page,
+            episode_url=self._target_url,
+            episode_id=self._episode_id,
+            work_id=self._expected_work_id,
+        ):
+            raise AccessResourceUnavailableError(
+                "championcross_public_free_refresh", refresh_discovery=True
+            )
+        if not await observer.wait_for_native_observations():
+            raise UnknownPageStateError("Championcross Work Ticket native observations are incomplete")
+        await observer.ensure_target_series_access(page)
+        existing_expiry = observer.existing_native_grant_expiry()
+        if existing_expiry is not None:
+            self._work_ticket_expiry = existing_expiry
+            self._record_existing_native_grant(existing_expiry)
+            if entry_only:
+                raise AccessResourceUnavailableError("work_ticket_already_granted")
+            await self._wait_for_work_ticket_viewer(page)
+            return
+        if not await observer.wait_for_prestate():
+            ready, reason = observer.prestate()
+            if reason == "work_ticket_recovery_active":
+                raise AccessResourceUnavailableError("work_ticket_recovery_active")
+            raise UnknownPageStateError(
+                "Championcross Work Ticket native prestate is incomplete "
+                f"(reason={reason or ('ready' if ready else 'unknown')})"
+            )
+        before_auth = observer.latest("auth")
+        before_episode = observer.latest("episode")
+        before_series = observer.latest("series")
+        ready, reason = observer.prestate()
+        if not ready or before_auth is None or before_episode is None or before_series is None:
+            raise UnknownPageStateError(
+                f"Championcross Work Ticket native prestate is conflicting ({reason or 'unknown'})"
+            )
+        account_id = observer.prestate_account_id()
+        if account_id is None:
+            raise UnknownPageStateError("Championcross authentication identity is not positive")
+        native = before_episode.episode
+        if native is None:
+            raise UnknownPageStateError("Championcross current episode native state is invalid")
+        if native.has_access is True:
+            expiry = observer.existing_grant_expiry()
+            if expiry is None:
+                raise UnknownPageStateError(
+                    "Championcross existing Work grant has no positive bounded native timer"
+                )
+            if entry_only:
+                raise AccessResourceUnavailableError("work_ticket_already_granted")
+            self._work_ticket_expiry = expiry
+            await self._wait_for_work_ticket_viewer(page)
+            return
+        if not await self._work_ticket_button_is_ready(page):
+            raise AccessResourceUnavailableError("work_ticket_unavailable")
+        locator = page.locator('button[data-e2e="wfRead"]')
+        if await locator.count() != 1 or not await locator.is_visible() or not await locator.is_enabled():
+            raise AccessResourceUnavailableError("work_ticket_unavailable")
+        handle = await locator.element_handle()
+        if handle is None:
+            raise AccessResourceUnavailableError("work_ticket_unavailable")
+        try:
+            await locator.click(trial=True, timeout=1_000)
+        except PlaywrightError as exc:
+            raise AccessResourceUnavailableError("work_ticket_unavailable") from exc
+        if (
+            observer.latest("auth") != before_auth
+            or observer.latest("episode") != before_episode
+            or observer.latest("series") != before_series
+            or not await self._work_ticket_button_is_ready(page)
+            or not await locator.is_visible()
+            or not await locator.is_enabled()
+        ):
+            raise AccessResourceUnavailableError("work_ticket_control_changed_before_action")
+        self._report_work_ticket_attempt("attempting")
+        self._work_ticket_action_attempted = True
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + TICKET_RECONCILIATION_TIMEOUT_SECONDS
+        guard.arm_work_ticket_checkout()
+        guard.clamp_work_ticket_reload_deadline(deadline)
+        navigation_armed = asyncio.Event()
+        navigation_task = asyncio.create_task(
+            wait_for_exact_document_navigation(
+                page,
+                expected_url=self._target_url,
+                timeout_seconds=max(0.001, deadline - loop.time()),
+                armed_event=navigation_armed,
+            )
+        )
+        receipt: tuple[datetime, datetime] | None = None
+
+        def commit_receipt(proof: tuple[datetime, datetime]) -> None:
+            nonlocal receipt
+            consumed_at, expiry = proof
+            if receipt is not None:
+                self._work_ticket_expiry = min(self._work_ticket_expiry or expiry, expiry)
+                return
+            receipt = proof
+            self._work_ticket_expiry = expiry
+            self._access_consumption = AccessConsumption(
+                consumed=True,
+                resource="work_ticket",
+                consumed_at=consumed_at,
+                access_granted_until=expiry,
+            )
+            grant = ConfirmedAccessGrant(
+                site="championcross",
+                external_id=f"{self._expected_work_id}:{self._episode_id}",
+                observed_at=consumed_at,
+                access_granted_until=expiry,
+                expiry_evidence="site_countdown_lower_bound",
+            )
+            self.report_confirmed_access_grant(grant)
+            self._report_work_ticket_attempt("confirmed")
+
+        try:
+            await wait_for_navigation_armed(
+                navigation_armed, navigation_task, deadline=deadline
+            )
+            if loop.time() >= deadline:
+                raise UnknownPageStateError(
+                    "Championcross Work Ticket action missed its reconciliation deadline"
+                )
+            click_error: BaseException | None = None
+            try:
+                await handle.click(timeout=2_000, no_wait_after=True)
+            except (asyncio.CancelledError, KeyboardInterrupt) as exc:
+                click_error = exc
+            except Exception as exc:  # noqa: BLE001 - attempted action requires bounded reconciliation
+                click_error = exc
+            dispatch_task = asyncio.create_task(guard.work_ticket_dispatch_seen.wait())
+            cancellation: asyncio.CancelledError | None = None
+            while not dispatch_task.done():
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    break
+                try:
+                    await asyncio.wait_for(asyncio.shield(dispatch_task), timeout=remaining)
+                except asyncio.CancelledError as exc:
+                    cancellation = cancellation or exc
+                    current_task = asyncio.current_task()
+                    if current_task is not None:
+                        current_task.uncancel()
+                except TimeoutError:
+                    break
+            if not dispatch_task.done():
+                dispatch_task.cancel()
+                guard.disarm_work_ticket_checkout()
+                try:
+                    await dispatch_task
+                except asyncio.CancelledError:
+                    pass
+            else:
+                dispatch_task.result()
+            reconcile_task: asyncio.Task[tuple[datetime, datetime] | None] | None = None
+            reconciliation_error: Exception | None = None
+            if guard.work_ticket_started_at is not None:
+                async def reconcile_after_dispatch() -> tuple[datetime, datetime] | None:
+                    checkout_started = guard.work_ticket_started_at
+                    if checkout_started is None:
+                        return None
+                    remaining = max(0.0, deadline - loop.time())
+                    early_task = asyncio.create_task(
+                        observer.reconcile_consumption(
+                            page,
+                            checkout_started_at=checkout_started,
+                            account_id=account_id,
+                            timeout=remaining,
+                            allow_refresh=False,
+                            use_reload_generation=False,
+                        )
+                    )
+                    try:
+                        while not navigation_task.done() and not early_task.done():
+                            remaining = max(0.0, deadline - loop.time())
+                            if remaining <= 0:
+                                break
+                            await asyncio.wait(
+                                {navigation_task, early_task},
+                                timeout=min(0.05, remaining),
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                        if early_task.done():
+                            early_proof = early_task.result()
+                            if early_proof is not None:
+                                commit_receipt(early_proof)
+                        else:
+                            early_task.cancel()
+                            try:
+                                await early_task
+                            except asyncio.CancelledError:
+                                pass
+                        response = await navigation_task
+                        guard.raise_if_failed()
+                        reload_request = guard.work_ticket_reload_request
+                        if (
+                            not guard.work_ticket_reload_consumed
+                        ):
+                            raise UnknownPageStateError("Championcross Work Ticket reload was not consumed")
+                        if reload_request is None or not guard._same_request(response.request, reload_request):
+                            raise UnknownPageStateError("Championcross Work Ticket reload request identity changed")
+                        if guard.work_ticket_reload_document_status != 200:
+                            raise UnknownPageStateError(
+                                "Championcross Work Ticket reload response was not HTTP 200 "
+                                f"(status={guard.work_ticket_reload_document_status})"
+                            )
+                        if guard.work_ticket_reload_started_at is None:
+                            raise UnknownPageStateError("Championcross Work Ticket reload start time is missing")
+                        remaining = max(0.0, deadline - loop.time())
+                        if remaining <= 0:
+                            raise UnknownPageStateError(
+                                "Championcross Work Ticket reload exceeded its native proof deadline"
+                            )
+                        post_reload_proof = await observer.reconcile_consumption(
+                            page,
+                            checkout_started_at=checkout_started,
+                            account_id=account_id,
+                            auth_after=guard.work_ticket_reload_started_at,
+                            timeout=remaining,
+                            allow_refresh=True,
+                            use_reload_generation=True,
+                            expiry_ceiling=receipt[1] if receipt is not None else None,
+                        )
+                        if post_reload_proof is None:
+                            raise UnknownPageStateError(
+                                "Championcross Work Ticket reload lacks a complete fresh native proof"
+                            )
+                        return post_reload_proof
+                    finally:
+                        if not early_task.done():
+                            early_task.cancel()
+                            try:
+                                await early_task
+                            except asyncio.CancelledError:
+                                pass
+
+                async def bounded_reconcile_after_dispatch() -> tuple[datetime, datetime] | None:
+                    async with asyncio.timeout_at(deadline):
+                        return await reconcile_after_dispatch()
+
+                reconcile_task = asyncio.create_task(bounded_reconcile_after_dispatch())
+                while not reconcile_task.done():
+                    try:
+                        await asyncio.shield(reconcile_task)
+                    except asyncio.CancelledError as exc:
+                        cancellation = cancellation or exc
+                        current_task = asyncio.current_task()
+                        if current_task is not None:
+                            current_task.uncancel()
+                    except AccessStopError:
+                        break
+                    except Exception as exc:  # noqa: BLE001 - post-action errors are unconfirmed
+                        reconciliation_error = exc
+                        break
+                try:
+                    proof = reconcile_task.result()
+                except AccessStopError:
+                    if receipt is None:
+                        self._report_work_ticket_attempt("unknown")
+                    raise
+                except Exception as exc:  # noqa: BLE001 - post-action proof remains unknown
+                    reconciliation_error = exc
+                    proof = None
+                else:
+                    if proof is not None:
+                        commit_receipt(proof)
+            if receipt is None:
+                self._report_work_ticket_attempt("unknown")
+            if cancellation is not None and receipt is not None:
+                raise cancellation
+            if receipt is not None and isinstance(click_error, (asyncio.CancelledError, KeyboardInterrupt)):
+                raise click_error
+            if click_error is not None and receipt is None:
+                raise AccessConsumptionUnconfirmedError(
+                    "Championcross Work Ticket outcome is unknown; retry is forbidden"
+                ) from click_error
+            if receipt is None:
+                error = AccessConsumptionUnconfirmedError(
+                    "Championcross Work Ticket consumption was not confirmed; retry is forbidden"
+                )
+                cause = reconciliation_error or cancellation
+                if cause is not None:
+                    raise error from cause
+                raise error
+            if reconciliation_error is not None:
+                raise AccessConsumptionUnconfirmedError(
+                    "Championcross Work Ticket receipt was preserved, but the reloaded Viewer proof failed"
+                ) from reconciliation_error
+            self._raise_if_guard_failed()
+            await self._wait_for_work_ticket_viewer(page)
+        finally:
+            guard.disarm_work_ticket_checkout()
+            if not navigation_task.done():
+                navigation_task.cancel()
+                try:
+                    await navigation_task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:  # noqa: BLE001, S110 - navigation cleanup is best effort
+                    pass
+            else:
+                try:
+                    navigation_task.exception()
+                except asyncio.CancelledError:
+                    pass
+            guard.revoke_work_ticket_reload()
+
+    def _report_work_ticket_attempt(
+        self, status: Literal["attempting", "confirmed", "unknown"]
+    ) -> None:
+        if self._expected_work_id is None or self._episode_id is None:
+            raise UnknownPageStateError("Championcross Work Ticket attempt identity is missing")
+        self.report_access_attempt(
+            AccessAttemptObservation(
+                site="championcross",
+                external_id=f"{self._expected_work_id}:{self._episode_id}",
+                resource="work_ticket",
+                resource_kind="quota_ticket",
+                status=status,
+                observed_at=datetime.now(UTC),
+            )
+        )
+
+    async def _work_ticket_button_is_ready(self, page: Page) -> bool:
+        if self._episode_id is None or self._expected_work_id is None:
+            return False
+        try:
+            return await page.evaluate(
+                _WORK_TICKET_CONTROL_SCRIPT,
+                {"episodeId": self._episode_id, "workId": self._expected_work_id},
+            ) is True
+        except (PlaywrightError, TypeError):
+            return False
+
+    async def _wait_for_work_ticket_viewer(self, page: Page) -> None:
+        if self._episode_id is None or self._expected_work_id is None:
+            raise UnknownPageStateError("Championcross Work Ticket target identity is missing")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + VIEWER_TIMEOUT_MS / 1000
+        try:
+            await page.wait_for_function(
+                _WORK_TICKET_VIEWER_SCRIPT,
+                arg={"episodeId": self._episode_id, "workId": self._expected_work_id},
+                timeout=max(1, int((deadline - loop.time()) * 1000)),
+                polling=VIEWER_POLL_MS,
+            )
+        except (PlaywrightError, PlaywrightTimeoutError) as exc:
+            if self._work_ticket_action_attempted:
+                raise AccessConsumptionUnconfirmedError(
+                    "Championcross Work Ticket was confirmed but the target Viewer did not become ready"
+                ) from exc
+            raise UnknownPageStateError(
+                "Championcross existing Work grant did not expose the exact Viewer"
+            ) from exc
+        if not await _wait_for_visible_reader_body_until(
+            page, self._target_url or "", deadline=deadline
+        ):
+            if self._work_ticket_action_attempted:
+                raise AccessConsumptionUnconfirmedError(
+                    "Championcross Work Ticket was confirmed but no readable target body appeared"
+                )
+            raise UnknownPageStateError("Championcross existing Work grant has no readable target body")
+        observer = self._work_ticket_observer
+        if observer is None:
+            raise UnknownPageStateError("Championcross Work Ticket observer is missing")
+        await self._require_current_access(page, deadline=deadline)
+
+    async def _require_current_access(
+        self, page: Page, *, deadline: float | None = None
+    ) -> None:
+        self._require_target(page)
+        self._raise_if_guard_failed()
+        if self._quota_resource == "work_ticket":
+            observer = self._work_ticket_observer
+            native_expiry = (
+                await observer.wait_for_current_grant_until(
+                    deadline=_native_access_wait_deadline(
+                        self._work_ticket_expiry, deadline=deadline
+                    )
+                )
+                if observer is not None
+                else None
+            )
+            if native_expiry is not None and self._work_ticket_expiry is not None:
+                native_expiry = min(native_expiry, self._work_ticket_expiry)
+            if native_expiry is None or (
+                self._catalog_grant_until is not None
+                and min(native_expiry, self._catalog_grant_until) <= datetime.now(UTC)
+            ):
+                raise UnknownPageStateError(
+                    "Championcross current Viewer no longer proves the target Work Ticket grant"
+                )
+            if self._episode_id is None or self._expected_work_id is None:
+                raise UnknownPageStateError("Championcross Work Ticket identity is unavailable")
+            try:
+                if deadline is None:
+                    ready = await page.evaluate(
+                        _WORK_TICKET_VIEWER_SCRIPT,
+                        {"episodeId": self._episode_id, "workId": self._expected_work_id},
+                    )
+                else:
+                    async with asyncio.timeout_at(deadline):
+                        ready = await page.evaluate(
+                            _WORK_TICKET_VIEWER_SCRIPT,
+                            {"episodeId": self._episode_id, "workId": self._expected_work_id},
+                        )
+                    if asyncio.get_running_loop().time() >= deadline:
+                        ready = None
+            except (PlaywrightError, TimeoutError) as exc:
+                raise UnknownPageStateError(
+                    "Championcross current Work Ticket Viewer gate could not be checked within its deadline"
+                ) from exc
+            if ready is not True:
+                raise UnknownPageStateError(
+                    "Championcross current Viewer gate or identity conflicts with its Work Ticket grant"
+                )
+            return
+        if self._quota_resource == "premium_ticket":
+            entry = self._premium_ticket_entry
+            effective_expiry = entry._expiry if entry is not None else None
+            if effective_expiry is not None and self._catalog_grant_until is not None:
+                effective_expiry = min(effective_expiry, self._catalog_grant_until)
+            native_expiry = (
+                await entry.wait_for_current_grant_until(
+                    deadline=_native_access_wait_deadline(
+                        effective_expiry, deadline=deadline
+                    )
+                )
+                if entry is not None
+                else None
+            )
+            if native_expiry is None:
+                raise UnknownPageStateError(
+                    "Championcross current Viewer no longer proves the target Premium Ticket grant"
+                )
+            if self._catalog_grant_until is not None and min(
+                native_expiry,
+                self._catalog_grant_until,
+            ) <= datetime.now(UTC):
+                raise UnknownPageStateError(
+                    "Championcross current Premium Ticket grant exceeds the Catalog access bound"
+                )
+            if self._episode_id is None or self._expected_work_id is None:
+                raise UnknownPageStateError("Championcross Premium Ticket identity is unavailable")
+            try:
+                if deadline is None:
+                    ready = await page.evaluate(
+                        _WORK_TICKET_VIEWER_SCRIPT,
+                        {"episodeId": self._episode_id, "workId": self._expected_work_id},
+                    )
+                else:
+                    async with asyncio.timeout_at(deadline):
+                        ready = await page.evaluate(
+                            _WORK_TICKET_VIEWER_SCRIPT,
+                            {"episodeId": self._episode_id, "workId": self._expected_work_id},
+                        )
+                    if asyncio.get_running_loop().time() >= deadline:
+                        ready = None
+            except (PlaywrightError, TimeoutError) as exc:
+                raise UnknownPageStateError(
+                    "Championcross current Premium Ticket Viewer gate could not be checked within its deadline"
+                ) from exc
+            if ready is not True:
+                raise UnknownPageStateError(
+                    "Championcross current Viewer gate or identity conflicts with its Premium Ticket grant"
+                )
+            return
+        if self._proof is not None and self._proof.rental and self._proof.native_grant:
+            observer = self._direct_native_observer
+            if observer is None:
+                raise UnknownPageStateError("Championcross direct native grant observer is missing")
+            native_expiry = observer.require_current_grant()
+            if native_expiry is None:
+                raise UnknownPageStateError(
+                    "Championcross direct native grant is missing, expired or contradictory"
+                )
+            bounds = [native_expiry]
+            if self._catalog_grant_until is not None:
+                bounds.append(self._catalog_grant_until)
+            if self._proof.rental_granted_until is not None:
+                bounds.append(self._proof.rental_granted_until)
+            effective_expiry = min(bounds)
+            if effective_expiry <= datetime.now(UTC):
+                raise UnknownPageStateError("Championcross direct rental grant is no longer active")
+            await require_current_episode_access(
+                page,
+                episode_url=self._target_url or "",
+                proof=replace(self._proof, rental_granted_until=effective_expiry),
+            )
+            return
+        if self._proof is None or self._target_url is None:
+            raise UnknownPageStateError("Championcross free access proof has not been established")
+        await require_current_episode_access(
+            page, episode_url=self._target_url, proof=self._proof
+        )
+
     async def detect_state(self, page: Page) -> PageState:
         self._require_target(page)
         self._raise_if_guard_failed()
@@ -758,10 +2068,7 @@ class ChampioncrossAdapter(SiteAdapter):
         if observation.mode_last_page:
             if self._captured_slots != list(observation.body_slots):
                 raise UnknownPageStateError("Championcross END arrived before complete body coverage")
-            assert self._proof is not None and self._target_url is not None
-            await require_current_episode_access(
-                page, episode_url=self._target_url, proof=self._proof
-            )
+            await self._require_current_access(page)
             self._ended = True
             self._pending = None
             return PageState.END
@@ -790,7 +2097,9 @@ class ChampioncrossAdapter(SiteAdapter):
             return False
         try:
             self._raise_if_guard_failed()
-            if self._proof is not None:
+            if self._quota_resource in {"work_ticket", "premium_ticket"}:
+                await self._require_current_access(page)
+            elif self._proof is not None:
                 await require_current_episode_access(
                     page, episode_url=self._target_url, proof=self._proof
                 )
@@ -824,10 +2133,7 @@ class ChampioncrossAdapter(SiteAdapter):
             raise UnknownPageStateError("Championcross has no active body canvas to capture")
         if any(not observation.slots[index].rendered for index in observation.active_body_slots):
             raise UnknownPageStateError("Championcross active body canvas is still loading")
-        assert self._proof is not None and self._target_url is not None
-        await require_current_episode_access(
-            page, episode_url=self._target_url, proof=self._proof
-        )
+        await self._require_current_access(page)
         offset = len(self._captured_slots)
         expected = observation.body_slots[offset : offset + len(observation.active_body_slots)]
         if observation.active_body_slots != expected or self._captured_slots != list(observation.body_slots[:offset]):
@@ -923,8 +2229,11 @@ class ChampioncrossAdapter(SiteAdapter):
     async def get_content_context(self, page: Page) -> ContentContext:
         self._require_target(page)
         self._raise_if_guard_failed()
-        if self._proof is None or self._episode_id is None:
-            raise UnknownPageStateError("Championcross free access proof has not been established")
+        if self._episode_id is None or (
+            self._proof is None
+            and self._quota_resource not in {"work_ticket", "premium_ticket"}
+        ):
+            raise UnknownPageStateError("Championcross access proof has not been established")
         try:
             identity = await page.evaluate(
                 """() => {
@@ -935,27 +2244,40 @@ class ChampioncrossAdapter(SiteAdapter):
                   const root = roots.length === 1 ? roots[0] : null;
                   const header = headers.length === 1 ? headers[0] : null;
                   const link = links.length === 1 ? links[0] : null;
+                  const titleNodes = header ? [...header.querySelectorAll(
+                    'h1.ep-h-main-h[data-e2e="ehTitle"] span[data-e2e="ehEpisodeTtl"]')] : [];
                   return {route: location.href, seriesId: root?.getAttribute('data-series-id') || '',
                     headerSeriesId: header?.getAttribute('data-series-hash') || '',
+                    headerTitle: titleNodes.length === 1
+                      ? (titleNodes[0].textContent || '').replace(/\\s+/g, ' ').trim() : '',
                     workHref: link?.href || ''};
                 }"""
             )
         except PlaywrightError as exc:
             raise UnknownPageStateError("Championcross work/episode identity could not be rechecked") from exc
+        work_id = self._proof.work_id if self._proof is not None else self._expected_work_id
+        title = (
+            self._proof.episode_title
+            if self._proof is not None
+            else identity.get("headerTitle") if isinstance(identity, dict) else None
+        )
         if (
             not isinstance(identity, dict)
             or identity.get("route") != self._target_url
-            or identity.get("seriesId") != self._proof.work_id
-            or identity.get("headerSeriesId") != self._proof.work_id
-            or identity.get("workHref") != f"https://{ALLOWED_HOST}/series/{self._proof.work_id}"
+            or work_id is None
+            or identity.get("seriesId") != work_id
+            or identity.get("headerSeriesId") != work_id
+            or identity.get("workHref") != f"https://{ALLOWED_HOST}/series/{work_id}"
             or (self._expected_work_id is not None and identity.get("seriesId") != self._expected_work_id)
+            or not isinstance(title, str)
+            or not title
         ):
             raise UnknownPageStateError("Championcross Viewer changed work or episode before END")
         return ContentContext(
             content_id=self._episode_id,
-            work_id=self._proof.work_id,
+            work_id=work_id,
             episode_id=self._episode_id,
-            title=self._proof.episode_title,
+            title=title,
         )
 
     async def go_next(self, page: Page) -> None:
@@ -1019,10 +2341,7 @@ class ChampioncrossAdapter(SiteAdapter):
                 reason="Championcross terminal marker did not follow complete body coverage",
             )
             self._require_layout(observed)
-            assert self._proof is not None and self._target_url is not None
-            await require_current_episode_access(
-                page, episode_url=self._target_url, proof=self._proof
-            )
+            await self._require_current_access(page)
             self._pending = None
             self._ended = True
             return
@@ -1132,11 +2451,9 @@ class ChampioncrossAdapter(SiteAdapter):
             raise UnknownPageStateError("Championcross Viewer slot mapping changed during capture")
 
     async def _arm_native_capture(self, page: Page, slots: tuple[int, ...]) -> None:
-        assert self._target_url is not None and self._proof is not None
+        assert self._target_url is not None
         if slots:
-            await require_current_episode_access(
-                page, episode_url=self._target_url, proof=self._proof
-            )
+            await self._require_current_access(page)
         try:
             await page.evaluate(
                 "([route, slots, byteLimit]) => "
@@ -1172,7 +2489,14 @@ class ChampioncrossAdapter(SiteAdapter):
 
     def _raise_if_guard_failed(self) -> None:
         if self._guard is not None:
-            self._guard.raise_if_failed()
+            try:
+                self._guard.raise_if_failed()
+            except UnknownPageStateError as exc:
+                if self._work_ticket_action_attempted or self._premium_ticket_action_attempted:
+                    raise AccessConsumptionUnconfirmedError(
+                        "Championcross ticket entry violated its target-bound route; retry is forbidden"
+                    ) from exc
+                raise
 
 
 __all__ = ["ChampioncrossAdapter"]

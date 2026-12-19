@@ -1212,8 +1212,21 @@ def test_batch_policy_registry_contains_supported_sites() -> None:
     assert herosweb_policy.supported_access_resources() == ()
     assert herosweb_policy.grant_only_supported_access_resources() == ()
     championcross_policy = cli._batch_policy_registry().create("championcross")
-    assert championcross_policy.supported_access_resources() == ()
-    assert championcross_policy.grant_only_supported_access_resources() == ()
+    assert championcross_policy.supported_access_resources() == ("work_ticket", "premium_ticket")
+    assert championcross_policy.grant_only_supported_access_resources() == (
+        "work_ticket", "premium_ticket",
+    )
+    assert cli._grant_only_resource_passes(championcross_policy) == (
+        "work_ticket", "premium_ticket",
+    )
+    championcross_grant_only = _parser().parse_args(
+        ["batch", "run", "--site", "championcross", "--grant-only", "work_ticket"]
+    )
+    assert championcross_grant_only.grant_only == "work_ticket"
+    championcross_premium_grant_only = _parser().parse_args(
+        ["batch", "run", "--site", "championcross", "--grant-only", "premium_ticket"]
+    )
+    assert championcross_premium_grant_only.grant_only == "premium_ticket"
     younganimal_policy = cli._batch_policy_registry().create("younganimal")
     assert younganimal_policy.supported_access_resources() == ("work_ticket", "premium_ticket")
     assert younganimal_policy.grant_only_supported_access_resources() == ("work_ticket", "premium_ticket")
@@ -3747,6 +3760,68 @@ async def test_batch_interruption_does_not_start_next_candidate(
 
     assert events == ["new", "execute:1", "close"]
     assert expected_note in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_quota_failure_stops_before_later_candidate(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    events: list[str] = []
+
+    class FakeSession:
+        async def new_page(self) -> object:
+            events.append("new")
+            return object()
+
+        async def close_page(self, _page: object) -> None:
+            events.append("close")
+
+    class FakeExecutor:
+        async def execute_candidate(
+            self, _page: object, candidate: object, **_kwargs: object
+        ) -> object:
+            events.append(f"execute:{candidate.item_id}:{candidate.quota_resource}")
+            raise cli.CandidateExecutionError(
+                "Work Ticket consumption is unknown; replay is forbidden",
+                resource_consumed=None,
+            )
+
+    args = SimpleNamespace(
+        output_root=Path("output/batch"),
+        library_dir=Path("output/Books"),
+        max_pages=1000,
+        max_same_content=3,
+        keep_open=False,
+    )
+    candidates = [
+        SimpleNamespace(
+            item_id=item_id,
+            source_id=item_id + 10,
+            work_id=item_id,
+            site="championcross",
+            metadata={},
+            access_strategy="quota",
+            consumes_quota=True,
+            quota_resource="work_ticket",
+            quota_commit_mode="after_observed_consumption",
+            local_completion=False,
+        )
+        for item_id in (1, 2)
+    ]
+
+    with pytest.raises(cli.CandidateExecutionError) as caught:
+        await cli._execute_batch_candidates(
+            args,
+            FakeSession(),
+            FakeExecutor(),
+            candidates,
+            phase="work-ticket",
+            inter_candidate_delay_ms=0,
+        )
+
+    assert caught.value.resource_consumed is None
+    assert events == ["new", "execute:1:work_ticket", "close"]
+    assert "FAILED (stopping batch)" in capsys.readouterr().err
 
 
 async def test_batch_empty_candidate_list_has_no_candidate_delay(
