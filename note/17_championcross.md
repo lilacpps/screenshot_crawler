@@ -11,6 +11,16 @@ existing GUI URL registration, and complete-list preview are connected.
 PROGRESS gates and the runbook are tracked at
 `runbooks/championcross-free/PROGRESS.md`.
 
+## Ticket extension plan — PLANNED / NOT YET IMPLEMENTED
+
+Work/Premium Ticket対応の採用済み実装計画は
+[championcross-tickets runbook](../runbooks/championcross-tickets/README.md) と
+[PROGRESS](../runbooks/championcross-tickets/PROGRESS.md) で管理する。
+Hanayume/Younganimalと同一方式を前提に、DB話URL直行、Work→Premium、optional
+gacha、同一Page取得とgrant-onlyを段階実装する計画。現行の自動チケット利用・
+grant-onlyは未対応のままで、この文書作成では実操作・production変更は行っていない。
+実装がlandした段階で以下の現行snapshotとsite README・上位仕様を同期する。
+
 ## Current Discovery behavior
 
 - Accepts only the canonical Work target

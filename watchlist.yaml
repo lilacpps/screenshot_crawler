@@ -3206,3 +3206,31 @@ targets:
     url: https://championcross.jp/series/d25778a8afa97
     enabled: true
     label: 海が走るエンドロール
+
+  - key: kimiha-yotsubano-kuroobaa-championcross
+    work_key: kimiha-yotsubano-kuroobaa
+    site: championcross
+    url: https://championcross.jp/series/f744ef1a6decb
+    enabled: true
+    label: きみは四葉のクローバー
+
+  - key: bakigaiden-retsukaiou-championcross
+    work_key: bakigaiden-retsukaiou
+    site: championcross
+    url: https://championcross.jp/series/f902e34463596
+    enabled: true
+    label: バキ外伝 烈海王は異世界転生しても一向にかまわんッッ
+
+  - key: shigurui-championcross
+    work_key: shigurui
+    site: championcross
+    url: https://championcross.jp/series/81a913e86c2d7
+    enabled: true
+    label: シグルイ
+
+  - key: bonkura-inyou-shi-no-oniyome-championcross
+    work_key: bonkura-inyou-shi-no-oniyome
+    site: championcross
+    url: https://championcross.jp/series/1b5a308a46824
+    enabled: true
+    label: ぼんくら陰陽師の鬼嫁
