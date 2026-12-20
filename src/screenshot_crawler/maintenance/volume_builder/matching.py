@@ -21,6 +21,17 @@ from .planner import Boundary, MappingDraft, row_label
 from .reference_sources import reference_location
 
 _PART = re.compile(r"\(\s*([1-9][0-9]*)\s*\)$|\(?\s*(前編|中編|後編)\s*\)?$")
+# Include unsupported units to reject their split numbers as custom counters, too.
+_KANJI_CHARS = "〇零一二三四五六七八九十百千壱壹弐貳貮参參肆伍陸漆捌玖拾佰仟阡万萬億兆廿卅"
+_KANJI_HEADER = re.compile(rf"^(第\s*)?([{_KANJI_CHARS}0-9]+)\s*(話|回)")
+_KANJI_SECOND_HEADER = re.compile(
+    rf"(?:^|[\s/+&])(?:第\s*)?[{_KANJI_CHARS}]+\s*(?:話|回)(?=$|[\s(/+&])",
+)
+_KANJI_ALIASES = str.maketrans({
+    "零": "〇", "壱": "一", "壹": "一", "弐": "二", "貳": "二", "貮": "二",
+    "参": "三", "參": "三", "肆": "四", "伍": "五", "陸": "六", "漆": "七",
+    "捌": "八", "玖": "九", "拾": "十", "佰": "百", "仟": "千", "阡": "千",
+})
 _SPECIAL = re.compile(
     r"番外|外伝|特典|おまけ|試し読み|[0-9]+[/-][0-9]+|(?<![0-9])[0-9]+\.[0-9]+(?!\w)"
     r"|第\s*[0-9]+(?:\.[0-9]+)?\s*話|#\s*[0-9]+\s*話"
@@ -54,6 +65,29 @@ class Chapter:
     subtitle: str
 
 
+def _kanji_number(value: str) -> int | None:
+    """Read an explicit chapter counter, never numbers inside its subtitle or part."""
+    value = value.translate(_KANJI_ALIASES)
+    digits = "〇一二三四五六七八九"
+    if re.fullmatch(r"[〇一二三四五六七八九]{1,6}", value):
+        number = int("".join(str(digits.index(char)) for char in value))
+    elif value and re.fullmatch(
+        r"(?:[一二三四五六七八九]?千)?(?:[一二三四五六七八九]?百)?"
+        r"(?:[一二三四五六七八九]?十)?[一二三四五六七八九]?", value,
+    ):
+        number, digit = 0, 0
+        for char in value:
+            if char in digits:
+                digit = digits.index(char)
+            else:
+                number += (digit or 1) * {"十": 10, "百": 100, "千": 1000}[char]
+                digit = 0
+        number += digit
+    else:
+        return None
+    return number or None
+
+
 def _counter(value: str | None) -> tuple[Chapter, str, bool] | None:
     text = (value or "").strip()
     # Preserve circled split numbers before NFKC, including inside a header wrapper.
@@ -67,6 +101,13 @@ def _counter(value: str | None) -> tuple[Chapter, str, bool] | None:
         if closing < 0:
             return None
         text = text[1:closing] + " " + text[closing + 1:].strip()
+    text = text.strip()
+    header = _KANJI_HEADER.match(text)
+    if header is not None and any(char in _KANJI_CHARS for char in header[2]):
+        number = _kanji_number(header[2])
+        if number is None:
+            return None
+        text = f"{header[1] or ''}{number}{header[3]}{text[header.end():]}"
     text = re.sub(r"^((?:第\s*)?[0-9]+)\s+(話|回)(?=\s|\(|$)", r"\1\2", text)
     match = _COUNTER.fullmatch(text.strip())
     if match is None:
@@ -92,7 +133,7 @@ def _counter(value: str | None) -> tuple[Chapter, str, bool] | None:
             return None
         suffix, rest = "ordinal " + unit[1].casefold(), unit[2] or ""
     rest = rest.strip()
-    if _SPECIAL.search(rest):
+    if _SPECIAL.search(rest) or _KANJI_SECOND_HEADER.search(rest):
         return None
     leading_part = re.match(r"^\(\s*([1-9][0-9]*)\s*\)(?:\s+|$)", rest)
     part: int | str | None = int(leading_part[1]) if leading_part else None

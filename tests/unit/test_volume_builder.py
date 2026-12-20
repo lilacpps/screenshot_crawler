@@ -2245,17 +2245,29 @@ def _split_reference(work, site="piccoma"):
     (("第29話", "第30話", "第31話", "第32話", "第33話"), True),
     (("拷問29", "拷問30", "拷問31", "拷問32", "拷問33"), True),
     (("航海29", "航海30", "航海31", "航海32", "航海33"), True),
+    (("第二十九話", "第三十話", "第三十一話", "第三十二話", "第三十三話"), True),
+    (("第弐拾玖話", "第参拾話 (1)", "第参拾話 (2)", "第三十一話", "第三十二話", "第三十三話"), True),
+    (("第二十九話", "第三十話 (2)", "第三十一話", "第三十二話", "第三十三話"), False),
+    (("第二十九話", "第三十話 (1)", "第三十話 (3)", "第三十一話", "第三十二話", "第三十三話"), False),
+    (("第二十九話", "第三十話", "第三十一話", "第三十話", "第三十二話", "第三十三話"), False),
     (("第29話", "第30話②", "第30話③", "第31話", "第32話", "第33話"), False),
     (("航海29", "航海30②", "航海30③", "航海31", "航海32", "航海33"), False),
     (("第29話", "第30話①", "第30話③", "第31話", "第32話", "第33話"), False),
     (("第29話", "第30話〜第31話", "第32話", "第33話"), False),
     (("第29話", "第30話", "第31話", "第30話", "第32話", "第33話"), False),
 ])
-def test_cross_site_start_matches_only_the_unique_leading_part(library, labels, found):
+@pytest.mark.parametrize("reference_kanji", [False, True])
+def test_cross_site_start_matches_only_the_unique_leading_part(library, labels, found, reference_kanji):
     catalog, watchlist, root, work, _, add = library
     rows = [add(index, label=label) for index, label in enumerate(labels, 1)]
     inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
     reference = _split_reference(work)
+    if reference_kanji:
+        titles = ("第弐拾玖話", "第参拾話 (1)", "第参拾話 (2)", "第三十一話", "第三十二話", "第三十三話")
+        episodes = tuple(replace(episode, title=title)
+                         for episode, title in zip(reference.episodes, titles, strict=True))
+        reference = make_reference("98", (work.title, work.author, episodes),
+                                   (work.title, reference.books))
     draft, issues = match_reference(inventory, MappingDraft(), reference)
     matches = {item.volume: item.source_id for item in draft.boundaries}
     if found:
@@ -2274,6 +2286,8 @@ def test_cross_site_start_matches_only_the_unique_leading_part(library, labels, 
     "第30話 2.5", "第30話 2026/11/27", "第30話 11-27",
     "拷問30.5", "拷問30〜31", "拷問30 番外編", "拷問30 / 拷問31", "拷問30 第31話",
     "拷問30 / #31", "拷問30 / EPISODE.31", "第30話 / #31",
+    "第三十話 特典", "第三十巻", "第三十話～第三十一話", "第三十話 / 第三十一話",
+    "第三十話 / 第31話", "第30話 / 第三十一話",
 ])
 def test_matcher_refuses_extras_ranges_dates_and_decimal_chapters(label):
     assert chapter(label) is None
@@ -2285,6 +2299,9 @@ def test_matcher_refuses_extras_ranges_dates_and_decimal_chapters(label):
     "第30話 (3)／第31話 (1)",
     "第30話 (2)／第32話 (1)",
     "第30話 (2)／第31話 (2)",
+    "第三十話 (2)／第三十一話 (1)",
+    "第三十話 (2)／第三十二話 (1)",
+    "第三十話 (2)／第三十一話 (2)",
 ])
 def test_cross_site_reference_compound_rows_preserve_only_proven_starts(library, site, compound):
     catalog, watchlist, root, work, _, add = library
@@ -2307,7 +2324,7 @@ def test_cross_site_reference_compound_rows_preserve_only_proven_starts(library,
         )
     draft, _ = match_reference(inventory, MappingDraft(), reference)
     starts = {entry.volume: entry.source_id for entry in draft.boundaries}
-    valid = compound == "第30話 (2)／第31話 (1)"
+    valid = compound in {"第30話 (2)／第31話 (1)", "第三十話 (2)／第三十一話 (1)"}
     assert (starts.get(2) == rows[1][1].id) == valid
     assert (2 in draft.unresolved_volumes) != valid
     # A later part cannot start a volume, even when its leading part is in a compound row.
