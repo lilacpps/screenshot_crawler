@@ -50,6 +50,7 @@ EPISODE_LABEL = "\u7b2c4\u8a71\u305d\u306e1"
 SITE_SUFFIX = "\uFF5C\u30AB\u30C9\u30B3\u30DF (\u30B3\u30DF\u30C3\u30AF\u30A6\u30A9\u30FC\u30AB\u30FC)"
 RIFF = b"RIFF"
 DECEMBER_SHORT_AND_PR_LAYOUTS = {
+    "paired_first_pr_pair_bridge_with_recommendation": (22, 13, (11, 12)),
     "direct_first_two_pr_pairs_end_bridge": (5, 6, (3, 4, 5)),
     "direct_first_two_pr_pairs_end_bridge_short": (1, 4, (1, 2, 3)),
     "direct_first_final_pr_two_pairs_double_end": (6, 6, (3, 4, 5)),
@@ -323,6 +324,7 @@ def _reader_html(
         "content_first_final_pr_pair_recommendation", "beginning_end_final_pr_pair_recommendation",
         "direct_first_pr_pair_bridge", "direct_first_pr_pair_bridge_single",
         "direct_first_pr_pair_bridge_with_recommendation", "paired_first_pr_pair_bridge",
+        "paired_first_pr_pair_bridge_with_recommendation",
     }:
         content_first_bridge = reader_layout.startswith("content_first_final_pr_bridge")
         beginning_end_bridge = reader_layout == "beginning_end_final_pr_bridge"
@@ -372,7 +374,8 @@ def _reader_html(
             final_singleton and not beginning_end_bridge and not reader_layout.endswith("_no_recommendation")
         ):
             pages.append({"images": [], "end_numbers": ["1", "2"]} if reader_layout.endswith("double_end") else {"images": [], "trailing": True})
-        if reader_layout == "direct_first_pr_pair_bridge_with_recommendation":
+        if reader_layout in {"direct_first_pr_pair_bridge_with_recommendation",
+                             "paired_first_pr_pair_bridge_with_recommendation"}:
             pages.append({"images": [], "trailing": True})
             if final_pr_fault == "secondary_missing":
                 pages[-1]["trailing"] = False
@@ -1098,7 +1101,7 @@ def _native_capture_html(
 def _reader_build_html(html: str, reader_build: str) -> str:
     if reader_build == "legacy":
         return html
-    assert reader_build == "20261118"
+    assert reader_build in {"20261118", "20261220"}
     # Observed public-reader classes; the synthetic sources remain unchanged.
     for old, new in (
         ("_mainScreen_191o7_1", "_mainScreen_1omf6_1"),
@@ -1109,6 +1112,9 @@ def _reader_build_html(html: str, reader_build: str) -> str:
         ("_endOfBook_1w5tt_50", "_endOfBook_1iarr_51"),
     ):
         html = html.replace(old, new)
+    if reader_build == "20261220":
+        html = html.replace("_root_1ncjq_21", "_root_122tk_21")
+        html = html.replace("_cover_1ncjq_33", "_cover_122tk_33")
     return html
 
 
@@ -1298,7 +1304,7 @@ async def _run_native_capture_fixture(
     "fault", [None, "wrong_blob", "mutate", "transform", "unused_pr_mutate"]
 )
 @pytest.mark.parametrize("direct_first", [False, True])
-@pytest.mark.parametrize("reader_build", ["legacy", "20261118"])
+@pytest.mark.parametrize("reader_build", ["legacy", "20261118", "20261220"])
 async def test_kadocomi_native_capture_requires_source_mapping_and_stable_full_frame(
     browser_page: Page, fault: str | None, direct_first: bool, reader_build: str
 ) -> None:
@@ -1373,12 +1379,13 @@ async def test_kadocomi_native_capture_requires_source_mapping_and_stable_full_f
     ["duplicate_screen", "duplicate_root", "unknown_screen", "unknown_root",
      "unknown_canvas", "unknown_beginning"],
 )
+@pytest.mark.parametrize("reader_build", ["20261118", "20261220"])
 async def test_kadocomi_updated_reader_rejects_unknown_or_ambiguous_dom(
-    browser_page: Page, fault: str
+    browser_page: Page, fault: str, reader_build: str
 ) -> None:
     await _install_reader_routes(
         browser_page, _fixture_images(6),
-        reader_layout="direct_first_final_pr_no_recommendation", reader_build="20261118",
+        reader_layout="direct_first_final_pr_no_recommendation", reader_build=reader_build,
     )
     adapter = KadocomiAdapter()
     await adapter.prepare_page(browser_page)
@@ -1410,7 +1417,7 @@ async def test_kadocomi_updated_reader_rejects_unknown_or_ambiguous_dom(
 
 @pytest.mark.parametrize(
     ("computed_direction", "reader_build"),
-    [("ltr", "legacy"), ("rtl", "legacy"), ("rtl", "20261118")],
+    [("ltr", "legacy"), ("rtl", "legacy"), ("rtl", "20261118"), ("rtl", "20261220")],
 )
 @pytest.mark.parametrize(
     "reader_layout", [
@@ -1592,6 +1599,10 @@ async def test_kadocomi_runner_captures_right_to_left_spread_and_requires_explic
             else:
                 assert final_snapshot["markerSlideIndexes"] == [end_index - 1, end_index, end_index]
                 assert final_snapshot["secondaryEndMarkerSlideIndexes"] == []
+        if reader_layout == "paired_first_pr_pair_bridge_with_recommendation":
+            assert adapter._reader_layout == "paired_first_pr_pair_bridge"
+            assert final_snapshot["markerSlideIndexes"] == [12, 13, 13]
+            assert final_snapshot["secondaryEndMarkerSlideIndexes"] == [14]
         if reader_layout == "beginning_end_pr_pair_end_bridge":
             assert await browser_page.evaluate("window.__beginningKeyCount") == 1
             assert final_snapshot["secondaryEndMarkerSlideIndexes"] == [0]
@@ -2496,7 +2507,7 @@ async def _seed_kadocomi_batch_candidate(
         *DECEMBER_SHORT_AND_PR_LAYOUTS,
     ],
 )
-@pytest.mark.parametrize("reader_build", ["legacy", "20261118"])
+@pytest.mark.parametrize("reader_build", ["legacy", "20261118", "20261220"])
 async def test_kadocomi_batch_discovers_captures_packages_and_completes(
     browser_page: Page,
     tmp_path: Path,
@@ -2648,6 +2659,7 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
             "direct_first_pr_pair_double_end", "direct_first_pr_pair_recommendation",
             "direct_first_final_pr_bridge_secondary_end",
             "direct_first_pr_pair_bridge", "paired_first_pr_pair_bridge",
+            "paired_first_pr_pair_bridge_with_recommendation",
         ) for fault in (
             "missing_pr", "duplicate_pr", "wrong_number", "wrong_owner", "content_at_bridge",
             "wrong_end", "extra_slide", "first_none", "first_skip", "second_none", "second_skip", "async_pr",
@@ -2656,10 +2668,13 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
             "secondary_missing", "secondary_duplicate", "secondary_wrong_owner",
             "secondary_wrong_number", "secondary_outside", "final_missing", "final_pair", "duplicate_main",
         )],
-        *[f"sequence_direct_first_pr_pair_bridge_with_recommendation_{fault}" for fault in (
+        *[f"sequence_{layout}_{fault}" for layout in (
+            "direct_first_pr_pair_bridge_with_recommendation",
+            "paired_first_pr_pair_bridge_with_recommendation",
+        ) for fault in (
             "secondary_missing", "secondary_wrong_owner", "secondary_wrong_number",
             "content_at_recommendation", "extra_slide", "second_skip",
-        )],
+        ) if layout.startswith("direct_") or fault not in {"extra_slide", "second_skip"}],
         "sequence_direct_first_two_pr_pairs_wrong_number",
         "sequence_direct_first_two_pr_pairs_second_none",
         *[f"sequence_paired_first_two_pr_pairs_{fault}" for fault in (
@@ -2868,6 +2883,8 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
         ) if failure.startswith(f"sequence_{name}_"))
         suffix = failure.removeprefix(f"sequence_{layout}_")
         options["reader_layout"] = layout
+        if layout == "paired_first_pr_pair_bridge_with_recommendation":
+            options["reader_build"] = "20261220"
         if layout in DECEMBER_SHORT_AND_PR_LAYOUTS:
             images = _fixture_images(DECEMBER_SHORT_AND_PR_LAYOUTS[layout][0])
         elif layout in {"beginning_end_final_pr_bridge", "content_first_pr_pair_bridge"}:

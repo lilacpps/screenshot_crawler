@@ -170,7 +170,7 @@ NATIVE_OBSERVER_INIT_SCRIPT = r"""(() => {
   state.contentCanvasRow = (node, firstSlide) => {
     if (node.tagName === 'DIV' && hasClassPrefix(node, '_pageCanvasWrapper_'))
       return [...node.querySelectorAll('canvas')];
-    if (node.tagName === 'CANVAS' && (hasClassPrefix(node, '_root_bx4cr_') || hasClassPrefix(node, '_root_1ncjq_')) &&
+    if (node.tagName === 'CANVAS' && (hasClassPrefix(node, '_root_bx4cr_') || hasClassPrefix(node, '_root_1ncjq_') || hasClassPrefix(node, '_root_122tk_')) &&
         node.closest('.splide__slide') === firstSlide &&
         firstSlide.querySelectorAll('[data-type="contents"]').length === 1)
       return [node];
@@ -199,7 +199,7 @@ NATIVE_OBSERVER_INIT_SCRIPT = r"""(() => {
     if (wrapperCanvasRows.some(row => row === null)) return {status: 'content_wrapper_shape'};
     const wrapperCanvasCount = wrapperCanvasRows.reduce((total, canvases) => total + canvases.length, 0);
     if (wrapperCanvasRows.some(canvases =>
-      canvases.length !== 1 || !(hasClassPrefix(canvases[0], '_root_bx4cr_') || hasClassPrefix(canvases[0], '_root_1ncjq_')))) {
+      canvases.length !== 1 || !(hasClassPrefix(canvases[0], '_root_bx4cr_') || hasClassPrefix(canvases[0], '_root_1ncjq_') || hasClassPrefix(canvases[0], '_root_122tk_')))) {
       return {status: wrapperCanvasCount === 0 ? 'content_loading' : 'content_wrapper_shape'};
     }
     const allEndNodes = [...root.querySelectorAll('div[data-type="end-of-book"]')];
@@ -380,7 +380,7 @@ NATIVE_CAPTURE_SCRIPT = r"""async args => {
   const typedContent = [...active.querySelectorAll('[data-type="contents"]')];
   const canvasRows = typedContent.map(node => state.contentCanvasRow(node, slides[0]));
   if (canvasRows.some(row => row === null || row.length !== 1 ||
-      ![...row[0].classList].some(name => (name.startsWith('_root_bx4cr_') || name.startsWith('_root_1ncjq_')))))
+      ![...row[0].classList].some(name => (name.startsWith('_root_bx4cr_') || name.startsWith('_root_1ncjq_') || name.startsWith('_root_122tk_')))))
     return fail('content_wrapper_shape');
   const canvases = canvasRows.map(row => row[0]);
   const currentSlots = canvases.map(canvas => state.idForCanvas(canvas));

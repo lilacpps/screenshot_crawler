@@ -2,6 +2,21 @@
 
 ## Current phase
 
+The December 20 maintenance also recognizes the observed canvas
+`_root_122tk_21` and overlay `_cover_122tk_33`. Run 45255 (Source 66414)
+stopped before capture because its canvas class was unknown. Existing reader
+layout, native source/pixel, ownership and guarded navigation checks still apply.
+Its paired-first PR-pair bridge layout also permits the observed single empty
+recommendation slide immediately after the main END. The saved reader contains
+22 body canvases, PR pair at index 11, mixed PR/END at 12, main END pair at 13
+and secondary recommendation END at 14. Capture stops at 13 after both guarded
+PR turns; the recommendation must retain its exact ownership/shape and no body.
+Validation evidence and live-verification limits are in `note/12_kadocomi.md`.
+The affected episode completed a dedicated live direct run: 22 native WebPs,
+explicit END at index 13, and ZIP CRC/decoding/byte checks passed. Reopening
+confirmed the first slide. Operational Catalog/Books and failed history remain;
+the normal Batch was not rerun.
+
 The December 12 maintenance supports four observed five-PR-marker profiles on
 `KC_003002_S`: direct-first final singleton + two empty PR pairs + double main
 END; the same tail with recommendation END for direct-first or paired-first;
@@ -512,13 +527,21 @@ is described in the Discovery contract above.
 
 ## Reader class compatibility (2026-11-18)
 
-The original reader classes and the observed 2026-11-18 build are supported.
+The original reader classes and the observed 2026-11-18 and 2026-12-20 builds
+are supported.
 The latter uses `_mainScreen_1omf6_1`, `.splide._root_uhrbw_1`,
 canvas `_root_1ncjq_21`, overlay `_cover_1ncjq_33`, beginning root
 `_root_1iarr_1`, and secondary END `_endOfBook_1iarr_51`. Observer, native
 capture and every guarded page-turn path recognize these alternatives while
 retaining unique screen/root, exact topology, source/pixel and navigation proof.
 Unknown builds remain unsupported; there is no generic carousel fallback.
+
+The December 20 saved diagnostic for
+`KC_007220_S:KC_0072200001300021_E` retains the November screen/root and
+beginning/secondary END classes, with canvas `_root_122tk_21` and overlay
+`_cover_122tk_33`. These explicit alternatives are recognized by the observer,
+native capture, overlay selection and guarded first/final-page turns. Other
+canvas/overlay classes do not become supported by this change.
 
 The old observer returned `root/screenCount=0` on the rendered reader and timed
 out before capture. The reported `KC_019661_S:KC_0196610000600021_E` target

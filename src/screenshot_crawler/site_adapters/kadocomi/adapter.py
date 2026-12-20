@@ -189,7 +189,7 @@ _READ_EPISODE_METADATA_SCRIPT = r"""() => {
   };
 }"""
 
-# Only the two observed reader builds are selected. Keep union counts strict so
+# Only the observed reader classes are selected. Keep union counts strict so
 # a recommendation carousel or duplicate reader cannot become a page-turn target.
 _NAVIGATION_TARGET_SCRIPT = r"""() => {
   const screens = [...document.querySelectorAll('._mainScreen_191o7_1, ._mainScreen_1omf6_1')];
@@ -208,12 +208,12 @@ _NAVIGATION_TARGET_SCRIPT = r"""() => {
       wrappers.some(wrapper => {
         const canvases = [...wrapper.querySelectorAll('canvas')];
         return canvases.length !== 1 ||
-          ![...canvases[0].classList].some(name => (name.startsWith('_root_bx4cr_') || name.startsWith('_root_1ncjq_')));
+          ![...canvases[0].classList].some(name => (name.startsWith('_root_bx4cr_') || name.startsWith('_root_1ncjq_') || name.startsWith('_root_122tk_')));
       }))
     return {ok: false, reason: 'content_wrapper_shape'};
   const rootRect = root.getBoundingClientRect();
   if (rootRect.width <= 0 || rootRect.height <= 0) return {ok: false, reason: 'root_geometry'};
-  const covers = [...active[0].querySelectorAll('._cover_bx4cr_11, ._cover_1ncjq_33')]
+  const covers = [...active[0].querySelectorAll('._cover_bx4cr_11, ._cover_1ncjq_33, ._cover_122tk_33')]
     .filter(node => {
       const rect = node.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 &&
@@ -494,7 +494,7 @@ _DIRECT_FIRST_ARROW_SAFE_SCRIPT = r"""() => {
       active[0] !== slides[0] || nodes.length !== 1 || nodes[0].tagName !== 'CANVAS' ||
       beginnings.length !== 1 || beginnings[0].closest('.splide__slide') !== slides[0] ||
       nodes[0].closest('div[data-type="beginning"]') !== beginnings[0] || !visible(beginnings[0]) ||
-      ![...nodes[0].classList].some(name => (name.startsWith('_root_bx4cr_') || name.startsWith('_root_1ncjq_'))) || !visible(nodes[0]) ||
+      ![...nodes[0].classList].some(name => (name.startsWith('_root_bx4cr_') || name.startsWith('_root_1ncjq_') || name.startsWith('_root_122tk_'))) || !visible(nodes[0]) ||
       [...document.querySelectorAll('[role="dialog"], dialog')].some(visible) ||
       (document.activeElement !== document.body && document.activeElement !== document.documentElement))
     return {ok: false};
@@ -552,7 +552,7 @@ _PAIRED_FIRST_PR_ARROW_SAFE_SCRIPT = r"""args => {
   const canvases = contents.length === 1 ? [...contents[0].querySelectorAll('canvas')] : [];
   if (args.bridge ? contents.length !== 0 :
       (contents.length !== 1 || !prefix(contents[0], '_pageCanvasWrapper_') ||
-       canvases.length !== 1 || !(prefix(canvases[0], '_root_bx4cr_') || prefix(canvases[0], '_root_1ncjq_'))))
+       canvases.length !== 1 || !(prefix(canvases[0], '_root_bx4cr_') || prefix(canvases[0], '_root_1ncjq_') || prefix(canvases[0], '_root_122tk_'))))
     return {ok: false, reason: 'final_slot'};
   const ends = [...root.querySelectorAll('div[data-type="end-of-book"]')];
   if (ends.length !== (args.doubleEnd || bridgeRecommendation ? 4 : (noRecommendation || secondaryEnd ? 2 : 3)))
@@ -635,7 +635,7 @@ _CONTENT_FIRST_FINAL_PR_ARROW_SAFE_SCRIPT = r"""args => {
       finalPR.getAttribute('data-n') !== '2' || finalPR.closest('div[data-type="beginning"]') !== null ||
       !contained(finalPR, active[0]) || !visible(finalPR))
     return {ok: false, reason: 'pr_role_or_geometry'};
-  if (finalContents.length !== 1 || finalCanvases.length !== 1 || !(prefix(finalCanvases[0], '_root_bx4cr_') || prefix(finalCanvases[0], '_root_1ncjq_')))
+  if (finalContents.length !== 1 || finalCanvases.length !== 1 || !(prefix(finalCanvases[0], '_root_bx4cr_') || prefix(finalCanvases[0], '_root_1ncjq_') || prefix(finalCanvases[0], '_root_122tk_')))
     return {ok: false, reason: 'final_slot'};
   if (endSlide.querySelectorAll('div[data-type="contents"]').length !== 0 || mainEnd.length !== 2 ||
       endNumbers[0] !== '1' || endNumbers[1] !== '2' || mainEnd.some(node => !contained(node, endSlide)))
@@ -1551,13 +1551,7 @@ class KadocomiAdapter(SiteAdapter):
                 marker_count == 3 and marker_numbers == ["2", "1", "2"]
                 and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2]
                 and marker_indexes[1] >= 3
-                and (
-                    len(rows) == marker_indexes[1] + 1
-                    or (
-                        snapshot.get("directFirstContent") is True
-                        and len(rows) == marker_indexes[1] + 2
-                    )
-                )
+                and len(rows) in (marker_indexes[1] + 1, marker_indexes[1] + 2)
             ):
                 end_index = marker_indexes[1]
                 layout = (
@@ -1565,7 +1559,7 @@ class KadocomiAdapter(SiteAdapter):
                     else _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT
                 )
                 expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
-                # The direct-first variant can have one recommendation after the main END.
+                # Both observed variants can have one recommendation after the main END.
                 expected_secondary_indexes = [end_index + 1] if len(rows) == end_index + 2 else []
                 expected_prs = [("1", end_index - 2), ("2", end_index - 2), ("1", end_index - 1)]
             else:

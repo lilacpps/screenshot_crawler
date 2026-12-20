@@ -1,3 +1,53 @@
+## canvasとページ送り領域のクラス変更（2026-12-20）
+
+最新の通常Batch metrics
+`20261220T092316995774+0900-kadocomi-normal-4d9df777f2934bfab7f725f1d53d8c99.jsonl`
+では、Run 45255（Item 66107 / Source 66414）が
+`UnknownPageStateError: Kadocomi initial viewer variant is unsupported` で本文保存前に停止した。
+対象は『アフタヌーンティーはいかがですか？』第7話＜後半＞、
+`KC_007220_S:KC_0072200001300021_E`。保存DOMの本文canvasは22枚で、
+canvasが `_root_122tk_21`、クリック領域が `_cover_122tk_33` へ変わっている。
+screen/root、本文wrapper、END/PRのクラスは既存の認識範囲だった。
+
+同じ保存DOMのreader内は、本文11見開き（22ページ）、空のPR n=1/2、
+空のPR n=1・main END n=2、空のmain END n=1/2、番号なしsecondary ENDの順。
+従来の `paired_first_pr_pair_bridge` は推薦なしのみ受け入れていたため、
+クラスの対応だけでは次の構成判定で停止する。このprofileにも、観測済みの
+END直後の空の推薦スライドを最大1枚認める。既存のdirect-first版と同じく
+番号なしsecondary ENDのクラス・所有・正の内包geometryと本文不在を検証する。
+本文22ページを右→左で保存し、PR2スライドを各1回進み、index 13のmain ENDで終了する。
+index 14の推薦へは進まず保存もしない。余剰スライド、推薦マーカーの欠落・移動、
+本文混入、不正なPR、停止・スキップは引き続き拒否する。
+
+現行実装は、この観測済みcanvas prefixとoverlay classを既存の候補へ追加する。
+observer・native capture・overlay選択・冒頭/末尾のArrowLeft検証で同じ候補を使う。
+本文構成、各マーカーの番号・所有・geometry、Blob/WebPと全RGBA照合、
+exact next slide、max_pages、same-content guardは既存の条件を維持する。
+未確認のクラスや構成は引き続きfail-closed。Core・アクセス判定・Catalogは変更しない。
+CLI・設定・出力は既存のdirect crawl / Batchとnative WebP ZIPを使う。
+
+新クラスの人工viewerを既存Chromium testsへ追加し、修正前の通常/直接canvasの
+2ケースが初期snapshotで失敗することを確認した。実際と同じ22ページ・推薦ありの
+人工viewerも、クラス対応のみの実装では構成判定で失敗することを確認した。
+検証ログと隔離出力は
+`.tmp/kadocomi-dec20-*`。関連Unitは28 passed、skip 0。
+Chromium Integrationは新クラスの取得/Runner/Batch/ZIP 142 passed、
+旧クラスの回帰50 passed、推薦付き構成とPR bridgeの正常/異常系79 passed、
+計271 passed、skip 0。後者の重複パラメータ2件は実行後に除去した。
+正常系は22枚の順序・バイト一致、PRごとの1回送り、main END位置と推薦除外、
+異常系はpending維持とZIP未作成も確認する。
+変更PythonのRuffとdiff checkはpass。全体Ruffには変更外のmangaparkの
+DTZ001が2件ある（discovery.py:170 / test_mangapark_policy.py:122）。
+別Batchの終了後に共通CDPの専用PageとCatalog排他ロックを使い、Source 66414を
+通常Runner→packagingのdirect経路で隔離再取得した。本文22ページ、
+`paired_first_pr_pair_bridge`、index 13でEND到達。全WebPのデコード・寸法、
+ZIP CRC・格納数・保存前後SHA-256一致を確認した。再度開いて初期化が成功し、
+先頭index 0であることも確認した。出力は `.tmp/kadocomi-dec20-live/`。
+証拠はproductionのnative Blob/WebP・全RGBA照合によるもので、独立observerの再取得ではない。
+通常CatalogとBooksは更新していない。通常Batch全体の再実行は未実施。
+Research/full suiteは、site-localなクラス候補と観測済みの末尾構成の追加で
+共有契約を変更しないため対象外。
+
 ## PRペア2枚と最終本文・ENDの4構成（2026-12-12）
 
 通常Batch `63da0eaf-1f2f-4cf3-a728-82ddf2c3aae1` のカドコミは、
