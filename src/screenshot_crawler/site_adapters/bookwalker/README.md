@@ -141,6 +141,14 @@ whole group once more within the original deadline and movement limit.
 Comparison captures stay in memory.
 The runner then appends from the next actual display.
 
+Before a changed-layout native resume comparison, the complete frame key must
+settle across four unchanged 100 ms intervals, including canvas identity and content version.
+Equal pixel signatures alone do not establish that repainting has stopped.
+This read-only wait shares the comparison/redraw deadline; changed boundaries or
+invalid frames stop before capture. The capture-time and pre-advance frame gates
+remain required. Diagnostics record `settle_observations` and `settle_repaints`.
+Real-site recovery for the December 24 failure remains unverified; see the note.
+
 Checkpoint creation requires two equal complete frame keys after render readiness.
 A same-boundary repaint permits at most three fresh observation pairs, separated
 by 100 ms and bounded together by the existing page-change timeout. Every sample

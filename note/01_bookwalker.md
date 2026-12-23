@@ -1,3 +1,36 @@
+## 再開照合前の描画安定待ち（2026-12-24）
+
+表示寸法が変わった再開では、保存済み境界へ戻した後、native画像を照合する前に
+完全なframe key（CID・位置・総数・canvas identity/version・内部/CSS寸法・connected・
+signature）が100ms間隔で4回連続して変化しなくなるまで待つ。画素signatureだけの一致では
+再描画の完了としない。待機は照合・一度だけの描き直しと同じ既存14秒期限内で行い、
+位置や寸法の変化・不正frame・version増加やcanvas置換の根拠のない変化は照合前に停止する。
+安定待ち中はキー操作やcaptureを追加しない。
+照合中・照合後のframe一致、全partの保存画像との一致、最初の送り直前のframe確認、
+再描画の再試行回数、590秒予算は従来どおり。CLI・設定・保存形式に追加はない。
+`bookwalker_resume_boundary` に `settle_observations` / `settle_repaints` を残す。
+
+12月24日06:12と06:30 JSTの通常Batchは、Source 1936（SAOプログレッシブ第1巻）の
+32枚からの再開で停止した。06:30の診断は32/532、保存時layout=[1904,937,1904,937]、
+今回=[2859,1479,1906,986]。両partのファイルSHA-256は保存画像と一致したが、
+照合前後のcontent versionが47→62、描き直し後も77→92となり、後者で停止した。
+他のframe項目の変化は診断されていない。06:12のエラーは送り直前の境界変化であり、
+当時の診断が上書きされているため、変化したfieldは特定できない。
+再描画が続いた理由まではログから断定しない。単なる画像一致でframe gateを通さず、
+描画が落ち着いた時点から既存の厳密照合を開始する。
+
+保存済み32画像・18表示単位を `read_session_manifest()` でread-only検証し、
+画像、manifest、progress、再開参照が検証前後で不変であることを確認した。
+実quotaを使う再実行は行っておらず、このSourceの実サイト再開成功は未確認。
+
+検証はresume/adapter/Batch/PolicyのUnit 122件、BookWalker adapterのローカルChromium
+Integration 104件、実capture経路の再開Integration 2件がPASS（計228件、skip 0）。
+同一画素の再描画が止まってからの照合・次表示への送り、再描画継続時の期限停止、
+位置・寸法・裏付けのないsignature変化・version逆行の照合前停止を検証した。
+照合中の再描画が繰り返す場合や画素不一致等の既存停止テストも通過した。
+変更したPythonのRuffとdiff検査はPASS。全体Ruffには既存MangaParkのDTZ001が2件残る。
+site-local変更のためfull suite、Research helper未変更のためResearch suiteは未実行。
+
 ## Common Batch retry boundary (2026-11-22)
 
 Normal CLI/GUI Batch can retry an eligible acquisition timeout once on a fresh

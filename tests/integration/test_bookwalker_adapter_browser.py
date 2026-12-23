@@ -275,6 +275,8 @@ async def test_bookwalker_entry_only_does_not_rewind_reader_position(
         "single_identical", "single_cross_codec", "single_changed", "single_to_spread",
         "rendered", "repaint_once", "replacement_once", "repaint_again", "repaint_then_differs",
         "layout_during_capture", "position_during_capture", "signature_only",
+        "settling_repaint", "settling_forever", "settling_position", "settling_layout",
+        "settling_signature", "settling_version_regression",
         "late_repaint", "backward", "successor_resize",
     )
 ])
@@ -339,10 +341,46 @@ async def test_resume_rejoins_saved_group_without_home_and_waits_for_redraw(
     )
     captures_seen = []
 
+    if layout_change and layout_change.startswith("settling_"):
+        verify_boundary = adapter._verify_resume_native_group
+
+        async def verify_settling(page, *args, **kwargs):
+            await page.evaluate("""fault => {
+              window.__settling = true;
+              const timer = setInterval(() => {
+                if (!['settling_signature', 'settling_version_regression'].includes(fault))
+                  window.__version++;
+              }, 60);
+              if (fault !== 'settling_forever') setTimeout(() => {
+                clearInterval(timer);
+                window.__settling = false;
+              }, 650);
+              if (fault === 'settling_position') setTimeout(() => {
+                document.querySelector('#pageSliderCounter').textContent = '6 / 10';
+              }, 100);
+              if (fault === 'settling_layout') setTimeout(() => {
+                document.querySelector('canvas').style.height = '88px';
+              }, 100);
+              if (fault === 'settling_signature') setTimeout(() => {
+                const ctx = document.querySelector('canvas').getContext('2d');
+                ctx.fillStyle = 'yellow'; ctx.fillRect(0, 0, 60, 60);
+              }, 100);
+              if (fault === 'settling_version_regression') setTimeout(() => {
+                window.__version--;
+              }, 100);
+            }""", layout_change)
+            return await verify_boundary(page, *args, **kwargs)
+
+        adapter._verify_resume_native_group = verify_settling
+        if layout_change == "settling_forever":
+            adapter.page_change_timeout_ms = 1_500
+
     async def capture_boundary(page):
         assert layout_change is not None
         assert await page.evaluate("window.__position") == 4
         captures_seen.append(True)
+        if layout_change and layout_change.startswith("settling_"):
+            assert await page.evaluate("window.__settling") is False
         debug = adapter._capture_debug["bookwalker_capture"]
         debug["returned_path"] = "rendered_canvas" if layout_change == "rendered" else "reconstructed_jpeg"
         if layout_change in {"cross_codec", "one_changed", "dimensions", "single_cross_codec", "single_changed"}:
@@ -397,6 +435,11 @@ async def test_resume_rejoins_saved_group_without_home_and_waits_for_redraw(
         "layout_during_capture": "changed during capture",
         "position_during_capture": "changed during capture",
         "signature_only": "changed during capture",
+        "settling_forever": "verification unavailable",
+        "settling_position": "changed before capture",
+        "settling_layout": "changed before capture",
+        "settling_signature": "changed before capture",
+        "settling_version_regression": "changed before capture",
     }.get(layout_change)
     retried = layout_change in {
         "repaint_once", "replacement_once", "repaint_again", "repaint_then_differs",
@@ -407,7 +450,9 @@ async def test_resume_rejoins_saved_group_without_home_and_waits_for_redraw(
     if expected_error is not None:
         with pytest.raises(ResumeError, match=expected_error):
             await adapter._restore_capture_position(browser_page)
-        assert len(captures_seen) == (2 if retried else 1)
+        assert len(captures_seen) == (
+            0 if layout_change.startswith("settling_") else 2 if retried else 1
+        )
         assert await browser_page.evaluate("window.__keys") == restoration_keys
         if layout_change in {"single_to_spread", "spread_to_single"}:
             boundary_debug = adapter._capture_debug["bookwalker_resume_boundary"]
@@ -423,12 +468,16 @@ async def test_resume_rejoins_saved_group_without_home_and_waits_for_redraw(
     assert len(captures_seen) == (2 if retried else int(layout_change is not None))
     if layout_change in {
         "identical", "cross_codec", "single_identical", "single_cross_codec", "repaint_once", "replacement_once",
+        "settling_repaint",
     }:
         boundary_debug = adapter._capture_debug["bookwalker_resume_boundary"]
         assert boundary_debug["saved_part_count"] == boundary_debug["captured_part_count"] == len(expected)
         assert boundary_debug["comparison"] == (
             "decoded_rgba" if layout_change in {"cross_codec", "single_cross_codec"} else "file_sha256"
         )
+        assert boundary_debug["settle_observations"] >= adapter.render_stable_checks + 1
+        if layout_change == "settling_repaint":
+            assert boundary_debug["settle_repaints"] > 0
         if retried:
             assert boundary_debug["repaint_retry"]["result"] == "redraw_retry"
             assert boundary_debug["repaint_retry"]["changed_fields"] == [

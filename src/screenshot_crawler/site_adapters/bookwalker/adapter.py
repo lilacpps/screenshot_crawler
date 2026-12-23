@@ -7666,11 +7666,34 @@ class BookWalkerAdapter(SiteAdapter):
             deadline = time.monotonic() + self.page_change_timeout_ms / 1000
         try:
             async with asyncio.timeout_at(deadline):
-                observed = await self._initial_page_observation(page)
-                before = self._initial_frame_join_key(observed)
-                if (before is None or before[:3] + before[5:9] != expected
-                    or observed["signature"][1] <= 0):
-                    raise ResumeError("BookWalker resume native boundary changed before capture")
+                # Pixel signatures can stay equal while the viewer is still
+                # repainting the saved spread. Require a quiet full frame before
+                # spending time on native capture, under the comparison's deadline.
+                previous = None
+                stable_checks = 0
+                debug["settle_observations"] = 0
+                debug["settle_repaints"] = 0
+                while True:
+                    observed = await self._initial_page_observation(page)
+                    before = self._initial_frame_join_key(observed)
+                    debug["settle_observations"] += 1
+                    if (before is None or before[:3] + before[5:9] != expected
+                        or observed["signature"][1] <= 0):
+                        raise ResumeError("BookWalker resume native boundary changed before capture")
+                    if before == previous:
+                        stable_checks += 1
+                    else:
+                        stable_checks = 0
+                        if previous is not None:
+                            if before[3] == previous[3] and before[4] <= previous[4]:
+                                raise ResumeError(
+                                    "BookWalker resume native boundary changed before capture"
+                                )
+                            debug["settle_repaints"] += 1
+                    if stable_checks >= self.render_stable_checks:
+                        break
+                    previous = before
+                    await page.wait_for_timeout(100)
                 captures = await self.capture_page(page)
                 path = self._capture_debug["bookwalker_capture"].get("returned_path")
                 debug["returned_path"] = path
