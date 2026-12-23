@@ -437,6 +437,7 @@ def _viewer_html(
     extra_tail_unlinked_pair: bool = False,
     extra_tail_linked_pair: bool = False,
     four_extra_tail: bool = False,
+    five_extra_tail: bool = False,
     skip_last_extra: bool = False,
     no_extra_tail: bool = False,
     latest_end: str = "none",
@@ -499,7 +500,12 @@ def _viewer_html(
             image_groups[last_state].append(body_descriptor_count)
         if not first_pair_mode and missing_second_page:
             image_groups[1] = [1]
-        if four_extra_tail:
+        if five_extra_tail:
+            remaining = [n for n in range(body_descriptor_count, body_descriptor_count + 5)
+                         if n not in image_groups[last_state]]
+            for start in range(0, len(remaining), 2):
+                image_groups[max(image_groups) + 1] = remaining[start:start + 2]
+        elif four_extra_tail:
             first_extra = body_descriptor_count + int(body_descriptor_count in image_groups[last_state])
             image_groups[last_state + 1] = [first_extra, first_extra + 1]
             image_groups[last_state + 2] = list(range(first_extra + 2, body_descriptor_count + 4))
@@ -521,7 +527,7 @@ def _viewer_html(
                 image_groups[max(image_groups) + 1] = remaining_extras[start:start + 2]
     terminal_state = max(image_groups) + 1 if image_groups else 0
     native_page_count = body_descriptor_count + (
-        6 if four_extra_tail else 2 if no_extra_tail else (
+        7 if five_extra_tail else 6 if four_extra_tail else 2 if no_extra_tail else (
             4 if extra_tail_linked_pair else (5 if extra_tail or extra_tail_unlinked_pair else 3)
         )
     )
@@ -553,7 +559,16 @@ def _viewer_html(
         const pageDescriptors = Array.from({{length:{body_descriptor_count}}}, (_, index) => ({{
           image:{{imageWidth:{97 if descriptor_width_mismatch else 96},imageHeight:144}}
         }}));
-        if ({str(four_extra_tail).lower()}) {{
+        if ({str(five_extra_tail).lower()}) {{
+          pageDescriptors.push(
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=996'}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=999'}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=998'}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true}}}},
+            {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=997'}}}},
+            {{googleAds:{{}}}}, {{lastPage:{{}}}}
+          );
+        }} else if ({str(four_extra_tail).lower()}) {{
           pageDescriptors.push(
             {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=999'}}}},
             {{image:{{imageWidth:96,imageHeight:144,isExtraPage:true,urlScheme:'krr://manga?id=998'}}}},
@@ -886,6 +901,7 @@ async def _route_comicfuz(
     extra_tail_unlinked_pair: bool = False,
     extra_tail_linked_pair: bool = False,
     four_extra_tail: bool = False,
+    five_extra_tail: bool = False,
     skip_last_extra: bool = False,
     no_extra_tail: bool = False,
     latest_end: str = "none",
@@ -924,6 +940,7 @@ async def _route_comicfuz(
         extra_tail_unlinked_pair=extra_tail_unlinked_pair,
         extra_tail_linked_pair=extra_tail_linked_pair,
         four_extra_tail=four_extra_tail,
+        five_extra_tail=five_extra_tail,
         skip_last_extra=skip_last_extra,
         no_extra_tail=no_extra_tail,
         latest_end=latest_end,
@@ -2398,7 +2415,7 @@ async def test_comicfuz_batch_revalidates_past_quota_hint_as_direct_rental(
     assert len(work_visits) == 3
 
 
-@pytest.mark.parametrize("entry", ["direct_rental", "grant_unavailable", "grant_unconfirmed"])
+@pytest.mark.parametrize("entry", ["direct_rental", "direct_without_charge", "grant_unavailable", "grant_unconfirmed"])
 async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
     browser_page,
     browser_context,
@@ -2406,7 +2423,7 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
     sync_legacy_unscoped_work,
     entry: str,
 ) -> None:
-    grant_only = entry != "direct_rental"
+    grant_only = entry.startswith("grant_")
     work_data = [
         ("3667", "76630", "Unavailable target", False),
         ("3152", "49007", "Available target", True),
@@ -2501,6 +2518,14 @@ async def test_unavailable_work_ticket_skips_only_that_work_and_replans(
         assert discovered.complete is True
         watchlist = sync_legacy_unscoped_work(catalog, target)
     assert watchlist is not None
+    if entry == "direct_without_charge":
+        path = f"{BASE}/manga/3667"
+        # The public/anonymous Work renders the complete target row and native
+        # runtime data, but has no account charge component to wait for.
+        listings[path] = listings[path].replace(
+            "</body>",
+            "<script>document.querySelector('[class*=\"Charge_charge__\"]').remove();</script></body>",
+        )
     if not grant_only:
         catalog.record_quota_access(
             catalog.get_source_by_external_id("comicfuz", "3667:76630").id,
@@ -2693,27 +2718,33 @@ async def test_comicfuz_discovery_to_batch_zip_completes_and_rerun_preserves_art
 
 
 @pytest.mark.parametrize(
-    ("body_count", "first_page_blank", "skip_last_extra", "expected_error"),
+    ("body_count", "first_page_blank", "skip_last_extra", "expected_error", "extra_count"),
     [
-        (5, False, False, None),
-        (5, False, True, "skipped the final extra"),
-        (5, True, False, "four extra pages conflict with the first-page layout"),
-        (1, True, False, None),
-        (1, True, True, "skipped the final extra"),
-        (1, False, False, "four extra pages conflict with the first-page layout"),
+        (5, False, False, None, 4),
+        (5, False, True, "skipped the final extra", 4),
+        (5, True, False, "four extra pages conflict with the first-page layout", 4),
+        (1, True, False, None, 4),
+        (1, True, True, "skipped the final extra", 4),
+        (1, False, False, "four extra pages conflict with the first-page layout", 4),
+        (1, True, False, None, 5),
+        (1, True, True, "skipped the final extra", 5),
+        (1, False, False, "five extra pages require", 5),
+        (3, True, False, "tail differs from the verified layout", 5),
     ],
     ids=[
         "reaches-end", "skipped-last-extra", "unverified-opening-layout",
         "single-body", "single-body-skipped-last-extra", "single-body-nonblank",
+        "five-extras", "five-extras-skipped-last", "five-extras-nonblank", "five-extras-extra-body",
     ],
 )
 async def test_comicfuz_batch_four_extra_tail(
     browser_page, tmp_path: Path, sync_legacy_unscoped_work, body_count: int,
-    first_page_blank: bool, skip_last_extra: bool, expected_error: str | None,
+    first_page_blank: bool, skip_last_extra: bool, expected_error: str | None, extra_count: int,
 ) -> None:
     catalog, _, _, _, candidate, executor, _, _ = await _comicfuz_batch_fixture(
         browser_page, tmp_path, sync_legacy_unscoped_work,
-        four_extra_tail=True,
+        four_extra_tail=extra_count == 4,
+        five_extra_tail=extra_count == 5,
         skip_last_extra=skip_last_extra,
         first_page_blank=first_page_blank,
         first_mode_body_page_count=body_count,
@@ -2732,7 +2763,7 @@ async def test_comicfuz_batch_four_extra_tail(
     result = await operation
     assert result.stop_reason == "end" and result.page_count == body_count
     assert catalog.get_item(candidate.item_id).status == "completed"
-    assert await browser_page.evaluate("window.leftTurns") == (body_count + 1) // 2 + 2
+    assert await browser_page.evaluate("window.leftTurns") == (body_count + 1) // 2 + (extra_count + 1) // 2
     with zipfile.ZipFile(result.archive_path) as archive:
         assert len(archive.namelist()) == body_count
         assert archive.testzip() is None

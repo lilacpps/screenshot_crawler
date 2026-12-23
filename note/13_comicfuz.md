@@ -1,3 +1,63 @@
+## Batch entry without Charge and five-extra viewer (2026-12-22)
+
+Normal Batch run 45935 (Work409/chapter8649, ハナヤマタ) timed out in
+initialization before saving any page. Its saved Work HTML has a complete
+158-row listing and no Charge component. A bounded shared-CDP observation
+confirmed the login presentation, exact target runtime chapter, empty rental
+marker, amount 30, and no Charge. Header/account links alone remain neither
+access evidence nor a reason to grant or deny an episode.
+
+For `direct + work_ticket` revalidation, target-row hydration now checks the
+existing route, native target, heading/runtime Work and chapter joins before
+requiring Charge. It then runs the unchanged row-local access classifier.
+Recognized current free/paid/quota rows take the existing typed no-action skip;
+they do not open the target viewer or start a resource action. An unknown row
+must still pass the unchanged strict rental snapshot, including the joined
+Charge object, before a zero-cost viewer request. Consuming ticket entry keeps
+its Charge readiness requirement. Neither timeout budgets nor retry policy
+change. The synthetic CLI/Batch case verifies continuation to another Work.
+
+An isolated production Runner check on the current shared session skipped
+Work409/chapter8649 as `current_access_quota`, with one zero-cost Work preview,
+zero target viewer requests and a `not_attempted` observation. To retrieve the
+existing rental, the operator must restore the intended account in shared
+Crawler Chrome. No operational Catalog, Watchlist, ticket history or archives
+were changed. Evidence is `.tmp/cfz-batch-20261222/verified-242b4ecb/report.json`.
+The preceding probe lacked the Batch access-attempt observer and therefore
+reported an observer-configuration error; it did not exercise Batch completion.
+
+Run 45729 (Work3140/chapter82267, SSSオフショット103) independently failed
+the old manifest whitelist before saving pages. Anonymous shared-CDP evidence
+confirmed exactly one blank-first body page, followed by five extras with roles
+`linked, linked, linked, unlinked, linked`, then `googleAds` and `lastPage`.
+Only this one-body/blank-first variant is added. Its groups are `(0,)` body,
+then `(1,2)`, `(3,4)`, `(5,)` as AD. Each extra group must advance once in order
+after complete body capture; a skipped/reordered group or early END fails
+closed. Other five-extra body counts, opening modes and role orders remain
+unsupported. Only body index 0 enters the output.
+
+The isolated production Runner reached positive END with those three AD turns
+and packaged one body PNG. ZIP CRC, member order and every member SHA-256
+matched the in-memory pre-package manifest. The anonymous guard forwarded one
+zero-cost target viewer exchange, two zero-cost Work previews and two last-page
+metadata requests; ticket/point actions were blocked. The previous manual
+role/turn probes blocked the last-page metadata endpoint and did not establish
+END. The successful check allowed that read endpoint. Evidence and the archive
+are in `.tmp/cfz-batch-20261222/verified-2a8e1f43/`; the operational failed Run
+and pending Item remain preserved for normal subsequent execution.
+
+CLI/configuration and output formats are unchanged. The associated Unit and
+local Chromium regressions cover missing Charge, strict rental/consuming-entry
+boundaries, exact five-extra role and opening restrictions, ordered advancement,
+body-only packaging and rejection of early END. Repository-wide Ruff currently
+reports two unrelated existing DTZ001 findings in Manga Park; changed files pass.
+The affected ComicFUZ adapter/discovery/work-ticket/policy Unit and four local
+Chromium Integration files passed 426 cases with zero skips. The final adapter
+Unit and targeted Batch regressions passed 27 cases with zero skips after the
+last defensive guard edit. `git diff --check` passes. Full repository pytest
+and separate Research/Probe suites were not run for this site-local change;
+authenticated rental capture remains unverified until the account is restored.
+
 ## quota候補の公開無料化からの自動復旧（2026-12-09）
 
 Adapterの既存の肯定的な「対象話が操作前から読める」判定は、共通Batchへ

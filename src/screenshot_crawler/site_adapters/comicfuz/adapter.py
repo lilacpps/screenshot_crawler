@@ -119,6 +119,7 @@ def _cleanup_observer_on_failure(
 
 _LINKED_EXTRA_PAIR = ("linked_extra", "linked_extra")
 _FOUR_EXTRA_TAIL = ("linked_extra", "linked_extra", "unlinked_extra", "linked_extra")
+_FIVE_EXTRA_TAIL = ("linked_extra", *_FOUR_EXTRA_TAIL)
 
 
 def _classify_viewer_pages(pages: object) -> tuple[tuple[int, ...], int | None]:
@@ -170,7 +171,7 @@ def _classify_viewer_pages(pages: object) -> tuple[tuple[int, ...], int | None]:
         tail[-2:] == ["google_ads", "last_page"]
         and (
             (extra_index >= 3 and extra_roles in {_LINKED_EXTRA_PAIR, _FOUR_EXTRA_TAIL})
-            or (extra_index == 1 and extra_roles == _FOUR_EXTRA_TAIL)
+            or (extra_index == 1 and extra_roles in {_FOUR_EXTRA_TAIL, _FIVE_EXTRA_TAIL})
         )
     ):
         return tuple(range(extra_index)), extra_index
@@ -763,6 +764,7 @@ class ComicFuzAdapter(SiteAdapter):
                 page,
                 work_id=self._work_id,
                 chapter_id=self._chapter_id,
+                require_charge=False,
             )
             row = await discovery.observe_target_row(
                 page,
@@ -1507,6 +1509,13 @@ class ComicFuzAdapter(SiteAdapter):
                 raise UnknownPageStateError(
                     "ComicFUZ four extra pages conflict with the first-page layout"
                 )
+            if (
+                extra_index is not None and len(pages) == extra_index + 7
+                and (extra_index != 1 or not is_first_page_blank)
+            ):
+                raise UnknownPageStateError(
+                    "ComicFUZ five extra pages require the verified single blank-first body"
+                )
             if extra_index is None and len(body_indices) % 2 != (1 if is_first_page_blank else 0):
                 raise UnknownPageStateError(
                     "ComicFUZ body-page parity conflicts with the first-page layout"
@@ -2048,17 +2057,26 @@ class ComicFuzAdapter(SiteAdapter):
         ):
             return ()
         tail_roles = self._native_extra_tail_roles()
-        if tail_roles == _FOUR_EXTRA_TAIL:
-            first, second = self._four_extra_groups(extra)
-            if self._advanced_extra_groups == (first,) and self._last_rendered_group == first:
-                return second
+        if tail_roles in {_FOUR_EXTRA_TAIL, _FIVE_EXTRA_TAIL}:
+            groups = self._multi_extra_groups(extra)
+            if not groups:
+                return ()
+            advanced = self._advanced_extra_groups
+            if advanced:
+                if (
+                    len(advanced) < len(groups)
+                    and advanced == groups[:len(advanced)]
+                    and self._last_rendered_group == advanced[-1]
+                ):
+                    return groups[len(advanced)]
+                return ()
             last_body_spread = (0,) if extra == 1 else (extra - 1, extra)
             if (
                 not self._advanced_extra_groups
                 and self._last_rendered_group == last_body_spread
                 and self._last_captured_group == (extra - 1,)
             ):
-                return first
+                return groups[0]
             return ()
         if tail_roles == _LINKED_EXTRA_PAIR:
             next_group = self._linked_extra_pair_group(extra)
@@ -2126,7 +2144,7 @@ class ComicFuzAdapter(SiteAdapter):
             not numbers
             or extra is None
             or self._viewer_pages is None
-            or len(self._viewer_pages) not in {extra + 4, extra + 5, extra + 6}
+            or len(self._viewer_pages) not in {extra + 4, extra + 5, extra + 6, extra + 7}
             or self._captured_indices != list(self._body_page_indices)
             or (numbers != self._expected_extra_tail_group() and not stale)
             or any(role is None for role in expected_roles)
@@ -2150,6 +2168,14 @@ class ComicFuzAdapter(SiteAdapter):
             return (extra, extra + 1), (extra + 2, extra + 3)
         return (extra + 1, extra + 2), (extra + 3,)
 
+    def _multi_extra_groups(self, extra: int) -> tuple[tuple[int, ...], ...]:
+        if self._native_extra_tail_roles() == _FIVE_EXTRA_TAIL:
+            # Only the live-observed one-body, blank-first layout is admitted.
+            if extra != 1 or self._is_first_page_blank is not True:
+                return ()
+            return (1, 2), (3, 4), (5,)
+        return self._four_extra_groups(extra)
+
     def _require_extra_tail_end(self) -> None:
         extra = self._extra_page_index
         if extra is None:
@@ -2161,8 +2187,8 @@ class ComicFuzAdapter(SiteAdapter):
         ):
             raise UnknownPageStateError("ComicFUZ end panel skipped the final linked extra")
         if (
-            tail_roles == _FOUR_EXTRA_TAIL
-            and self._advanced_extra_groups != self._four_extra_groups(extra)
+            tail_roles in {_FOUR_EXTRA_TAIL, _FIVE_EXTRA_TAIL}
+            and self._advanced_extra_groups != self._multi_extra_groups(extra)
         ):
             raise UnknownPageStateError("ComicFUZ end panel skipped the final extra sequence")
 
@@ -2319,9 +2345,10 @@ class ComicFuzAdapter(SiteAdapter):
                 and tuple(numbers) == self._linked_extra_pair_group(extra)
             ):
                 return
+            groups = self._multi_extra_groups(extra)
             if (
-                tail_roles == _FOUR_EXTRA_TAIL and extra == 1
-                and tuple(numbers) == self._four_extra_groups(extra)[0]
+                tail_roles in {_FOUR_EXTRA_TAIL, _FIVE_EXTRA_TAIL} and extra == 1
+                and groups and tuple(numbers) == groups[0]
             ):
                 return
         if roles == ["body", "linked_extra"]:

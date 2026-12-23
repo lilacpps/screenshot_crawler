@@ -77,6 +77,8 @@ def test_comicfuz_page_roles_accept_only_observed_body_extra_tail_shape() -> Non
     ]
     assert _classify_viewer_pages(four_extra_tail) == (tuple(range(27)), 27)
     assert _classify_viewer_pages(four_extra_tail[26:]) == ((0,), 1)
+    five_extra_tail = [image.copy(), extra.copy(), *four_extra_tail[27:]]
+    assert _classify_viewer_pages(five_extra_tail) == ((0,), 1)
 
     invalid = [
         [{"role": "google_ads"}, {"role": "last_page"}],
@@ -100,6 +102,8 @@ def test_comicfuz_page_roles_accept_only_observed_body_extra_tail_shape() -> Non
          {"role": "google_ads"}, {"role": "last_page"}],
         [*four_extra_tail[:28], unlinked_extra, extra, *four_extra_tail[30:]],
         four_extra_tail[25:],
+        [image.copy(), *five_extra_tail],
+        [*five_extra_tail[:3], unlinked_extra, extra, extra, *five_extra_tail[-2:]],
     ]
     for candidate in invalid:
         with pytest.raises(UnknownPageStateError):
@@ -139,6 +143,41 @@ def test_comicfuz_linked_extra_pair_requires_final_mixed_spread_and_extra_advanc
     adapter._advanced_extra_groups = ((body_count + 1,),)
     adapter._require_extra_tail_end()
     assert adapter._expected_extra_tail_group() == ()
+
+
+def test_comicfuz_five_extras_require_all_three_groups_in_order() -> None:
+    adapter = ComicFuzAdapter()
+    adapter._body_page_indices = (0,)
+    adapter._extra_page_index = 1
+    adapter._is_first_page_blank = True
+    adapter._viewer_pages = [
+        {},
+        *[{"role": "image", "is_extra": True, "has_link": linked}
+          for linked in (True, True, True, False, True)],
+        {"role": "google_ads"}, {"role": "last_page"},
+    ]
+    adapter._captured_indices = [0]
+    adapter._last_captured_group = adapter._last_rendered_group = (0,)
+    groups = ((1, 2), (3, 4), (5,))
+
+    def rows(group):
+        return [{"number": n, "role": adapter._manifest_role_at(n)} for n in group]
+
+    for index, group in enumerate(groups):
+        assert adapter._expected_extra_tail_group() == group
+        with pytest.raises(UnknownPageStateError, match="skipped the final extra"):
+            adapter._require_extra_tail_end()
+        if index + 1 < len(groups):
+            with pytest.raises(UnknownPageStateError, match="out of sequence"):
+                adapter._require_extra_tail_sequence(rows(groups[index + 1]))
+        adapter._require_extra_tail_sequence(rows(group))
+        adapter._advanced_extra_groups += (group,)
+        adapter._last_rendered_group = group
+    adapter._require_extra_tail_end()
+    assert adapter._expected_extra_tail_group() == ()
+    adapter._advanced_extra_groups = ((1, 2), (5,))
+    with pytest.raises(UnknownPageStateError, match="skipped the final extra"):
+        adapter._require_extra_tail_end()
 
 
 def test_comicfuz_unlinked_pair_tail_requires_exact_manifest_and_capture_history() -> None:

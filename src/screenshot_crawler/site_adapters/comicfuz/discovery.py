@@ -686,11 +686,14 @@ class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
         work_id: str,
         chapter_id: str,
         timeout_ms: int = WAIT_TIMEOUT_MS,
+        require_charge: bool = True,
     ) -> None:
         """Wait for the selected heading and its shared runtime message to mount.
 
         This is presence-only. Access classification remains in
-        ``observe_target_row`` and the strict native ticket snapshot.
+        ``observe_target_row`` and the strict native ticket snapshot. Direct
+        rental revalidation may classify a hydrated row before a charge exists;
+        an anonymous listing need not render that component at all.
         """
 
         if (
@@ -703,7 +706,7 @@ class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
         if self._same_work_page(page.url, f"/manga/{work_id}") is not True:
             raise DiscoveryIncompleteError("ComicFUZ ticket listing readiness is outside the target work")
 
-        readiness_script = r"""({selector, headingSelector, chargeSelector, workId, chapterId}) => {
+        readiness_script = r"""({selector, headingSelector, chargeSelector, workId, chapterId, requireCharge}) => {
           const state = (name, reason = '') => ({state:name, reason});
           const current = new URL(location.href);
           const validSearch = search => {
@@ -794,6 +797,7 @@ class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
             String(chapter?.chapterId ?? '') === chapterId);
           if (runtimeMatches.length !== 1) return state('invalid', 'runtime_target');
 
+          if (!requireCharge) return state('ready');
           const charges = [...document.querySelectorAll(chargeSelector)].filter(element => {
             if (!element.getClientRects().length) return false;
             const style = getComputedStyle(element);
@@ -814,6 +818,7 @@ class ComicFuzDiscoveryAdapter(DiscoveryAdapter):
             "chargeSelector": 'div[class*="Charge_charge__"]',
             "workId": work_id,
             "chapterId": chapter_id,
+            "requireCharge": require_charge,
         }
         try:
             handle = await page.wait_for_function(
