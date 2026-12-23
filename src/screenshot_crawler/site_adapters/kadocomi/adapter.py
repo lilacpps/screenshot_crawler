@@ -94,6 +94,9 @@ _CONTENT_FIRST_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT = "content_first_final_pr_pai
 _BEGINNING_END_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT = "beginning_end_final_pr_pair_recommendation"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT = "direct_first_final_pr_bridge_secondary_end"
 _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "direct_first_final_pr_bridge"
+_PAIRED_FIRST_FINAL_PR_BRIDGE_LAYOUT = "paired_first_final_pr_bridge"
+_DIRECT_FIRST_PR_PAIR_LAYOUT = "direct_first_pr_pair"
+_PAIRED_FIRST_PR_PAIR_LAYOUT = "paired_first_pr_pair"
 _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT = "content_first_final_pr_bridge"
 _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT = "beginning_end_final_pr_bridge"
 _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT = "content_first_pr_pair_bridge"
@@ -115,6 +118,7 @@ _TWO_BRIDGE_FINAL_PR_LAYOUTS = {
 _SINGLE_BRIDGE_FINAL_PR_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
     _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+    _PAIRED_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _CONTENT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
     _BEGINNING_END_FINAL_PR_BRIDGE_LAYOUT, _CONTENT_FIRST_FINAL_PR_PAIR_DOUBLE_END_LAYOUT,
     _CONTENT_FIRST_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT, _BEGINNING_END_FINAL_PR_PAIR_RECOMMENDATION_LAYOUT,
@@ -122,6 +126,7 @@ _SINGLE_BRIDGE_FINAL_PR_LAYOUTS = {
 _PR_SEQUENCE_FINAL_LAYOUTS = {*_SINGLE_BRIDGE_FINAL_PR_LAYOUTS, *_TWO_BRIDGE_FINAL_PR_LAYOUTS}
 _SINGLE_PR_BRIDGE_LAYOUTS = {
     *_SINGLE_BRIDGE_FINAL_PR_LAYOUTS, _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _BEGINNING_END_PR_PAIR_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_PR_PAIR_LAYOUT, _PAIRED_FIRST_PR_PAIR_LAYOUT,
 }
 _TWO_PR_BRIDGE_LAYOUTS = {
     _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _PAIRED_FIRST_PR_PAIR_BRIDGE_LAYOUT,
@@ -151,6 +156,7 @@ _DIRECT_FIRST_LAYOUTS = {
     _DIRECT_FIRST_MIXED_FINAL_LAYOUT, _DIRECT_FIRST_PAIRED_END_LAYOUT, _DIRECT_FIRST_SECONDARY_END_LAYOUT,
     _DIRECT_FIRST_PR_PAIR_DOUBLE_END_LAYOUT, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
     _DIRECT_FIRST_FINAL_PR_BRIDGE_SECONDARY_END_LAYOUT, _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+    _DIRECT_FIRST_PR_PAIR_LAYOUT,
     _DIRECT_FIRST_PR_PAIR_BRIDGE_LAYOUT,
     _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _DIRECT_FIRST_FINAL_PR_TWO_BRIDGES_LAYOUT,
     _DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
@@ -1387,18 +1393,42 @@ class KadocomiAdapter(SiteAdapter):
             expected_secondary_indexes = [end_index]
             expected_prs = [("2", end_index - 2), ("1", end_index - 1)]
         elif (
-            len(pr_markers) == 2 and snapshot.get("directFirstContent") is True
+            len(pr_markers) == 2
+            and (direct_first or (
+                isinstance(first_slots_for_profile, list) and len(first_slots_for_profile) == 2
+            ))
             and marker_count == 3 and marker_numbers == ["2", "1", "2"]
             and marker_indexes[0] + 1 == marker_indexes[1] == marker_indexes[2]
-            and marker_indexes[1] >= 4 and len(rows) == marker_indexes[1] + 1
+            and marker_indexes[1] >= 4
+            and (len(rows) == marker_indexes[1] + 1 or (
+                direct_first and len(rows) == marker_indexes[1] + 2
+            ))
         ):
             # Capture the final singleton beside PR n=2, then cross the empty
             # PR n=1 / END n=2 slide to reach the paired main END.
-            layout = _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT
+            layout = (
+                _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT if direct_first
+                else _PAIRED_FIRST_FINAL_PR_BRIDGE_LAYOUT
+            )
             end_index = marker_indexes[1]
             expected_main_markers = [("2", end_index - 1), ("1", end_index), ("2", end_index)]
-            expected_secondary_indexes = []
+            expected_secondary_indexes = [end_index + 1] if len(rows) == end_index + 2 else []
             expected_prs = [("2", end_index - 2), ("1", end_index - 1)]
+        elif (
+            len(pr_markers) == 2
+            and (direct_first or (
+                isinstance(first_slots_for_profile, list) and len(first_slots_for_profile) == 2
+            ))
+            and marker_count == 2 and marker_numbers == ["1", "2"]
+            and marker_indexes[0] == marker_indexes[1] >= 2
+            and len(rows) == marker_indexes[0] + 2
+        ):
+            # One empty PR pair, then main END and the observed recommendation.
+            layout = _DIRECT_FIRST_PR_PAIR_LAYOUT if direct_first else _PAIRED_FIRST_PR_PAIR_LAYOUT
+            end_index = marker_indexes[0]
+            expected_main_markers = [("1", end_index), ("2", end_index)]
+            expected_secondary_indexes = [end_index + 1]
+            expected_prs = [("1", end_index - 1), ("2", end_index - 1)]
         elif (
             len(pr_markers) == 2 and snapshot.get("directFirstContent") is False
             and marker_count == 4 and marker_numbers == ["1", "2", "1", "2"]
@@ -1871,7 +1901,9 @@ class KadocomiAdapter(SiteAdapter):
                 raise UnknownPageStateError("Kadocomi content slot identity is incomplete")
             if bridges:
                 singleton_first = (
-                    layout in _DIRECT_FIRST_LAYOUTS or layout in _SINGLE_BRIDGE_FINAL_PR_LAYOUTS
+                    layout in _DIRECT_FIRST_LAYOUTS
+                    or (layout in _SINGLE_BRIDGE_FINAL_PR_LAYOUTS
+                        and layout != _PAIRED_FIRST_FINAL_PR_BRIDGE_LAYOUT)
                     or layout in {
                         _CONTENT_FIRST_PR_PAIR_BRIDGE_LAYOUT, _CONTENT_FIRST_PR_PAIR_END_BRIDGE_LAYOUT,
                         _CONTENT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
@@ -2307,6 +2339,7 @@ class KadocomiAdapter(SiteAdapter):
             _PAIRED_FIRST_FINAL_PR_LAYOUT,
             _DIRECT_FIRST_FINAL_PR_LAYOUT,
             *_NO_PR_PAIRED_LAYOUTS, _DIRECT_FIRST_PR_PAIR_RECOMMENDATION_LAYOUT,
+            _DIRECT_FIRST_PR_PAIR_LAYOUT, _PAIRED_FIRST_PR_PAIR_LAYOUT,
             _DIRECT_FIRST_TWO_PR_PAIRS_LAYOUT, _PAIRED_FIRST_TWO_PR_PAIRS_LAYOUT,
             _DIRECT_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
             _PAIRED_FIRST_FINAL_PR_TWO_PAIRS_RECOMMENDATION_LAYOUT,
@@ -2320,6 +2353,7 @@ class KadocomiAdapter(SiteAdapter):
                 or self._reader_layout in {
                     *_PR_END_LAYOUTS, *_TWO_PR_BRIDGE_LAYOUTS, _DIRECT_FIRST_TWO_PR_PAIRS_END_BRIDGE_LAYOUT,
                     _DIRECT_FIRST_FINAL_PR_BRIDGE_LAYOUT,
+                    _PAIRED_FIRST_FINAL_PR_BRIDGE_LAYOUT,
                 }
             )
         )

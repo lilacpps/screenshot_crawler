@@ -1,3 +1,49 @@
+## PRペア1枚と最終本文PRからの終了判定（2026-12-24）
+
+通常Batch `663b60791fe94906974d3264c9d5cf1e`（12月24日06:39開始）は、
+『琥珀色の騎士は聖女の左手に愛を誓う』`KC_006672_S` の17件
+（Sources 66418〜66434、Runs 46835〜46851）が本文保存前の
+`UnknownPageStateError` で停止した。既存完了857件はskip。
+保存DOM17件の本文canvasは合計241枚で、未対応の末尾構成は次の4種類だった。
+
+| 現行profile | 件数 | 本文と末尾 |
+| --- | ---: | --- |
+| `direct_first_pr_pair` | 9 | 直接canvas1枚から見開き、空のPR n=1/2が1枚、main ENDペア、番号なしsecondary ENDの推薦 |
+| `paired_first_pr_pair` | 1 | 冒頭から全本文が見開き、末尾は前項と同じ |
+| `direct_first_final_pr_bridge`（推薦あり） | 1 | 直接canvas1枚から見開き、最終本文1枚とPR n=2、空のPR n=1・main END n=2、main ENDペア、推薦 |
+| `paired_first_final_pr_bridge` | 6 | 冒頭から見開き、最終本文1枚とPR n=2、空のPR n=1・main END n=2、main ENDペア。推薦なし |
+
+直接canvas1枚だけの告知（Sources 66427/66431）も、開始root・空のPRペア・END・推薦を
+同じ順で検証する。各マーカーのクラス、番号、所有スライド、正の内包geometry、
+本文の数と右→左の順序を照合する。最終本文PRでは保存後に1回、空のPRスライドでは
+安定・metadata・focusを確認して1回の通常ArrowLeftを送り、直後のmain ENDペアで完了する。
+推薦は構造を確認するが移動・保存しない。未観測のpaired-first最終本文PR＋推薦は許容しない。
+既存のdirect-first最終本文PRの推薦なし版も維持する。
+
+変更はsite-localな構成・END判定だけ。native Blob/WebPと全RGBA照合、exact next slide、
+max_pages、same-content guard、アクセス判定、Core/Catalogは既存契約を使う。
+CLI・設定・出力は既存のdirect crawl / Batchとnative WebP ZIP。
+保存診断を著作物fixtureへコピーせず、人工viewerで4種類の修正前失敗を再現した。
+検証ログと非著作物の構造要約は `.tmp/kadocomi-dec24-*`。
+関連Unitは28 passed、Chromium Integrationは新構成・既存PR構成の取得/Runner/Batch/ZIPと
+不正マーカー・本文数・推薦・所有・geometry・送り停止/スキップ・非同期変化の156 passed、
+旧クラスを含む取得/ZIP回帰の31 passed、合計187 passed。すべてskip 0。
+新しい短い構成名が既存の長い構成名の異常系fixtureを誤選択しないよう、
+テストの構成名選択は候補全体で長い名前を優先する。
+変更PythonのRuffとdiff checkはpass。全体Ruffには変更外のmangaparkの既存DTZ001が2件ある
+（discovery.py:170 / test_mangapark_policy.py:122）。
+実サイト確認は、検証中に別途開始された通常Batch
+`0d9e03a2c3ae44c4b6c2d91ee7ac23dd`（12月24日06:58開始）の再実行結果を読み取り確認した。
+対象17件すべてが `end` / `succeeded`、Itemはcompletedとなり、保存DOMの本文数と一致する
+計241ページを取得した。各ZIPの連続した格納順・枚数・CRC、全WebPのデコードと正の寸法、
+Artifactに記録されたサイズとSHA-256一致を検証した。全4構成と1ページの告知を含む。
+構造要約は `.tmp/kadocomi-dec24-evidence.json`、出力検証は
+`.tmp/kadocomi-dec24-operational-audit.json`。この検証はproductionのnative Blob/WebP・全RGBA照合を
+経た出力と保存DOM/履歴の読み取り監査であり、独立observerでのsource再取得ではない。
+別Batchは対象外の話も処理しているため、Batch全体の終了や全候補の成功までは主張しない。
+本修正の検証コードから通常Catalog・Booksへは書き込まない。過去の失敗履歴も維持する。
+Research/full suiteはsite-localな構成・END判定に限定し共有契約を変更しないため対象外。
+
 ## canvasとページ送り領域のクラス変更（2026-12-20）
 
 最新の通常Batch metrics

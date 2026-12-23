@@ -2,6 +2,24 @@
 
 ## Current phase
 
+The December 24 maintenance covers all 17 pre-capture failures on
+`KC_006672_S` in Batch `663b60791fe94906974d3264c9d5cf1e`. Saved diagnostics
+show four layouts: direct-first or paired-first body followed by one empty PR
+pair, paired main END and secondary recommendation; direct-first final body
+singleton/PR n=2 followed by a mixed PR n=1/END n=2 bridge, paired main END and
+recommendation; and paired-first final singleton with that bridge and no
+recommendation. One-page direct-first announcements use the same PR-pair proof.
+The existing guarded PR-sequence transitions and explicit main-END completion
+apply only after all ordered body slots are captured. Marker roles, ownership,
+numbers, contained geometry and empty tail slides remain mandatory. Unknown
+layouts fail closed. CLI, native WebP/RGBA proof and access behavior are unchanged.
+All 17 failed sources subsequently reached END in a separate normal Batch,
+with 241 pages matching the saved body inventories. Read-only output audits
+verified ordered WebP members, CRC, decoding and Artifact size/SHA-256. This is
+production-proof/output evidence, not a fresh independent source observer or a
+claim that the entire concurrent Batch has finished.
+See `note/12_kadocomi.md` for evidence, tests and live-verification limits.
+
 The December 20 maintenance also recognizes the observed canvas
 `_root_122tk_21` and overlay `_cover_122tk_33`. Run 45255 (Source 66414)
 stopped before capture because its canvas class was unknown. Existing reader

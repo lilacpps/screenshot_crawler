@@ -50,6 +50,11 @@ EPISODE_LABEL = "\u7b2c4\u8a71\u305d\u306e1"
 SITE_SUFFIX = "\uFF5C\u30AB\u30C9\u30B3\u30DF (\u30B3\u30DF\u30C3\u30AF\u30A6\u30A9\u30FC\u30AB\u30FC)"
 RIFF = b"RIFF"
 DECEMBER_SHORT_AND_PR_LAYOUTS = {
+    "direct_first_final_pr_bridge_with_recommendation": (14, 9, (7, 8)),
+    "paired_first_final_pr_bridge": (17, 10, (8, 9)),
+    "direct_first_pr_pair": (17, 10, (9,)),
+    "direct_first_pr_pair_single": (1, 2, (1,)),
+    "paired_first_pr_pair": (18, 10, (9,)),
     "paired_first_pr_pair_bridge_with_recommendation": (22, 13, (11, 12)),
     "direct_first_two_pr_pairs_end_bridge": (5, 6, (3, 4, 5)),
     "direct_first_two_pr_pairs_end_bridge_short": (1, 4, (1, 2, 3)),
@@ -177,6 +182,7 @@ def _reader_html(
     }
     single_pr_pair_bridge = final_pr_pair_with_recommendation or reader_layout in {
         "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
+        "direct_first_pr_pair", "direct_first_pr_pair_single", "paired_first_pr_pair",
     }
     two_pr_bridges = reader_layout in {
         "direct_first_two_pr_pairs", "paired_first_two_pr_pairs", "direct_first_final_pr_two_bridges",
@@ -316,6 +322,8 @@ def _reader_html(
     elif reader_layout in {
         "direct_first_pr_pair_double_end", "direct_first_pr_pair_recommendation",
         "direct_first_final_pr_bridge_no_recommendation",
+        "direct_first_final_pr_bridge_with_recommendation", "paired_first_final_pr_bridge",
+        "direct_first_pr_pair", "direct_first_pr_pair_single", "paired_first_pr_pair",
         "direct_first_final_pr_bridge_secondary_end", "content_first_final_pr_bridge",
         "content_first_final_pr_bridge_no_recommendation", "beginning_end_final_pr_bridge",
         "content_first_pr_pair_bridge", "beginning_end_pr_pair_bridge",
@@ -334,6 +342,7 @@ def _reader_html(
         )
         two_pr_bridge = (
             content_first_bridge or beginning_end_bridge or reader_layout.startswith("direct_first_final_pr_bridge")
+            or reader_layout == "paired_first_final_pr_bridge"
         )
         final_singleton = two_pr_bridge or final_pr_pair_with_recommendation or reader_layout in {
             "direct_first_pr_pair_double_end", "direct_first_pr_pair_recommendation",
@@ -342,7 +351,7 @@ def _reader_html(
             raise ValueError("beginning END bridge requires body pairs and a final singleton")
         if reader_layout == "beginning_end_pr_pair_bridge" and (len(images) < 2 or len(images) % 2):
             raise ValueError("beginning END with a PR pair requires paired body pages")
-        if two_pr_bridge and not beginning_end_bridge and (len(images) < 4 or len(images) % 2):
+        if two_pr_bridge and not beginning_end_bridge and reader_layout != "paired_first_final_pr_bridge" and (len(images) < 4 or len(images) % 2):
             raise ValueError("final-PR bridge requires first/final singletons and middle pairs")
         direct = reader_layout.startswith("direct_first_")
         first_singleton = direct or content_first_bridge or content_first_pr_pair
@@ -372,6 +381,7 @@ def _reader_html(
             pages.append({"images": [], "end_numbers": ["1", "2"]})
         if single_pr_pair_bridge or (
             final_singleton and not beginning_end_bridge and not reader_layout.endswith("_no_recommendation")
+            and reader_layout != "paired_first_final_pr_bridge"
         ):
             pages.append({"images": [], "end_numbers": ["1", "2"]} if reader_layout.endswith("double_end") else {"images": [], "trailing": True})
         if reader_layout in {"direct_first_pr_pair_bridge_with_recommendation",
@@ -384,6 +394,21 @@ def _reader_html(
                 pages[-2]["trailing"] = True
             elif final_pr_fault == "secondary_wrong_number":
                 pages[-1]["secondary_number"] = 'data-n="1"'
+            elif final_pr_fault == "content_at_recommendation":
+                pages[-1]["images"] = [0]
+        if reader_layout in {
+            "direct_first_final_pr_bridge_with_recommendation", "direct_first_pr_pair",
+            "direct_first_pr_pair_single", "paired_first_pr_pair",
+        }:
+            if final_pr_fault == "secondary_missing":
+                pages[-1]["trailing"] = False
+            elif final_pr_fault == "secondary_wrong_owner":
+                pages[-1]["trailing"] = False
+                pages[-2]["trailing"] = True
+            elif final_pr_fault == "secondary_wrong_number":
+                pages[-1]["secondary_number"] = 'data-n="1"'
+            elif final_pr_fault == "secondary_outside":
+                pages[-1]["secondary_left"] = 800
             elif final_pr_fault == "content_at_recommendation":
                 pages[-1]["images"] = [0]
         pr_rows = [i for i, row in enumerate(pages) if row.get("pr_numbers")]
@@ -410,6 +435,15 @@ def _reader_html(
             pages[-1]["trailing"] = True
         elif final_pr_fault == "extra_pr_pair":
             pages.insert(pr_rows[-1], {"images": [], "pr_numbers": ["1", "2"]})
+        if reader_layout in {
+            "direct_first_final_pr_bridge_with_recommendation", "paired_first_final_pr_bridge",
+        }:
+            if final_pr_fault == "final_pair":
+                pages[pr_rows[0]]["images"].append(0)
+            elif final_pr_fault == "first_singleton":
+                pages[0]["images"] = [0]
+            elif final_pr_fault == "unobserved_recommendation":
+                pages.append({"images": [], "trailing": True})
         if content_first_bridge or content_first_pr_pair:
             if final_pr_fault == "first_end_missing":
                 pages[0]["end_numbers"] = []
@@ -915,6 +949,7 @@ def _reader_html(
     sequence_script = ""
     if two_pr_bridges or "pr_pair" in reader_layout or reader_layout in {
         "direct_first_final_pr_bridge_no_recommendation",
+        "direct_first_final_pr_bridge_with_recommendation", "paired_first_final_pr_bridge",
         "direct_first_final_pr_bridge_secondary_end", "content_first_final_pr_bridge",
         "content_first_final_pr_bridge_no_recommendation", "beginning_end_final_pr_bridge",
     }:
@@ -1588,6 +1623,19 @@ async def test_kadocomi_runner_captures_right_to_left_spread_and_requires_explic
         assert key_indexes == () or await browser_page.evaluate("window.__sequenceKeyCounts") == {
             str(index): 1 for index in key_indexes
         }
+        if reader_layout in {
+            "direct_first_final_pr_bridge_with_recommendation", "paired_first_final_pr_bridge",
+            "direct_first_pr_pair", "direct_first_pr_pair_single", "paired_first_pr_pair",
+        }:
+            expected_layout = reader_layout.removesuffix("_with_recommendation").removesuffix("_single")
+            assert adapter._reader_layout == expected_layout
+            assert final_snapshot["markerSlideIndexes"] == (
+                [end_index - 1, end_index, end_index]
+                if "final_pr_bridge" in reader_layout else [end_index, end_index]
+            )
+            assert final_snapshot["secondaryEndMarkerSlideIndexes"] == (
+                [] if reader_layout == "paired_first_final_pr_bridge" else [end_index + 1]
+            )
         if "two_pairs" in reader_layout or reader_layout.startswith("direct_first_two_pr_pairs_end_bridge"):
             assert adapter._reader_layout == reader_layout.removesuffix("_short")
             if reader_layout.endswith("double_end"):
@@ -2656,6 +2704,26 @@ async def test_kadocomi_batch_discovers_captures_packages_and_completes(
             "secondary_missing", "secondary_duplicate", "content_at_recommendation", "extra_after_recommendation",
         )],
         *[f"sequence_{layout}_{fault}" for layout in (
+            "direct_first_final_pr_bridge_with_recommendation", "paired_first_final_pr_bridge",
+            "direct_first_pr_pair", "paired_first_pr_pair",
+        ) for fault in (
+            "missing_pr", "duplicate_pr", "wrong_number", "wrong_owner", "content_at_bridge",
+            "wrong_end", "extra_slide", "first_none", "first_skip", "async_pr",
+        )],
+        *[f"sequence_{layout}_{fault}" for layout in (
+            "direct_first_final_pr_bridge_with_recommendation", "direct_first_pr_pair", "paired_first_pr_pair",
+        ) for fault in (
+            "secondary_missing", "secondary_wrong_owner", "secondary_wrong_number",
+            "secondary_outside", "content_at_recommendation",
+        )],
+        *[f"sequence_{layout}_{fault}" for layout in (
+            "direct_first_final_pr_bridge_with_recommendation", "paired_first_final_pr_bridge",
+        ) for fault in ("second_none", "second_skip")],
+        "sequence_paired_first_final_pr_bridge_first_singleton",
+        "sequence_paired_first_final_pr_bridge_unobserved_recommendation",
+        "sequence_paired_first_final_pr_bridge_final_pair",
+        "sequence_direct_first_final_pr_bridge_with_recommendation_final_pair",
+        *[f"sequence_{layout}_{fault}" for layout in (
             "direct_first_pr_pair_double_end", "direct_first_pr_pair_recommendation",
             "direct_first_final_pr_bridge_secondary_end",
             "direct_first_pr_pair_bridge", "paired_first_pr_pair_bridge",
@@ -2871,8 +2939,8 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
         images = _fixture_images((4 if style == "direct" else 3) + int(suffix == "content_at_recommendation"))
         monkeypatch.setattr(kadocomi_adapter, "VIEWER_READY_TIMEOUT_SECONDS", 0.8)
     elif failure.startswith("sequence_"):
-        layout = next(name for name in (
-            *sorted(DECEMBER_SHORT_AND_PR_LAYOUTS, key=len, reverse=True),
+        layout = next(name for name in sorted((
+            *DECEMBER_SHORT_AND_PR_LAYOUTS,
             "direct_first_pr_pair_double_end", "direct_first_pr_pair_recommendation",
             "direct_first_final_pr_bridge_secondary_end", "direct_first_final_pr_bridge_no_recommendation",
             "content_first_final_pr_bridge_no_recommendation", "content_first_final_pr_bridge",
@@ -2880,7 +2948,7 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
             "content_first_pr_pair_end_bridge",
             "direct_first_pr_pair_bridge_with_recommendation",
             "direct_first_pr_pair_bridge", "paired_first_pr_pair_bridge",
-        ) if failure.startswith(f"sequence_{name}_"))
+        ), key=len, reverse=True) if failure.startswith(f"sequence_{name}_"))
         suffix = failure.removeprefix(f"sequence_{layout}_")
         options["reader_layout"] = layout
         if layout == "paired_first_pr_pair_bridge_with_recommendation":
@@ -3117,6 +3185,8 @@ async def test_kadocomi_batch_runtime_failures_leave_item_pending_without_zip(
         counts = await browser_page.evaluate("window.__sequenceKeyCounts")
         assert set(counts.values()) == {1}
     if failure.startswith((
+        "sequence_direct_first_final_pr_bridge_with_recommendation_", "sequence_paired_first_final_pr_bridge_",
+        "sequence_direct_first_pr_pair_", "sequence_paired_first_pr_pair_",
         "sequence_direct_first_final_pr_bridge_secondary_end_", "sequence_content_first_final_pr_bridge_",
         "sequence_beginning_end_final_pr_bridge_", "sequence_content_first_pr_pair_bridge_",
         "sequence_beginning_end_pr_pair_bridge_", "sequence_content_first_pr_pair_end_bridge_",
