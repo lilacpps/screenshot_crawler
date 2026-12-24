@@ -1,5 +1,44 @@
 # 14. YanmagaWeb (`yanmaga.jp`) 現行実装ノート
 
+## 同話の再レンタル履歴と期限切れ履歴の併存（2026-12-25）
+
+「ゲーム中盤で死ぬ悪役貴族に転生したので、外れスキルテイムを駆使して最強を目指してみた」
+の第54話（Source 60070）が `unknown` となり、Inventoryが「要確認」を表示していた。
+shared Chrome/CDPの作品一覧には同話の既読リンクと「レンタル期間 残り2日23時間」があり、
+無料・wait・価格badgeはない。Rental Historyには同じexact episode URLのカードが2件あり、
+一方が既存native構造の「残り2日」、他方が同構造の「期限切れ」だった。
+旧実装はMore展開後のURL重複を一覧全体の不正として拒否し、有効履歴を回収できなかった。
+
+現在の `rental_history.py` はRental Historyをレンタルイベントの一覧として扱う。
+全native pageを既存の上限・freshness・連続index・DOM構造検証を保って読んだ後、
+exact targetの全カードを検証する。有効カードが1件だけで、残りがすべて明示的な期限切れなら、
+その有効カードから従来どおり有限grantを返す。全件が検証済み期限切れなら失効を返す。
+複数の有効カード、hidden、不正class/label、上限外の期限、対象一覧外の同話anchorはunknown。
+カード順序から最新を推測しない。単一カード用の `parse_rental_history_html` は重複を拒否する。
+Discoveryと既存grantの取得前再確認が共通の履歴解決を使い、無料扱い・権利消費・
+Item status/Run/Artifactの更新は行わない。CLI/設定・Core・Policy・schemaの変更はない。
+
+修正後のshared-CDPのread-only Full列挙は88件（free 14 / quota 74 / unknown 0）で完了し、
+第54話を `quota` と未来の有限grantに分類した。SQLite online backupを作り、隔離Catalogの
+通常DiscoveryServiceでFull complete/exhausted、Inventoryのunknown 0・「候補あり」、
+Source 60070の `active_confirmed_grant → direct` を確認した。通常Catalogは実行中の
+grant-only jobがロックしていたため待ち、解放後に別の直前backupを作成して対象keyだけを
+Full更新し、同じ88件と表示判定を確認した。Source 60070の有限grantは
+`2026-12-27T04:15:08.662686+09:00`（従来の日表示のestimate）となった。
+両Catalogで既存Itemの手動metadata/status/completed_at/note、Source identity、他keyのSources、
+CrawlRun、Artifact、Work resource stateの保持を検証した。取得前の同話live再確認は引き続き必要。
+実サイトの話/Viewer入場とfirst-party非GETは各0。調査証拠は
+`.tmp/yanmaga-unknown-20261225/before.json`、`probe.json`、`refresh.json`。
+
+Discovery/Policy/Adapter UnitとDiscovery/Rental History browser Integrationは316件成功、
+既存grant・ticket/first-freeの関連Adapter browser Integrationは16件成功、skip 0。
+再レンタルのactive/expired両順序、全expired、対象外の同話重複、複数active、hidden/不明/上限外の
+古いカード、正負両APIとaccount/work起点を既存parameterized testで検証した。
+既定pytest temp directoryの権限エラーはworkspace内の固有 `--basetemp` で再実行して解消した。
+変更Pythonのruffと変更fileのdiff checkは成功。全src/testsのruffには本変更と無関係な
+MangaParkの既存DTZ001が2件残る（discovery.py:170 / test_mangapark_policy.py:122）。
+site-localな履歴解析修正のためResearch、全Viewer/capture Integration、full pytestは未実行。
+
 ## 最後の見開きのカード到着と次話案内の位置変化（2026-12-17夜）
 
 19:03開始の通常Batch（`164926f833814df088bd462fe8ba602f`）は95 started / 93 completed /
@@ -529,7 +568,7 @@ full pytest、他サイトIntegration、既存Research suiteはYanmaga局所変�
 古い期限だけを原因とした説明では不十分で、現在の権利の取りこぼしが実際の原因だった。
 
 現在はpositive-onlyのdirect-entry確認もnative Moreがあれば既存の有界GET/Turbo pagingを行う。
-native collection、index/offset、全URLの一意性、stream形、fresh response headers、
+native collection、index/offset、同話の全カードの整合性、stream形、fresh response headers、
 50ページ/1000行/4MiB等の上限は維持する。画像・話・Viewerへ遷移して権利を得る処理ではない。
 Moreなしの従来positive-only card proofは維持する。
 Discoveryはcomplete active/inactive observationsを使用し、期限切れ/未保存の古いgrantがあっても
@@ -537,7 +576,7 @@ exact active rentalの有限期限を取り込み、quota Sourceと期限付きd
 完全な履歴で対象の不在/期限切れを確認した場合は、`access_granted_until_observed=true`とnullを
 明示して旧grantを消す。既知quota Sourceが一覧上unknownであればquota分類を維持する。
 過去のfree/paid/unknownをinactive根拠だけでquotaへ変えず、実際のticket利用可否・消費確認は
-従来のlive wait-marker/entry proofを要求する。unknown/partial/重複履歴では期限切れを推測しない。
+従来のlive wait-marker/entry proofを要求する。unknown/partial/複数active等の曖昧な履歴では期限切れを推測しない。
 新しいCLI/設定・Catalog schema・共通Policy/Coreの変更はなく、Item status/Run/Artifact/
 quota_started_at/Work resource stateは更新しない。
 
@@ -906,14 +945,15 @@ same-origin `GET /api/mypage/rentals?offset=N` だけを追跡する。
 累積行数を要求する。応答はfreshな200、exact URL、Turbo-stream MIME、既存の
 Date/Age/private cache条件を満たし、`content_card_list` へのappendと
 `content_more_button` のreplaceという2 streamだけをdetached DOMへ合成する。
-実DOM・scriptは実行せず、重複話URL、連続data-index、1応答20行、最大50追加page／
+実DOM・scriptは実行せず、同話の全カードの整合性、連続data-index、1応答20行、最大50追加page／
 1,000行／全fetch合計4MiB、native More消失までを検証する。不明・partialはunknown。
-positive-only countdown取得は従来の単一履歴documentの範囲を維持する。
+positive-only countdown取得もnative Moreがあれば同じ有界pagingを行う。
 
 完全履歴内のexact targetが不在、またはnative `レンタル期間` と `期限切れ` の
-既知class（gray背景・black文字）／pair・ancestry・非hiddenを満たす1 cardだけが
-ある場合は「現在のactive rentalなし」として `RentalHistoryObservation.countdown=None`。
-activeとexpiredの重複、未知class/text、hidden、取得失敗は消費許可にしない。
+既知class（gray背景・black文字）／pair・ancestry・非hiddenを全target cardが満たす
+場合は「現在のactive rentalなし」として `RentalHistoryObservation.countdown=None`。
+activeが1件・残りが既知expiredの場合はactive grantを返し、新たなticket消費は許可しない。
+複数active、未知class/text、hidden、取得失敗は消費許可にしない。
 チケット候補には従来どおりfreshなwait row、認証、チャージ完了、exact modalが必要。
 Policyの順序・cooldown・消費確認／persist条件は変更しない。
 
@@ -1838,7 +1878,7 @@ free-expiry value. A public listing does not assert a new grant expiry, so
 消費確認はそれぞれの従来上限を使う。
 
 完全な同話履歴で不在・失効が確認された場合は保存期限を消去する。作品一覧がunknownでも、
-確認済み`paid`/`quota`の区分は維持し、期限のない`paid`は対象外となる。重複・不一致・不完全な
+確認済み`paid`/`quota`の区分は維持し、期限のない`paid`は対象外となる。複数の有効履歴・不一致・不完全な
 履歴は失効の根拠に使わない。有限期限を証明できない読取結果は新しいgrantを作らない。
 `owned`をRental Historyから導出しない。設定・CLIの追加はなく、通常のFull Discoveryで更新する。
 

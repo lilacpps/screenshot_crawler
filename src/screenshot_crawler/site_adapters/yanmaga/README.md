@@ -239,9 +239,9 @@ Complete-history observation follows only the observed same-origin native
 the exact known control shape, offset equal to cumulative row count, fresh
 response headers and Turbo-stream MIME, then composes exactly the native list
 append / More-control replacement streams in detached DOM. No scripts or live
-DOM changes run. Sequential indices, unique episode URLs, 20 rows per response,
+DOM changes run. Sequential indices, exact-target card consistency, 20 rows per response,
 50 extra pages, 1,000 rows and 4 MiB total fetched bytes are bounded. Unknown
-controls/responses, duplicate rows and unfinished paging remain unknown.
+controls/responses, ambiguous exact-target cards and unfinished paging remain unknown.
 
 An exact native `レンタル期間` / `期限切れ` pair with the observed gray/black
 value classes and existing ancestry/visibility checks proves no active rental,
@@ -501,7 +501,7 @@ refreshes, a known paid Source retains its mode as the countdown shortens.
 Both active grants qualify for `direct` after exact live revalidation. This
 recovers previously absent or unknown Catalog sources without inferring a
 consumption time or cooldown. Active evidence without a finite
-bound, missing or duplicate cards, and identity mismatches do not promote a
+bound, missing or ambiguous cards, and identity mismatches do not promote a
 row; `owned` rows are never imported. Rental History refresh expands the bounded
 native GET/Turbo More pages, including for positive-only direct-entry checks.
 Discovery uses complete active/inactive observations: confirmed absence/expiry
@@ -514,6 +514,16 @@ mode and existing expiry when ordinary active history confirms it. Known quota
 and paid Sources refresh their grant from each fresh finite history observation.
 The lookup is metadata-only and does not open an episode or invoke an access
 control.
+
+Rental History can contain the current rental and expired earlier rentals for
+the same episode (confirmed for the reported Chapter 54 on 2026-12-25 JST).
+After all bounded native pages are read, one exact valid active card plus only
+exact explicitly expired cards yields the active grant. All-expired cards prove
+inactivity. Multiple active cards or any hidden, malformed, out-of-bound, or
+outside-collection target card remain unknown. Native row indices, paging and
+fresh-response checks still apply; no card is selected by its list position.
+Existing-grant preflight uses the same resolution. The standalone single-card
+parser continues to reject duplicate anchors.
 
 On 2026-11-16, an isolated validation and the authorized normal-Catalog full
 Discovery both recovered the previously `unknown` work-dual chapters 26, 27,

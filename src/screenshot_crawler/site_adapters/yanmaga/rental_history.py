@@ -300,8 +300,8 @@ def rental_history_snapshot_js() -> str:
           labelCount: labels.length,
           valueCount: values.length,
           pairCount: pairs.length,
-          hidden: targetAnchors.length !== 1 || (pairs.length === 1 &&
-            (unsafeHidden(anchor) || unsafeHidden(pairs[0].label) || unsafeHidden(pairs[0].value))),
+          hidden: pairs.length === 1 &&
+            (unsafeHidden(anchor) || unsafeHidden(pairs[0].label) || unsafeHidden(pairs[0].value)),
           expired: pairs.length === 1 && pairs[0].expired && !unsafeHidden(anchor) &&
             !unsafeHidden(pairs[0].label) && !unsafeHidden(pairs[0].value),
           hours: valid && hoursValid ? hours : null,
@@ -570,7 +570,6 @@ async def _fetch_rental_history_observations(
             !exactClasses(collection, args.collectionClasses)) return {{ok:false}};
         const validRows = () => {{
           const rows = [...collection.children];
-          const hrefs = [];
           if (rows.length > args.maxRows) return false;
           for (const [index, row] of rows.entries()) {{
             if (row.tagName !== 'LI' || !exactAttrs(row, ['data-index']) ||
@@ -581,9 +580,10 @@ async def _fetch_rental_history_observations(
             try {{ url = new URL(anchors[0].getAttribute('href'), origin); }} catch {{ return false; }}
             if (url.origin !== origin || !/^\/comics\/[^/]+\/[0-9a-f]{{32}}$/.test(url.pathname) ||
                 url.username || url.password || url.search || url.hash) return false;
-            hrefs.push(url.href);
           }}
-          return new Set(hrefs).size === hrefs.length;
+          // Rental History lists rental events, so a re-rental can repeat an
+          // episode URL. Resolve every exact-target card after all pages load.
+          return true;
         }};
         for (let pageIndex = 0; ; pageIndex++) {{
           if (!validRows()) return {{ok:false}};
@@ -651,21 +651,27 @@ async def _fetch_rental_history_observations(
           observations.push({{externalId:target.externalId,status:'absent'}});
           continue;
         }}
-        if (snapshot.targetAnchorCount !== 1 ||
-            snapshot.targetInCollectionCount !== 1 || !Array.isArray(snapshot.cards) ||
-            snapshot.cards.length !== 1) return {{ok:false}};
-        const card = snapshot.cards[0];
-        const hoursValid = Number.isSafeInteger(card.hours) && card.hours > 0 &&
-          card.hours <= args.maxHours;
-        const daysValid = args.allowDays && Number.isSafeInteger(card.days) && card.days > 0 &&
-          card.days * 24 <= args.maxHours;
-        if (card.labelCount === 1 && card.valueCount === 1 && card.pairCount === 1 &&
-            card.hidden === false && card.expired === true && !hoursValid && !daysValid) {{
+        if (snapshot.targetInCollectionCount !== snapshot.targetAnchorCount ||
+            !Array.isArray(snapshot.cards) ||
+            snapshot.cards.length !== snapshot.targetAnchorCount) return {{ok:false}};
+        const active = [];
+        for (const card of snapshot.cards) {{
+          if (card.labelCount !== 1 || card.valueCount !== 1 || card.pairCount !== 1 ||
+              card.hidden !== false) return {{ok:false}};
+          const hoursValid = Number.isSafeInteger(card.hours) && card.hours > 0 &&
+            card.hours <= args.maxHours;
+          const daysValid = args.allowDays && Number.isSafeInteger(card.days) && card.days > 0 &&
+            card.days * 24 <= args.maxHours;
+          if (card.expired === true && !hoursValid && !daysValid) continue;
+          if (card.expired !== false || hoursValid === daysValid) return {{ok:false}};
+          active.push({{hours:hoursValid ? card.hours : null, days:daysValid ? card.days : null}});
+        }}
+        // One active rental plus exact expired events is unambiguous. Never
+        // select a card by order or collapse multiple active/unknown rentals.
+        if (active.length === 0) {{
           observations.push({{externalId:target.externalId,status:'expired'}});
-        }} else if (card.labelCount === 1 && card.valueCount === 1 && card.pairCount === 1 &&
-            card.hidden === false && hoursValid !== daysValid) {{
-          const hours = hoursValid ? card.hours : null;
-          const days = daysValid ? card.days : null;
+        }} else if (active.length === 1) {{
+          const {{hours, days}} = active[0];
           proofs.push({{externalId:target.externalId,hours,days}});
           observations.push({{externalId:target.externalId,status:'active',hours,days}});
         }} else return {{ok:false}};

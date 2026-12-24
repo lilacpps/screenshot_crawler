@@ -263,7 +263,10 @@ def _history_stream(rows: str, more: str = "") -> str:
     )
 
 
-@pytest.mark.parametrize("status", ["absent", "expired", "active", "multiple_pages"])
+@pytest.mark.parametrize("status", [
+    "absent", "expired", "active", "multiple_pages", "rerental", "rerental_reverse",
+    "all_expired", "unrelated_duplicate",
+])
 @pytest.mark.parametrize("positive_only", [False, True])
 @pytest.mark.parametrize("account_entry", [False, True])
 async def test_yanmaga_history_pagination_proves_inactive_or_active_exact_target(
@@ -274,6 +277,16 @@ async def test_yanmaga_history_pagination_proves_inactive_or_active_exact_target
     card = _card(episode_id=f'{100:032x}') if status == "absent" else _card(**value_options)
     rows = f'<li data-index="20">{card}</li>'
     pages = {20: _history_stream(rows)}
+    expired = _card(value="期限切れ", value_classes=TEST_EXPIRED_VALUE_CLASSES)
+    if status in {"rerental", "rerental_reverse", "all_expired"}:
+        first = _card() if status == "rerental" else expired
+        last = _card() if status == "rerental_reverse" else expired
+        initial = initial.replace(_card(episode_id=f'{1:032x}'), first)
+        pages = {20: _history_stream(f'<li data-index="20">{last}</li>')}
+    elif status == "unrelated_duplicate":
+        pages = {20: _history_stream(
+            f'<li data-index="20">{_card(episode_id=f"{1:032x}")}</li>'
+            f'<li data-index="21">{_card()}</li>')}
     if status == "multiple_pages":
         middle = ''.join(f'<li data-index="{i}">{_card(episode_id=f"{i+1:032x}")}</li>' for i in range(20, 40))
         pages = {20: _history_stream(middle, _history_more(40)),
@@ -283,15 +296,16 @@ async def test_yanmaga_history_pagination_proves_inactive_or_active_exact_target
         positive_only=positive_only,
         initial_url="https://yanmaga.jp/mypage" if account_entry
         else "https://yanmaga.jp/comics/work?sort=older")
-    if positive_only and status in {"absent", "expired"}:
+    if positive_only and status in {"absent", "expired", "all_expired"}:
         assert observations == ()
-    elif status in {"absent", "expired"}:
+    elif status in {"absent", "expired", "all_expired"}:
         assert observations is not None and len(observations) == 1
         assert observations[0].countdown is None
     else:
         assert observations is not None and len(observations) == 1
         assert observations[0].external_id == f"{TARGET.slug}:{TARGET.episode_id}"
         assert observations[0].countdown is not None and observations[0].countdown.active
+        assert observations[0].countdown.access_granted_until is not None
     assert requests[1:] == ["/mypage", "/mypagetab=rental", "/api/mypage/rentalsoffset=20"] + (
         ["/api/mypage/rentalsoffset=40"] if status == "multiple_pages" else [])
 
@@ -301,6 +315,7 @@ async def test_yanmaga_history_pagination_proves_inactive_or_active_exact_target
     "foreign_more", "wrong_stream_target", "extra_stream", "bad_expiry", "hidden_expiry",
     "unknown_expiry_classes", "page_bound", "row_bound", "byte_bound", "mixed_active_expired",
     "wrong_more_replacement", "bad_mime", "failed_fetch",
+    "duplicate_hidden_expired", "duplicate_unknown_expired", "duplicate_out_of_bound",
 ])
 async def test_yanmaga_history_pagination_unknown_never_proves_inactive(browser_page, monkeypatch, failure):
     from screenshot_crawler.site_adapters.yanmaga import rental_history as history_module
@@ -318,7 +333,15 @@ async def test_yanmaga_history_pagination_unknown_never_proves_inactive(browser_
     elif failure == "repeated_offset":
         next_more = more
     elif failure == "duplicate_target":
-        rows += f'<li data-index="21">{_card()}</li>'
+        rows = f'<li data-index="20">{_card()}</li><li data-index="21">{_card()}</li>'
+    elif failure in {"duplicate_hidden_expired", "duplicate_unknown_expired", "duplicate_out_of_bound"}:
+        other = {
+            "duplicate_hidden_expired": _card(
+                value="期限切れ", value_classes=TEST_EXPIRED_VALUE_CLASSES, hidden="hidden"),
+            "duplicate_unknown_expired": _card(value="expired"),
+            "duplicate_out_of_bound": _card(value="残り24時間"),
+        }[failure]
+        rows = f'<li data-index="20">{_card()}</li><li data-index="21">{other}</li>'
     elif failure == "oversize":
         rows += ''.join(f'<li data-index="{i}">{_card(episode_id=f"{i+1:032x}")}</li>' for i in range(21, 41))
     elif failure == "foreign_more":

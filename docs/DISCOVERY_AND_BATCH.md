@@ -607,6 +607,14 @@ Unknown, incomplete or ambiguous history neither proves expiry nor clears a
 grant. Actual ticket availability and consumption remain live Adapter proofs;
 refresh does not consume a ticket, refund quota, or alter Item/Run/Artifact state.
 
+Rental History contains rental events: a re-rental can produce multiple cards
+for the same exact episode across its native pages. After complete bounded
+traversal, accept one valid active card only when every other exact-target card
+is explicitly expired under the existing native structure checks. All-expired
+cards prove inactivity. Multiple active cards, hidden/malformed cards, and
+target anchors outside the verified collection remain unknown; card order does
+not select a winner. The same resolution applies to existing-grant preflight.
+
 Discovery and the existing-grant direct preflight accept exact Rental History
 countdowns up to ten days. A fresh finite countdown above the 72-hour Work
 Ticket bound is recorded as `paid` with a rental expiry. A previously identified
