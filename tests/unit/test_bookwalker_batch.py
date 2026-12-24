@@ -45,7 +45,7 @@ class FakeRunner:
         return RunResult(pages=(), stop_state=PageState.END, stop_reason="end")
 
 
-def make_candidate(service: CatalogService, *, order: str = "01") -> BatchCandidate:
+def make_candidate(service: CatalogService, *, order: str = "01", access_mode: str = "quota") -> BatchCandidate:
     work = service.create_work(WorkInput(work_key=f"bookwalker-{order}", title="BookWalker volume"))
     item = service.create_item(
         ItemInput(order_key=order, order_label=order), work_id=work.id
@@ -54,7 +54,7 @@ def make_candidate(service: CatalogService, *, order: str = "01") -> BatchCandid
         SourceInput(
             site="bookwalker",
             external_id=f"book-{order}",
-            access_mode="quota",
+            access_mode=access_mode,
             available=True,
         ),
         item_id=item.id,
@@ -71,10 +71,10 @@ def make_candidate(service: CatalogService, *, order: str = "01") -> BatchCandid
         backend=target.backend,
         target_key=target.target_key,
         locator=target.locator,
-        access_strategy="quota",
+        access_strategy="quota" if access_mode == "quota" else "direct",
         metadata={"title": "BookWalker volume", "order": order},
-        access_mode="quota",
-        consumes_quota=True,
+        access_mode=access_mode,
+        consumes_quota=access_mode == "quota",
         external_id=source.external_id,
         work_id=work.id,
     )
@@ -128,9 +128,10 @@ def make_executor(service: CatalogService, *, fail: bool = False) -> BatchExecut
     )
 
 
-async def test_bookwalker_quota_persists_grantless_state_before_crawl(tmp_path: Path) -> None:
+@pytest.mark.parametrize("access_mode", ["quota", "free"])
+async def test_bookwalker_records_quota_only_for_consuming_crawl(tmp_path: Path, access_mode: str) -> None:
     service = CatalogService(tmp_path / "catalog.sqlite")
-    candidate = make_candidate(service)
+    candidate = make_candidate(service, access_mode=access_mode)
     observed: list[tuple[str | None, str | None]] = []
 
     class ObservingRunner(FakeRunner):
@@ -146,8 +147,9 @@ async def test_bookwalker_quota_persists_grantless_state_before_crawl(tmp_path: 
     )
 
     source = service.get_source(candidate.source_id)
-    assert observed == [(NOW.isoformat(), None)]
-    assert source.quota_started_at == NOW.isoformat()
+    expected_start = NOW.isoformat() if access_mode == "quota" else None
+    assert observed == [(expected_start, None)]
+    assert source.quota_started_at == expected_start
     assert source.access_granted_until is None
     assert service.get_item(candidate.item_id).status == "completed"
     assert result.stop_reason == "end"

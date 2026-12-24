@@ -3,8 +3,37 @@ import pytest
 from screenshot_crawler.site_adapters.bookwalker.reader_controls import (
     ReaderControlKind,
     classify_reader_control,
+    is_bookwalker_free_control,
     is_reader_control_candidate,
 )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {}, {"action": "trial_reading"}, {"action": None}, {"text": "無料"},
+        {"uuid": None}, {"uuid": "invalid"},
+        {"href": "https://bookwalker.jp/de00000000-0000-0000-0000-000000000002/?sample=2"},
+        {"href": "https://bookwalker.jp/de00000000-0000-0000-0000-000000000001/?sample=1"},
+        {"href": "https://bookwalker.jp/de00000000-0000-0000-0000-000000000001/?sample=2&x=1"},
+        {"href": "https://bookwalker.jp/de00000000-0000-0000-0000-000000000001/?sample=2#reader"},
+        {"href": "https://evil.test/de00000000-0000-0000-0000-000000000001/?sample=2"},
+        {"href": "http://bookwalker.jp/de00000000-0000-0000-0000-000000000001/?sample=2"},
+        {"href": "https://bookwalker.jp@evil.test/de00000000-0000-0000-0000-000000000001/?sample=2"},
+        {"href": "https://[invalid"},
+    ],
+)
+def test_free_control_requires_complete_same_product_evidence(overrides) -> None:
+    product_id = "00000000-0000-0000-0000-000000000001"
+    metadata = {
+        "text": "無料で読む", "action": "read_free", "uuid": product_id,
+        "href": f"https://bookwalker.jp/de{product_id}/?sample=2", **overrides,
+    }
+    assert is_bookwalker_free_control(metadata, current_product_id=product_id) is (not overrides)
+    assert (classify_reader_control(metadata) is ReaderControlKind.FREE) is (not overrides)
+    assert not is_bookwalker_free_control(
+        metadata, current_product_id="00000000-0000-0000-0000-000000000002",
+    )
 
 
 def test_read_maruyomi_action_is_maruyomi() -> None:

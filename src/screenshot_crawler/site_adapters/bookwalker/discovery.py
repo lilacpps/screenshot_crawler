@@ -33,6 +33,7 @@ from screenshot_crawler.site_adapters.bookwalker.adapter import (
 from screenshot_crawler.site_adapters.bookwalker.reader_controls import (
     ReaderControlKind,
     classify_reader_control,
+    is_bookwalker_free_control,
 )
 from screenshot_crawler.watchlist.models import DiscoveryScope, WatchlistTarget
 
@@ -374,6 +375,11 @@ def map_bookwalker_access_mode(
     classifications = {classify_reader_control(control) for control in controls}
     if ReaderControlKind.OWNED in classifications:
         return "owned"
+    if current_product_id is not None and any(
+        is_bookwalker_free_control(control, current_product_id=current_product_id)
+        for control in controls
+    ):
+        return "free"
     if ReaderControlKind.MARUYOMI in classifications:
         return "quota"
     if (
@@ -971,7 +977,7 @@ class BookWalkerDiscoveryAdapter(DiscoveryAdapter):
                     data["controls"], current_product_id=product.external_id,
                     special=product.special or is_bookwalker_special_title(data["title"]),
                 )
-                if access_mode in {"owned", "quota"}:
+                if access_mode in {"owned", "free", "quota"}:
                     return data
                 if access_mode == "paid":
                     if paid_observed_at is None:

@@ -955,7 +955,7 @@ Patternは必須frameworkではなく補助部品。2サイト以上で実際に
 - active grant中は新規quotaを消費せず `access_strategy=direct` を選べる
 - 新規quota利用時は `access_strategy=quota` を選べる
 - Site Policyのquota rule自体をCrawlerへ渡さない
-- BookWalker Batchの最初のquota開始には05:00 JST区切りの空きlocal枠を要求し、通常Batch内で正常完了した場合は残り閲覧時間で継続できる。`quota`はまる読み10分、`direct`は購入済みreaderへstrict entryする
+- BookWalker Batchの最初のquota開始には05:00 JST区切りの空きlocal枠を要求し、通常Batch内で正常完了した場合は残り閲覧時間で継続できる。`quota`はまる読み10分、`direct`は購入済みreaderまたは商品UUIDと正規`?sample=2`リンクが一致する`read_free`/「無料で読む」へstrict entryする。無料版は`free`としてquotaを消費せず、通常版と商品IDで区別する
 - Catalog metadataをCrawlerへoptional overrideとして渡せる
 - Catalog管理runはCrawlRunへ成功/失敗履歴を残し、crawl + packaging + Artifact persistence成功時だけitemをcompletedへ更新する
 
@@ -1036,7 +1036,7 @@ existing Screenshot Crawler
 - Phase 5Aの `batch plan` は `pending` itemだけを対象に、Catalogを変更せず候補を表示する
 - Manga ONE Policyのlocal quota modelは4枠、09:00/21:00 JST reset、24時間grantである
 - BookWalkerのlocal quotaは05:00 JST区切りのsite-wide枠で、同じ通常Batch内の正常完了に限り残り時間を引き継ぐ。失敗後の自動refund/retryと別Batchへの残秒数引継ぎは行わない。作品管理GUIの「BookWalker quota回復」または `restore_bookwalker_quota.py --apply` で、選択したCatalogの当日の予約が1件の場合に限り、その予約を明示的に解除できる
-- BookWalkerのstrict `quota` はまる読み10分以外へfallbackせず、strict `direct` は初期実装で購入済みfull reader以外へfallbackしない
+- BookWalkerのstrict `quota` はまる読み10分以外へfallbackせず、strict `direct` は購入済みまたは検証した無料版の入口だけを許可する。通常の試し読み・まる読み・読み放題へfallbackしない。無料版の完了はその商品だけに適用し、通常版全体の取得完了を意味しない
 - title/author/order/genreは既知ならCrawlerへ渡し、なければAdapter取得へfallbackする
 - 同じWorkで話ごとにsiteが異なることを許容し、cross-site Itemを自動mergeせずDiscovery時に重複候補warningだけを出す
 - 詳細schema、sync semantics、failure handlingは `docs/DISCOVERY_AND_BATCH.md` に定める

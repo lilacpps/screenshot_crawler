@@ -795,6 +795,7 @@ Coreは単一readerの開始からcloseまでをmonotonic時計で計る。Batch
 - BookWalker Discoveryでreaderを開いてまる読みtimerを開始しない
 - BookWalker `quota` strategyからtrial/owned/subscriptionへfallbackしない
 - BookWalker `direct` strategyからtrial/maruyomi/subscriptionへfallbackしない
+- BookWalkerの無料版はsite-local classifierで商品UUID・`read_free`・「無料で読む」・正規`?sample=2`リンクを検証し、Discoveryが`free`、Site Policyが非消費`direct`を返す。Adapterが同じ無料入口と同一CIDの非trial viewerを確認する。共通CoreやCatalog schemaに追加のsite分岐を置かず、通常版と無料版のSource/Itemはmergeしない
 - `batch plan` はCatalogのstatus/local/quota stateを変更しない
 
 BookWalkerの手動local quota復元は作品管理GUIと `scripts/restore_bookwalker_quota.py` が

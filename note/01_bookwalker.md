@@ -1,3 +1,65 @@
+## 公開無料版のDiscoveryと非消費Batch（2026-12-25）
+
+`reader_controls.py`の`is_bookwalker_free_control()`は商品自身のmain action scopeから
+`read_free`・表示「無料で読む」・正規UUIDの`data-uuid`・HTTPS bookwalker.jpの同一
+`/de<UUID>/?sample=2`を要求する。追加query/fragment、別host/UUID、UUID欠落、通常試し読み、
+タイトルやbadgeだけではfreeにしない。Discoveryの優先はowned > free > quota > paid > unknown。
+既存owned/quotaの保存規則を保ち、free自体はincrementalのstable boundaryにしない。
+既存freeのpaid/unknown化は観測で反映する。既知quota/ownedより古い商品の再確認にはFullを使う。
+
+BookWalker Policyはfreeを非消費directとし、当日のlocal quotaが0でも複数冊を選べる。
+明示的な`free_until`が現在時刻以下なら`free_expired`で除外する。実サイトの無料終了日時の
+書式は未確認なのでDiscoveryでは日時を推測せずNULLとし、実行時の入口を再検証する。
+directでは購入済みと検証済み無料版のcontrolを合わせ、既存の有界安定観測で一意性を要求する。
+選択した無料controlはclick直前にも属性を再確認し、遷移先のHTTPS viewer.bookwalker.jp、
+単一の同一CID、実確認した単一cty=1、sampleなし/単一sample=2を要求する。
+既知の試し読みcty=2、sample=1、別CID、CID/cty欠落・重複は停止する。
+無料入口が消えてtrial/quota/subscriptionだけになってもfallbackしない。
+
+商品UUIDをSource/Item identityとして保つため、同巻の通常版や別キャンペーン版は別Itemとなる。
+完了は選択した無料商品だけに適用し、通常版全体の取得済み判定に転用しない。既存のGUI範囲選択と
+`discovery_scope.from_url/through_url/excluded_external_ids`を使い、選択後にFull Discovery→
+`batch plan --site bookwalker --key <key>`でfree/direct/非消費を確認して`batch run`する。
+新しい設定/CLI/schemaはない。出力は通常のmanifest・ZIP・Artifact・CrawlRunを使い、
+max_pages、same-content、END、source-native proof、まる読み590秒予算は変更しない。
+freeにはquota専用resumeを適用しない。
+
+指定series 216977の完全一覧は27商品で、無料版1〜12巻と別IDの無料版1〜3巻、通常版12商品を確認した。
+例えば最初の無料12巻`41a82b63-4957-428c-be51-42e8020c128e`から最初の無料1巻
+`982fb520-71b2-406c-9947-1c6bb170390d`までを両端含めて選ぶと、観測時の最初の12無料商品を選べる。
+並びと公開状態は変化し得るため、保存時は現在の完全一覧で選択を確認する。
+重複する無料1〜3巻の版の差と、通常版全ページとの同一性は未確認であり自動推測しない。
+
+実サイトでは無料1巻`982fb520-71b2-406c-9947-1c6bb170390d`のfree判定と、通常Adapterの
+prepare/direct initialize→同一CIDの`cty=1` viewer→`1/194`・CONTENTを確認した。
+初回はクリック後にURLが変わらず停止したが、追加の有界診断と同じ本番入口の再確認で成功した。
+失敗時にtrial/quotaへ切り替えていない。作成Pageは閉じて共有Page数2→2を確認し、
+通常Catalog/Watchlistとquota履歴は変更していない。
+
+隔離Watchlist/CatalogのFull Discoveryは対象無料1冊だけを観測してcomplete/exhaustedとなり、
+CLI Batch planはfree→direct 1件、quota 0件、local枠1→1だった。通常CLI Batchも同じ設定で
+194ページを取得してENDへ到達し、ZIP/Artifact/CrawlRun成功とItem completedを確認した。
+quota_started_at/access_granted_untilはともにNULLのまま。ZIPは194メンバー、CRC検証成功、
+CatalogのSHA-256一致、60,498,036 bytes。Catalog/Watchlist/Books/diagnosticsは
+`.tmp/bookwalker-free-live-20261225/`に隔離し、非秘密の検証結果を`live-report.json`へ保存した。
+cty=1だけを許可する最終gateも同じ無料商品で再確認し、単一CID・cty=1・sampleなしで通過、
+専用Pageを閉じて共有Page数2→2を確認した。この再確認ではcaptureを実行していない。
+この1商品以外の無料readerでのEND、重複する別無料版の内容比較は未検証である。
+
+unknown表示の報告後、通常Catalogの登録済み無料1〜12巻をread-onlyで確認し、全件free・
+GUI Inventoryのdirect 12件/unknown 0件・CLI Batch計画のdirect 12件/quota 0件を確認した。
+同じ保存済み範囲を通常Discovery Adapterで再観測しても12件すべてfreeとなった。
+Catalogへの書込とreader操作は行っていない。範囲選択用の公開一覧previewは商品詳細の
+権利を判定せずaccess=unknownを返すため、通常Discoveryの保存結果と区別する。
+
+テストはreader control/Discovery/Policy/Batch Unit 111 passed、Adapter/Executor Unitと
+Discovery/Adapter/巻頭素材Chromiumのaffected 406 passed。最後のcty=1 gate追加後に
+free/strict direct/quota/trialの23件を再確認してPASS（試し読みcty=2・cty欠落/重複を含む）。
+各実行のskipは0。変更箇所のRuffとdiff checkはPASS。全体Ruffは未変更の
+`site_adapters/mangapark/discovery.py:170`と`tests/unit/test_mangapark_policy.py:122`の
+既存DTZ001 2件で失敗する。BookWalker-local変更でshared Core/schema/captureは未変更のため
+full pytestとResearch suiteは未実行。
+
 ## 終了処理の公開作品検索（2026-12-24）
 
 全巻の巻頭素材準備画面ではURL空欄の公開巻取得から、現在有効な保存済み巻対応→登録済みシリーズ→
@@ -187,7 +249,7 @@ work/listing GET only. Evidence: coverage-followup-other-four-live.json.
 
 共通Runner / Browser Session / output / packagingの詳細は `note/00_core.md` を参照。
 
-最終同期: 2026-12-04
+最終同期: 2026-12-25
 
 ## 表示寸法が異なる場合の単ページ・見開き再開（2026-12-04）
 
@@ -2200,6 +2262,7 @@ access mode:
 
 ```text
 owned   = 購入済みfull reader「読む」
+free    = 商品UUID・read_free・無料で読む・正規?sample=2の一致を確認した公開無料版
 quota   = 「まる読み10分」の強い固有signal
 paid    = 通常商品の「試し読み」、同一商品のコード入力要件、または同一UUIDの予約するを確認
 unknown = reader入口なし、強い権限signalのない特殊商品、unsupported subscription、曖昧状態
@@ -2248,7 +2311,7 @@ BookWalker Policyはそのsourceを `direct` candidateとして選び、quotaを
 優先順位:
 
 ```text
-owned > quota > paid > unknown
+owned > free > quota > paid > unknown
 ```
 
 `subscription_reading` actionだけではquotaとしない。
@@ -2257,7 +2320,7 @@ owned > quota > paid > unknown
 BOOK☆WALKER公式仕様では、まる読み10分は1日合計10分、AM5:00 JST resetで、
 当日の10分終了後は対象作品でも通常の試し読み表示へ変わる。そのため:
 
-- existing ownedはquota/paid/unknown観測だけでdowngradeしない
+- existing ownedはfree/quota/paid/unknown観測だけでdowngradeしない
 - existing quotaはpaid/unknown観測だけでdowngradeしない
 - paid/unknownからquotaへのupgradeは許可
 - ownedへのupgradeは許可
@@ -2269,7 +2332,7 @@ genericなknown-source 2件停止は使わない。
 newest側から:
 
 1. new sourceを確認して継続
-2. existing paid / unknownを再確認して継続
+2. existing free / paid / unknownを再確認して継続
 3. run開始前からquota / ownedだった既知sourceを1件確認したらstable boundaryとして停止
 4. 今回paid -> quotaへupgradeしたsource自身では停止しない
 5. stable boundaryがなければseries末尾まで走査
@@ -2381,7 +2444,7 @@ quota
   trial / owned / 読み放題へfallback禁止
 
 direct
-  初期実装では購入済みfull reader「読む」だけclick
+  購入済みfull reader「読む」または同一商品UUIDの検証済みread_free入口だけclick
   trial / maruyomi / 読み放題へfallback禁止
 ```
 

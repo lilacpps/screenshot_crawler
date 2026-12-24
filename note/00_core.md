@@ -1,3 +1,10 @@
+## BookWalker公開無料版のBatch接続（2026-12-25）
+
+BookWalkerのsite-local Discovery/classifier/Policy/Adapterが、検証した`read_free`入口を
+`free`→非消費`direct`として扱う。既存の範囲選択・Source/Item・Batch実行/ZIP経路を使い、
+通常版と無料版をmergeしない。Core/共通Batchのproduction実装、設定/CLI、schemaは変更しない。
+詳細な一致条件、公開終了時の停止、検証状況は[BookWalker note](01_bookwalker.md)を参照。
+
 ## quota対象が公開無料になった場合の再Discovery・再選択（2026-12-09）
 
 共通Batch/CLI（GUI workerも同経路）がAdapterの明示的な

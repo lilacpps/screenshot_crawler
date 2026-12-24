@@ -122,6 +122,23 @@ def test_bookwalker_access_mode_uses_reader_classifier(
 
 
 @pytest.mark.parametrize(
+    ("other", "expected"),
+    [(None, "free"), ("trial_reading", "free"), ("read_maruyomi", "free"), ("read_purchased", "owned")],
+)
+def test_bookwalker_free_access_requires_current_product_and_preserves_precedence(other, expected):
+    product_id = "00000000-0000-0000-0000-000000000001"
+    controls = [{"text": "無料で読む", "action": "read_free", "uuid": product_id,
+                 "href": f"https://bookwalker.jp/de{product_id}/?sample=2"}]
+    assert map_bookwalker_access_mode(controls) == "unknown"
+    assert map_bookwalker_access_mode(
+        controls, current_product_id="00000000-0000-0000-0000-000000000002",
+    ) == "unknown"
+    if other:
+        controls.append({"action": other})
+    assert map_bookwalker_access_mode(controls, current_product_id=product_id) == expected
+
+
+@pytest.mark.parametrize(
     ("overrides", "expected"),
     [
         ({}, "paid"),

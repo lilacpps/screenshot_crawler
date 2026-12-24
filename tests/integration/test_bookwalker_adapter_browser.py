@@ -99,7 +99,13 @@ async def _goto_product(
     """
 
     async def fulfill_product(route) -> None:
-        await route.fulfill(content_type="text/html", body=product_html)
+        if route.request.url == f"{PRODUCT_URL}?sample=2":
+            destination = f"{VIEWER_BASE}?cid={PRODUCT_ID}&cty=1"
+            await route.fulfill(content_type="text/html", body=(
+                f"<script>location.href = {json.dumps(destination)};</script>"
+            ))
+            return
+        await route.fulfill(content_type="text/html; charset=utf-8", body=product_html)
 
     async def fulfill_viewer(route) -> None:
         await route.fulfill(content_type="text/html", body=_viewer_html())
@@ -1590,6 +1596,90 @@ async def test_bookwalker_strict_direct_allows_owned_without_control_uuid(
         poll_interval_ms=FAST_STRICT_POLL_INTERVAL_MS,
     )
     assert "entry=owned" in browser_page.url
+
+
+def _free_control_html() -> str:
+    return (f'<a data-action-label="read_free" data-uuid="{PRODUCT_ID}" '
+            f'href="{PRODUCT_URL}?sample=2">無料で読む</a>')
+
+
+async def test_bookwalker_strict_free_uses_only_same_product_public_entry(browser_page: Page) -> None:
+    controls = (_free_control_html()
+                + _control_html(action="trial_reading", text="試し読み", entry="trial")
+                + _control_html(action="read_maruyomi", text="10分まる読み", entry="quota"))
+    await _initialize_strict(
+        browser_page, "direct", controls, initial_settle_ms=FAST_STRICT_SETTLE_MS,
+        poll_interval_ms=FAST_STRICT_POLL_INTERVAL_MS,
+    )
+    assert browser_page.url == f"{VIEWER_BASE}?cid={PRODUCT_ID}&cty=1"
+
+
+@pytest.mark.parametrize("fault", ["quota", "duplicate", "owned", "hidden", "other-product", "expired"])
+async def test_bookwalker_strict_free_never_uses_ambiguous_or_unproven_entry(browser_page: Page, fault: str):
+    controls = _free_control_html()
+    strategy = "direct"
+    if fault == "quota":
+        strategy = "quota"
+    elif fault == "duplicate":
+        controls += _free_control_html()
+    elif fault == "owned":
+        controls += _control_html(action="reading", text="読む", entry="owned")
+    elif fault == "hidden":
+        controls = f'<div style="display:none">{controls}</div>'
+    elif fault == "other-product":
+        controls = controls.replace(PRODUCT_ID, "00000000-0000-0000-0000-000000000001")
+    else:
+        controls = _control_html(action="trial_reading", text="試し読み", entry="trial")
+    with pytest.raises(BookWalkerStrictEntryError):
+        await _initialize_strict(
+            browser_page, strategy, controls, timeout_ms=150,
+            initial_settle_ms=FAST_STRICT_SETTLE_MS,
+            poll_interval_ms=FAST_STRICT_POLL_INTERVAL_MS,
+        )
+    assert browser_page.url == PRODUCT_URL
+
+
+@pytest.mark.parametrize("destination", ["trial", "trial-cty", "missing-cty", "duplicate-cty", "other-product", "missing-cid", "duplicate-cid"])
+async def test_bookwalker_free_rejects_unproven_viewer(browser_page: Page, destination: str):
+    await _goto_product(browser_page, _free_control_html())
+    query = {"trial": f"cid={PRODUCT_ID}&cty=1&sample=1",
+             "trial-cty": f"cid={PRODUCT_ID}&cty=2", "missing-cty": f"cid={PRODUCT_ID}",
+             "duplicate-cty": f"cid={PRODUCT_ID}&cty=1&cty=1",
+             "other-product": "cid=00000000-0000-0000-0000-000000000001&cty=1",
+             "missing-cid": "cty=1", "duplicate-cid": f"cid={PRODUCT_ID}&cid={PRODUCT_ID}&cty=1"}[destination]
+
+    async def redirect(route):
+        await route.fulfill(content_type="text/html", body=(
+            f"<script>location.href = {json.dumps(f'{VIEWER_BASE}?{query}')};</script>"
+        ))
+
+    await browser_page.route(f"{PRODUCT_URL}?sample=2", redirect)
+    adapter = BookWalkerAdapter()
+    adapter.strict_entry_initial_settle_ms = FAST_STRICT_SETTLE_MS
+    adapter.strict_candidate_poll_interval_ms = FAST_STRICT_POLL_INTERVAL_MS
+    await adapter.configure_run(browser_page, "direct")
+    with pytest.raises(BookWalkerStrictEntryError):
+        await adapter.initialize(browser_page)
+    assert browser_page.url == f"{VIEWER_BASE}?{query}"
+
+
+async def test_bookwalker_free_rechecks_control_before_click(browser_page: Page, monkeypatch):
+    await _goto_product(browser_page, _free_control_html())
+    adapter = BookWalkerAdapter()
+    adapter.strict_entry_initial_settle_ms = FAST_STRICT_SETTLE_MS
+    adapter.strict_candidate_poll_interval_ms = FAST_STRICT_POLL_INTERVAL_MS
+    find = adapter._find_strict_read_link
+
+    async def change_after_settle(page, kind):
+        link, metadata = await find(page, kind)
+        await link.evaluate("e => e.setAttribute('data-action-label', 'read_maruyomi')")
+        return link, metadata
+
+    monkeypatch.setattr(adapter, "_find_strict_read_link", change_after_settle)
+    await adapter.configure_run(browser_page, "direct")
+    with pytest.raises(BookWalkerStrictEntryError, match="changed before activation"):
+        await adapter.initialize(browser_page)
+    assert browser_page.url == PRODUCT_URL
 
 
 async def test_bookwalker_strict_direct_rejects_maruyomi_only(

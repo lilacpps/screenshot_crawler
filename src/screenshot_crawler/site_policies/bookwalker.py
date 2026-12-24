@@ -80,6 +80,11 @@ class BookWalkerSitePolicy(SitePolicy):
             return PolicyDecision(False, None, "unavailable")
         if source.access_mode == "owned":
             return PolicyDecision(True, "direct", "owned")
+        if source.access_mode == "free":
+            free_until = _parse_aware(source.free_until, "free_until")
+            if free_until is not None and free_until <= current:
+                return PolicyDecision(False, None, "free_expired")
+            return PolicyDecision(True, "direct", "free")
         if source.access_mode == "quota":
             if quota_available is not None and quota_available <= 0:
                 return PolicyDecision(False, None, "quota_exhausted")

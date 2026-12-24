@@ -37,6 +37,7 @@ def add_source(
     quota_started_at: str | None = None,
     access_granted_until: str | None = None,
     available: bool = True,
+    free_until: str | None = None,
     work=None,
     discovery_key: str | None = None,
 ):
@@ -52,6 +53,7 @@ def add_source(
             external_id=f"book-{order}-{item.id}",
             access_mode=access_mode,
             available=available,
+            free_until=free_until,
             quota_started_at=quota_started_at,
             access_granted_until=access_granted_until,
             discovery_key=discovery_key,
@@ -115,7 +117,8 @@ def test_available_quota_is_site_wide_and_ignores_old_window(tmp_path: Path) -> 
         ("quota", False, (False, None, "unavailable", False)),
         ("paid", True, (False, None, "paid", False)),
         ("unknown", True, (False, None, "unknown", False)),
-        ("free", True, (False, None, "unsupported_access_mode", False)),
+        ("free", True, (True, "direct", "free", False)),
+        ("free", False, (False, None, "unavailable", False)),
     ],
 )
 def test_policy_decision_mapping(
@@ -143,6 +146,21 @@ def test_policy_decision_mapping(
         decision.reason,
         decision.consumes_quota,
     ) == expected
+
+
+@pytest.mark.parametrize(
+    ("free_until", "eligible"),
+    [(None, True), ("2026-09-19T12:00:01+09:00", True),
+     ("2026-09-19T12:00:00+09:00", False), ("2026-09-18T12:00:00+09:00", False)],
+)
+def test_free_access_is_independent_of_exhausted_quota_and_respects_expiry(tmp_path, free_until, eligible):
+    service = CatalogService(tmp_path / "catalog.sqlite")
+    _, source = add_source(service, order="free", access_mode="free", free_until=free_until)
+    decision = BookWalkerSitePolicy().evaluate(source, now=NOW, quota_available=0)
+    assert decision.eligible is eligible
+    assert decision.access_strategy == ("direct" if eligible else None)
+    assert decision.reason == ("free" if eligible else "free_expired")
+    assert not decision.consumes_quota
 
 
 def test_active_grant_does_not_turn_bookwalker_quota_into_direct(tmp_path: Path) -> None:
@@ -229,3 +247,15 @@ def test_planner_reopens_quota_in_next_window(tmp_path: Path) -> None:
 
     assert plan.quota_available == 1
     assert plan.quota_count == 1
+
+
+def test_planner_keeps_all_free_books_when_daily_quota_is_used(tmp_path: Path) -> None:
+    service = CatalogService(tmp_path / "catalog.sqlite")
+    add_source(service, order="used", status="completed", quota_started_at=NOW.isoformat())
+    work = service.create_work(WorkInput(work_key="free-series", title="Free series"))
+    for order, mode in [("01", "free"), ("02", "free"), ("03", "quota")]:
+        add_source(service, order=order, access_mode=mode, work=work, discovery_key="free")
+    plan = synchronized_legacy_planner(service, make_registry()).plan(site="bookwalker", now=NOW)
+    assert [service.get_item(c.item_id).order_key for c in plan.candidates] == ["01", "02"]
+    assert all(c.access_strategy == "direct" and not c.consumes_quota for c in plan.candidates)
+    assert plan.quota_available == plan.quota_remaining == 0

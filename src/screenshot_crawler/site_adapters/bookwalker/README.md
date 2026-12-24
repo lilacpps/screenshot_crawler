@@ -110,6 +110,38 @@ boundaries still apply.
 
 ## Entry flow
 
+Public free editions are supported by Discovery and normal Batch. A product's own
+action scope must supply `read_free`, exact `無料で読む`, a canonical UUID in
+`data-uuid`, and its exact HTTPS `bookwalker.jp/de<UUID>/?sample=2` link. The
+current product, control and link identities must agree. Other hosts, additional
+query parameters/fragments, missing UUIDs and ordinary trials do not prove free
+access. Discovery precedence is owned > free > quota > paid > unknown. Free is
+reobserved rather than treated as an incremental stable boundary; use Full to
+refresh older products beyond an owned/quota boundary. No campaign end date is
+inferred; `free_until` remains NULL unless independently supplied.
+
+The existing GUI scope selection or Watchlist `discovery_scope` selects the
+intended editions. Duplicate volume numbers remain distinct products/Items.
+Policy maps free to non-consuming direct even when daily quota is exhausted;
+an explicit expired `free_until` is rejected. Direct admits one stably unique
+purchased or proven-free control. A selected free control is rechecked before
+click and must reach the same single CID at HTTPS `viewer.bookwalker.jp`, with
+the live-observed single `cty=1` and no sample argument or exact `sample=2`.
+Trial `cty=2`/`sample=1`, missing/duplicate cty or CID, other CID,
+ambiguous control, or expired free entry stops. Quota never selects free as an
+implicit fallback. Normal capture, END and ZIP validation apply to the selected
+free edition; completion does not imply acquisition of its regular edition.
+New CLI flags, schema changes and free-edition resume are not introduced.
+
+After selecting the intended free editions in the GUI scope editor, run Full
+Discovery, inspect `batch plan --site bookwalker --key <key>`, and run Batch for
+that key. Each selected candidate should show `free -> direct` and consume no
+quota. Range boundaries are canonical product URLs without `?sample=2`; that
+query belongs only to the verified reader control. Existing owned/quota rows
+outside the refreshed area can stop incremental scanning, so Full is required
+for the first free-edition refresh. A range restricts products rather than
+overriding their rights: current Discovery and reader controls remain authority.
+
 The crawler accepts a direct viewer URL or a BookWalker product URL such as `/de<content-id>/`. For a product URL, `initialize()` locates the product reading control and follows the best reader candidate in the same tab.
 
 Before the first capture of a fresh `auto`, `direct`, or `quota` run,

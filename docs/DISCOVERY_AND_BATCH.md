@@ -2306,6 +2306,12 @@ GUIの完全一覧preview／巻頭素材の公開巻参照では、正規商品�
 owned
   購入済みのfull reader「読む」を強く確認できる
 
+free
+  商品自身のmain action scopeで`read_free`と「無料で読む」を確認し、
+  data-uuid・現在の商品UUID・HTTPS bookwalker.jpの同一商品URLが一致する。
+  hrefは正規`/de<UUID>/?sample=2`だけを許可し、別host・追加query・fragmentを認めない。
+  タイトルや無料badge、通常の試し読みだけではfreeにしない。
+
 quota
   「まる読み10分」を強く確認できる
   data-action-label=read_maruyomi、またはvisible textの
@@ -2327,7 +2333,7 @@ unknown
 複数signalが同時にある場合の優先順位は:
 
 ```text
-owned > quota > paid > unknown
+owned > free > quota > paid > unknown
 ```
 
 購入特典も、商品自身に購入済みfull reader「読む」があれば`owned`を優先する。
@@ -2356,11 +2362,18 @@ BookWalker公式仕様では「まる読み10分」は1日合計10分で、AM5:0
 そのためBookWalkerのstable full-access stateは保守的に扱う。
 
 ```text
-existing owned + observed quota/paid/unknown -> ownedを維持
+existing owned + observed free/quota/paid/unknown -> ownedを維持
 existing quota + observed paid/unknown      -> quotaを維持
 existing paid/unknown + observed quota      -> quotaへupgrade
 any non-owned + observed owned              -> ownedへupgrade
 ```
+
+公開無料版は独立した商品UUIDのSource/Itemとして保持し、同じ巻番号の通常版や
+別キャンペーン版へ自動mergeしない。無料版の全ページ公開を通常版の全ページ公開と
+同一視しない。終了日時の書式は未確認のためDiscoveryの`free_until`はNULLとし、
+entry時に現在の入口を確認する。既知freeはstable boundaryとせず再観測して
+paid/unknownへ更新できる。既知quota/ownedより古い無料版も再確認する場合はFullを使う。
+既存のURL範囲・個別除外を使って意図する無料商品だけを選択する。
 
 trial観測だけで `quota -> paid` へdowngradeしてはいけない。
 `available` はこのaccess-mode preservationとは別に、series list / productの
@@ -2604,7 +2617,7 @@ quota
   trial、購入済み「読む」、読み放題等へfallbackしない。
 
 direct
-  初期実装では購入済みfull reader「読む」の強いsignalだけを選ぶ。
+  購入済みfull reader「読む」または上記のUUID-bound無料版入口を選ぶ。
   trial、まる読み10分、読み放題等へfallbackしない。
 ```
 
@@ -2616,9 +2629,14 @@ requested strategyに合うcontrolが0件、複数で曖昧、または状態が
 **click前に失敗**する。strict strategyからtrialへfallbackしてはいけない。
 これによりtrial readerが正常ENDしてpartial contentをcompleted扱いする事故を防ぐ。
 
-BookWalkerで将来 `free` full-readerをBatch対象にする場合は、free固有signalを
-実サイト確認したうえで `direct` の許可条件を明示的に拡張する。
-初期実装で「無料」「試し読み」等の曖昧な文字列からdirectを推測しない。
+無料版は`access_mode=free`から非消費`direct`を選び、local quotaの残数や590秒予算に
+依存しない。明示された`free_until`が現在時刻以下ならPolicyは`free_expired`で除外する。
+購入済みと無料版を含め一致候補が複数なら曖昧として停止する。無料入口は安定観測後、
+click直前にも同じ属性を要求する。遷移先はHTTPS viewer.bookwalker.jp、単一の同一CID、
+実確認した単一cty=1、sampleなしまたは単一sample=2を要求する。
+既知の試し読みcty=2、sample=1、別CID、CID/ctyの欠落・重複を拒否する。
+無料終了で入口がtrial/quota/subscriptionだけになった場合はclick前に停止し、
+completedにしない。通常のmax_pages・END・capture・packagingの契約は共通経路を使う。
 
 ## 11. Batch Runner
 
@@ -3066,7 +3084,7 @@ DiscoveryResultのoptional `error` は捕捉した `DiscoveryIncompleteError` �
 - series list内の商品をtitle推定ではなく同一Discovery groupとして扱う
 - series由来のWork.titleをBatch explicit metadataとして同一series packagingに使う
 - Discoveryは商品詳細のcontrolを観測するだけでreaderを開かない
-- owned / quota / paid / unknownを強いsignalで分類できる
+- owned / free / quota / paid / unknownを強いsignalで分類できる
 - `subscription_reading` 単独をquota扱いしない
 - trialだけの既存paid/unknownをincrementalで再確認できる
 - run開始前からquota/ownedだった既知sourceをstable boundaryとしてincremental停止できる
@@ -3076,7 +3094,7 @@ DiscoveryResultのoptional `error` は捕捉した `DiscoveryIncompleteError` �
 - quota attemptはcrawl前に記録し、失敗しても同windowで自動再試行しない
 - BookWalkerで `access_granted_until` をdirect根拠にしない
 - `quota` strategyはまる読み10分以外をclickしない
-- `direct` strategyは初期実装で購入済みfull reader以外をclickしない
+- `direct` strategyは購入済みまたは同一商品UUIDの検証済み無料入口だけをclickする。無料版はquota非消費で複数冊を選べ、通常版のItemは完了にしない
 - strict entry失敗時にitemをcompletedにしない
 
 ## 16. Schema transition policy

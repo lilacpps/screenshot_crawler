@@ -76,6 +76,7 @@ from screenshot_crawler.site_adapters.bookwalker.purchased_mapping import (
 from screenshot_crawler.site_adapters.bookwalker.reader_controls import (
     ReaderControlKind,
     classify_reader_control,
+    is_bookwalker_free_control,
     is_reader_control_candidate,
 )
 from screenshot_crawler.site_adapters.bookwalker.terminal_match import (
@@ -6947,7 +6948,7 @@ class BookWalkerAdapter(SiteAdapter):
         list[tuple[Locator, dict[str, str | None], str]],
         list[ReaderControlKind],
     ]:
-        """Collect exact-kind controls from the product's own action scopes."""
+        """Collect permitted controls from the product's own action scopes."""
 
         matches: list[tuple[Locator, dict[str, str | None], str]] = []
         observed: list[ReaderControlKind] = []
@@ -6995,9 +6996,17 @@ class BookWalkerAdapter(SiteAdapter):
                         )
                     ):
                         continue
-                    if kind is expected_kind:
+                    if self._strict_kind_matches(kind, expected_kind):
                         matches.append((candidate, metadata, identity))
         return matches, observed
+
+    @staticmethod
+    def _strict_kind_matches(kind: ReaderControlKind, expected_kind: ReaderControlKind) -> bool:
+        # Direct admits purchased or proven public-free access. Neither can
+        # authorize quota, subscription, or the ordinary trial entry.
+        return kind is expected_kind or (
+            expected_kind is ReaderControlKind.OWNED and kind is ReaderControlKind.FREE
+        )
 
     @staticmethod
     def _strict_candidate_signature(
@@ -7036,7 +7045,7 @@ class BookWalkerAdapter(SiteAdapter):
 
     async def _find_strict_read_link(
         self, page: Page, expected_kind: ReaderControlKind
-    ) -> Locator:
+    ) -> tuple[Locator, dict[str, str | None]]:
         elapsed_ms = 0
         observed: list[ReaderControlKind] = []
         stable_signature: tuple[str, ...] | None = None
@@ -7067,7 +7076,7 @@ class BookWalkerAdapter(SiteAdapter):
                     stable_samples = 1
                 last_matches = matches
                 if stable_samples >= self.strict_candidate_stability_samples:
-                    return candidate
+                    return candidate, metadata
             else:
                 # Zero candidates and transient ambiguity both invalidate the
                 # previous sample.  A persistent ambiguity therefore remains
@@ -7085,7 +7094,7 @@ class BookWalkerAdapter(SiteAdapter):
 
         reason = "no matching control was observed before timeout"
         if len(last_matches) > 1 or any(
-            kind is expected_kind for kind in observed
+            self._strict_kind_matches(kind, expected_kind) for kind in observed
         ):
             reason = "matching control was not stably unique before timeout"
         elif observed and all(kind is ReaderControlKind.UNKNOWN for kind in observed):
@@ -7165,7 +7174,17 @@ class BookWalkerAdapter(SiteAdapter):
 
     async def _open_strict_reader_from_product(self, page: Page) -> None:
         expected_kind = self._strict_expected_kind()
-        link = await self._find_strict_read_link(page, expected_kind)
+        link, selected_metadata = await self._find_strict_read_link(page, expected_kind)
+        free_entry = classify_reader_control(selected_metadata) is ReaderControlKind.FREE
+        if free_entry:
+            current_metadata = await self._reader_control_metadata(link)
+            if current_metadata != selected_metadata or not is_bookwalker_free_control(
+                current_metadata, current_product_id=self._initial_content_id,
+            ):
+                raise self._strict_entry_error(
+                    expected_kind=expected_kind, observed=[ReaderControlKind.FREE],
+                    reason="public free control changed before activation",
+                )
         await self._activate_reader_control(page, link)
 
         destination = await self._wait_for_strict_entry_destination(page)
@@ -7220,6 +7239,19 @@ class BookWalkerAdapter(SiteAdapter):
                     f"({viewer_content_id!r})"
                 ),
             )
+        if free_entry:
+            viewer = urlparse(page.url)
+            arguments = parse_qs(viewer.query, keep_blank_values=True)
+            if (
+                viewer.scheme != "https" or viewer.netloc.lower() != "viewer.bookwalker.jp"
+                or arguments.get("cid") != [self._initial_content_id]
+                or arguments.get("cty") != ["1"]
+                or arguments.get("sample", ["2"]) != ["2"]
+            ):
+                raise self._strict_entry_error(
+                    expected_kind=expected_kind, observed=[ReaderControlKind.FREE],
+                    reason="public free entry did not reach its same-product non-trial viewer",
+                )
 
     async def _collect_product_metadata(self, page: Page) -> None:
         """Read title/author/volume before the product page becomes the viewer."""

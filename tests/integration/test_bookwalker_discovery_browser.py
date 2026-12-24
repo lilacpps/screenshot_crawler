@@ -128,6 +128,9 @@ def _access_control(
         return f'<div id="js-read-check-book-cover-main-button"><a data-action-label="read_purchased" href="/viewer"{onclick}>読む</a></div>'
     if access_mode == "quota":
         return f'<button data-action-label="read_maruyomi"{onclick}>10分まる読み</button>'
+    if access_mode == "free":
+        return (f'<a data-action-label="read_free" data-uuid="{external_id}" '
+                f'href="{_product_url(external_id)}?sample=2"{onclick}>無料で読む</a>')
     if access_mode == "paid":
         return f'<a data-action-label="trial_reading" href="?sample=1"{onclick}>試し読み</a>'
     if access_mode == "code":
@@ -252,23 +255,25 @@ async def _run_service(page, tmp_path: Path, target: WatchlistTarget, mode: str)
     return result, catalog
 
 
-async def test_bookwalker_full_discovery_read_purchased_reaches_direct_batch_candidate(
+@pytest.mark.parametrize("access_mode", ["owned", "free"])
+async def test_bookwalker_full_discovery_reaches_nonconsuming_direct_batch_candidate(
     browser_page,
     tmp_path: Path,
+    access_mode: str,
 ) -> None:
     product = _uuid(16)
     target = _series_target()
     await _install_route(
         browser_page,
         [(product, "菴懷刀蜷・#16", False)],
-        {product: "owned"},
+        {product: access_mode},
     )
 
     result, catalog = await _run_service(browser_page, tmp_path, target, "full")
 
     assert result.complete is True
     source = catalog.get_source_by_external_id("bookwalker", product)
-    assert source.access_mode == "owned"
+    assert source.access_mode == access_mode
     source_target = catalog.find_source_target(source.id, "web", "default")
     assert source_target is not None
     assert source_target.locator == _product_url(product)
@@ -291,10 +296,45 @@ async def test_bookwalker_full_discovery_read_purchased_reaches_direct_batch_can
 
     assert len(plan.candidates) == 1
     candidate = plan.candidates[0]
-    assert candidate.access_mode == "owned"
+    assert candidate.access_mode == access_mode
     assert candidate.access_strategy == "direct"
     assert candidate.consumes_quota is False
     assert candidate.locator == _product_url(product)
+
+
+async def test_free_edition_scope_and_expiry_keep_regular_item_separate(browser_page, tmp_path):
+    free, regular = _uuid(2), _uuid(1)
+    clicks = [0]
+    modes = {free: "free", regular: "quota"}
+    await _install_route(
+        browser_page, [(free, "【期間限定 無料お試し版】作品名 1", False),
+                       (regular, "作品名 1", False)], modes,
+        click_endpoint_counter=clicks,
+    )
+    # Discover both first to prove identical volume numbers do not merge Items.
+    target = _series_target()
+    result, catalog = await _run_service(browser_page, tmp_path, target, "full")
+    assert result.complete
+    free_source = catalog.get_source_by_external_id("bookwalker", free)
+    regular_source = catalog.get_source_by_external_id("bookwalker", regular)
+    assert free_source.item_id != regular_source.item_id
+    bounded = _series_target(discovery_scope=DiscoveryScope(
+        from_url=_product_url(free), through_url=_product_url(free),
+    ))
+    registry = DiscoveryAdapterRegistry()
+    registry.register("bookwalker", BookWalkerDiscoveryAdapter)
+    service = synthetic_discovery_service(catalog, registry)
+    assert (await service.discover(browser_page, bounded, "full")).complete
+    assert catalog.get_source(free_source.id).acquisition_enabled
+    assert not catalog.get_source(regular_source.id).acquisition_enabled
+    # A free source is reobserved rather than used as an incremental stable boundary.
+    modes[free] = "paid"
+    refreshed = await service.discover(browser_page, bounded, "incremental")
+    assert refreshed.stopped_reason == "exhausted"
+    assert refreshed.observed_count == 1
+    assert catalog.get_source(free_source.id).access_mode == "paid"
+    assert catalog.get_item(regular_source.item_id).status == "pending"
+    assert clicks == [0]
 
 
 def _seed_source(
