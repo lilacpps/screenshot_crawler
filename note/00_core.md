@@ -452,6 +452,19 @@ Full suite・既存Research/Probe・実サイトでの追加取得は未実行�
 CLIは `work frontmatter map/prepare/detect/status/cleanup`（ローカル素材）。GUIは終了処理の
 「巻統合・完成品生成」に「BOOK☆WALKERから巻頭素材を準備…」を持ち、全巻の対応・一括準備画面を開く。
 `gui/bookwalker_frontmatter.py` は全話統合巻と開始話、商品候補、対応状態、巻別枚数、結果を表示する。
+シリーズURL空欄で「1. 公開巻を取得・対応推定」を押すと、現在有効な確定巻対応のシリーズ、
+登録済みシリーズの順で一意なURLを確認し、どちらもなければWork名でBOOK☆WALKER検索する。
+「作品名から探す」は保存済みURLを使わず再検索する。検索開始は明示操作で、画面表示だけでは通信しない。
+`frontmatter_mapping.find_mapping_reference()` は専用Page・既存pacing/AccessGuard・Catalog/巻頭browser lockを使う。
+先頭ページ最大24候補のみを扱い、全件を確認でき、作品名・著者・種類が一意に一致する場合だけURLを自動入力する。
+Workの著者・種類不明、同名候補の書誌欠落、版違い・競合・部分結果は候補を明示選択する。
+候補欄には作品名・著者・種類と商品URLのtooltipを表示し、商品のcanonicalとパンくずのシリーズ、
+最新公開一覧への所属を確認して既存対応表へ渡す。検索0件と読取失敗は区別し、URL手動入力を維持する。
+検索・候補選択では巻対応や素材を保存せず、Catalog/Watchlistを登録・変更しない。
+取得中のWork/入力変更は結果を採用せず再読込を求める。候補なし・失敗時は現在のURL・対応表・編集を保持する。
+新規設定・CLIはなく、単巻GUIとCLIの明示URL経路は従来どおり。詳細なDOM/制約と実サイト確認は`01_bookwalker.md`。
+検索と既存終了処理・巻頭補完のUnit/Qt/Chromium 7ファイルは402 passed、skip 0。
+変更PythonのRuffとdiff checkはPASS。全体Ruffの未変更Mangapark関連DTZ001 2件と検証範囲は同site noteに記録した。
 公開一覧取得後、明示巻番号が一意に一致すれば候補を設定する。複数候補・欠番は未確定で残す。
 BookWalker一覧は現行の`section.t-c-list-main`と旧tile形式に対応する。
 新形式の件数・並べ替えと明示巻番号はsite側で検証し、見出しの既知カテゴリ・

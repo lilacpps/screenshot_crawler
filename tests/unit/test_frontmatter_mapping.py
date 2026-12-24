@@ -31,9 +31,36 @@ from screenshot_crawler.maintenance.volume_builder.inventory import (
 from screenshot_crawler.maintenance.volume_builder.planner import Boundary, MappingDraft, build_plan
 from screenshot_crawler.maintenance.volume_builder.storage import save_draft
 from screenshot_crawler.site_adapters.bookwalker.discovery import BookWalkerListedProduct
+from screenshot_crawler.site_adapters.bookwalker.work_search import (
+    SearchPage,
+    WorkCandidate,
+    exact_candidate,
+)
 from tests.unit.test_volume_builder import library as volume_library
 
 library = volume_library
+
+
+@pytest.mark.parametrize('case', ['exact', 'author_missing', 'author_mismatch', 'genre_missing',
+                                 'genre_mismatch', 'edition', 'partial', 'ambiguous', 'unknown_competitor'])
+def test_bookwalker_search_auto_selection_requires_complete_exact_metadata(case):
+    from types import SimpleNamespace
+    candidate = WorkCandidate(product(1).url, 'Same Title（Test Label）', 'Writer', 'マンガ', 'Test Label')
+    work = SimpleNamespace(title='Ｓａｍｅ Title', author='Writer', genre='漫画')
+    if case == 'author_missing':
+        work.author = None
+    elif case == 'author_mismatch':
+        work.author = 'Other'
+    elif case == 'genre_missing':
+        work.genre = None
+    elif case == 'genre_mismatch':
+        work.genre = '小説'
+    elif case == 'edition':
+        candidate = replace(candidate, title='Same Title 新装版（Test Label）')
+    candidates = (candidate, replace(candidate, url=product(2).url)) if case == 'ambiguous' else (candidate,)
+    if case == 'unknown_competitor':
+        candidates += (replace(candidate, url=product(2).url, author=None),)
+    assert exact_candidate(SearchPage(candidates, case != 'partial'), work) == (candidate if case == 'exact' else None)
 
 
 def product(number, *, actual=None, special=False):
@@ -89,6 +116,136 @@ def public_metadata(monkeypatch):
     monkeypatch.setattr(reference_module, "public_reference_session", session)
     monkeypatch.setattr(mapping.BookWalkerDiscoveryAdapter, "preview_frontmatter_author", author)
     return calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['auto', 'ambiguous', 'empty', 'partial', 'saved', 'registered',
+                                 'conflict', 'manual', 'missing_product', 'cancel', 'access'])
+async def test_series_lookup_precedence_review_and_no_writes(library, public_metadata, monkeypatch, mode):
+    plan, root, args, watchlist, _ = multi_volume(library)
+    candidate = WorkCandidate(product(1).url, 'Same Title', 'Writer', 'マンガ')
+    events = []
+    monkeypatch.setattr(mapping, 'registered_series', lambda *_args: (
+        (reference().url,) if mode == 'registered' else
+        (reference().url, 'https://bookwalker.jp/series/901/list/') if mode == 'conflict' else ()
+    ))
+    if mode == 'saved':
+        update_mappings(root, plan, {1: confirm_bookwalker_mapping(
+            volume=1, product_id=product(1).external_id, url=product(1).url,
+            title=product(1).title, confirmation_note='Synthetic review', series_url=reference().url,
+        )}, None)
+    before = load_frontmatter_state(root, plan.inventory)[0]
+    before_inputs = args['catalog'].read_bytes(), watchlist.read_bytes()
+
+    async def search(_page, _title):
+        events.append('search')
+        if mode == 'access':
+            raise AccessStopError(reason='http_429', site='bookwalker', url=candidate.url)
+        candidates = () if mode == 'empty' else (candidate, replace(candidate, url=product(2).url)) if mode == 'ambiguous' else (candidate,)
+        return SearchPage(candidates, mode != 'partial')
+
+    async def series(_page, selected):
+        events.append(('product', selected.url))
+        return reference().url
+
+    async def listing(_self, _page, _target):
+        from types import SimpleNamespace
+        events.append('listing')
+        return SimpleNamespace(digest='listing-proof'), (() if mode == 'missing_product' else reference().products), 'Same Title'
+
+    monkeypatch.setattr(mapping, 'search_works', search)
+    monkeypatch.setattr(mapping, 'candidate_series_url', series)
+    monkeypatch.setattr(reference_module.BookWalkerDiscoveryAdapter, 'preview_frontmatter_series', listing)
+
+    def check():
+        if mode == 'cancel' and events:
+            raise FinalizationCancelled('Synthetic cancellation')
+
+    async def lookup():
+        return await mapping.find_mapping_reference(root, plan, watchlist=watchlist, check=check,
+                                                    candidate=candidate if mode == 'manual' else None, **args)
+    if mode in {'missing_product', 'cancel', 'access'}:
+        with pytest.raises((FinalizationError, AccessStopError)):
+            await lookup()
+    else:
+        result = await lookup()
+        assert bool(result.reference) == (mode in {'auto', 'saved', 'registered', 'manual'})
+        assert len(result.candidates) == (2 if mode == 'ambiguous' else 1 if mode == 'partial' else 0)
+    if mode in {'saved', 'registered'}:
+        assert events == ['listing']
+    elif mode == 'conflict':
+        assert not events
+    elif mode == 'manual':
+        assert events == [('product', candidate.url), 'listing']
+    assert load_frontmatter_state(root, plan.inventory)[0] == before
+    assert (args['catalog'].read_bytes(), watchlist.read_bytes()) == before_inputs
+
+
+@pytest.mark.parametrize('mode', ['auto', 'choose', 'empty', 'error', 'stale'])
+def test_search_gui_loads_candidates_without_confirming_or_capturing(library, monkeypatch, mode):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    pytest.importorskip('PySide6')
+    from PySide6.QtWidgets import QApplication
+
+    from screenshot_crawler.gui import bookwalker_frontmatter as gui
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog, _Worker
+
+    plan, root, args, watchlist, library_root = multi_volume(library)
+    app = QApplication.instance() or QApplication([])
+    owner = WorkFinalizationDialog(plan.inventory.work.work_key, catalog_path=args['catalog'],
+                                   watchlist_path=watchlist, library_root=library_root,
+                                   management_root=root, runtime_path=args['runtime'])
+
+    def wait(dialog):
+        deadline = monotonic() + 20
+        while dialog.worker is not None and monotonic() < deadline:
+            app.processEvents()
+            sleep(.01)
+        app.processEvents()
+        assert dialog.worker is None, dialog.status.text()
+
+    wait(owner)
+    dialog = gui.BookWalkerPreparationDialog(owner, _Worker)
+    wait(dialog)
+    calls = []
+    candidate = WorkCandidate(product(1).url, 'Same Title', None, 'マンガ')
+
+    async def find(*_args, **kwargs):
+        calls.append(kwargs)
+        if mode == 'error':
+            raise FinalizationError('Synthetic search failure; URL can be entered manually')
+        if mode == 'stale':
+            catalog = library[0]
+            catalog.upsert_work(WorkInput(plan.inventory.work.work_key, 'Changed Title', 'Writer', '漫画'))
+        if mode in {'auto', 'stale'} or kwargs.get('candidate'):
+            return mapping.SeriesSearch(reference(), message='Synthetic URL found')
+        return mapping.SeriesSearch(None, (candidate,) if mode == 'choose' else (), 'Synthetic manual fallback')
+
+    monkeypatch.setattr(gui, 'find_mapping_reference', find)
+    dialog.fetch_button.click()  # Blank URL starts lookup automatically.
+    wait(dialog)
+    assert len(calls) == 1 and not calls[0]['search_only']
+    if mode == 'choose':
+        assert dialog.candidate_combo.count() == 2 and not dialog.candidate_button.isEnabled()
+        assert dialog.reference is None
+        dialog.candidate_combo.setCurrentIndex(1)
+        assert dialog.candidate_button.isEnabled()
+        dialog.candidate_button.click()
+        wait(dialog)
+        assert calls[-1]['candidate'] == candidate
+    if mode in {'auto', 'choose'}:
+        assert dialog.series_url.text() == reference().url
+        assert dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
+    else:
+        assert not dialog.series_url.text() and dialog.reference is None
+        assert not dialog.save_button.isEnabled() and not dialog.prepare_button.isEnabled()
+        assert dialog.series_url.isEnabled() and dialog.fetch_button.isEnabled()
+        assert ('再読込' in dialog.status.text()) == (mode == 'stale')
+    assert load_frontmatter_state(root, plan.inventory)[0] is None
+    dialog.reject()
+    owner.reject()
 
 
 def test_all_volume_inference_is_number_based_and_preserves_manual_mapping(library):
@@ -440,6 +597,7 @@ def test_all_volume_gui_infers_edits_saves_and_prepares_selected_counts(library,
         return ref
 
     monkeypatch.setattr(gui, "read_mapping_reference", read_reference)
+    dialog.series_url.setText(ref.url)  # This case exercises the explicit URL path.
     confirmations = []
     decision = [QMessageBox.StandardButton.No]
     def approve(*args):

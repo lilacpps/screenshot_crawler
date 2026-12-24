@@ -37,6 +37,7 @@ from screenshot_crawler.maintenance.volume_builder.frontmatter_bookwalker import
 )
 from screenshot_crawler.maintenance.volume_builder.frontmatter_mapping import (
     confirm_mappings,
+    find_mapping_reference,
     propose_mappings,
     read_mapping_authors,
     read_mapping_reference,
@@ -67,6 +68,7 @@ class BookWalkerPreparationDialog(QDialog):
         self.reviewed_authors = None
         self.records = ()
         self.results = {}
+        self.search_candidates = ()
         self.cancel = Event()
         self.rendering = False
         self.setWindowTitle("BOOK☆WALKER 全巻の対応・巻頭素材準備")
@@ -79,9 +81,19 @@ class BookWalkerPreparationDialog(QDialog):
         source = QHBoxLayout()
         layout.addLayout(source)
         self.series_url = QLineEdit()
-        self.series_url.setPlaceholderText("BOOK☆WALKERの正規シリーズ一覧URL（登録済みが1件なら省略可）")
+        self.series_url.setPlaceholderText("シリーズ一覧URL（空欄なら保存済み・登録済みURLを確認し、なければ作品名で検索）")
         source.addWidget(self.series_url, 1)
         self.fetch_button = self._button(source, "1. 公開巻を取得・対応推定", self._fetch)
+        self.search_button = self._button(source, "作品名から探す", lambda: self._discover(search_only=True))
+        search = QHBoxLayout()
+        layout.addLayout(search)
+        self.candidate_combo = QComboBox()
+        self.candidate_combo.setMinimumContentsLength(35)
+        search.addWidget(self.candidate_combo, 1)
+        self.candidate_button = self._button(search, "この候補の公開巻を取得", self._choose_candidate)
+        self.candidate_combo.currentIndexChanged.connect(self._refresh)
+        self.candidate_combo.hide()
+        self.candidate_button.hide()
         choices = QHBoxLayout()
         layout.addLayout(choices)
         self._button(choices, "全巻を選択", lambda: self._select("all"))
@@ -191,7 +203,7 @@ class BookWalkerPreparationDialog(QDialog):
         self.status.setText(
             f"公開商品 {len(self.reference.products)} 件、話統合巻 {len(self.records)} 巻。"
             "推定は未確定です。商品・版と巻対応を確認して保存してください。"
-            if self.reference else "シリーズ一覧URLを確認し「1. 公開巻を取得・対応推定」を押してください。"
+            if self.reference else "URL空欄で「1. 公開巻を取得・対応推定」を押すと作品名から探せます。URLの手動入力もできます。"
         )
 
     def _render(self, edits):
@@ -291,6 +303,9 @@ class BookWalkerPreparationDialog(QDialog):
         self.series_url.setEnabled(not busy)
         self.replace.setEnabled(not busy)
         self.fetch_button.setEnabled(not busy)
+        self.search_button.setEnabled(not busy)
+        self.candidate_combo.setEnabled(not busy)
+        self.candidate_button.setEnabled(not busy and self.candidate_combo.currentData() is not None)
         self.cancel_button.setEnabled(busy)
         selected = self._selections() if hasattr(self, "combos") else {}
         ownership = {proposal.number: proposal.saved["product_id"] for proposal, _material in self.records
@@ -327,9 +342,12 @@ class BookWalkerPreparationDialog(QDialog):
     def _fetch(self):
         if self.worker is not None:
             return
+        url = self.series_url.text().strip()
+        if not url:
+            self._discover()
+            return
         if self.reference and not self._ask("公開巻を再取得して対応候補を推定し直します。未保存の編集は破棄しますか？"):
             return
-        url = self.series_url.text().strip()
 
         def fetch(_progress):
             plan = self._fresh_plan()
@@ -343,6 +361,52 @@ class BookWalkerPreparationDialog(QDialog):
             return self._snapshot(current, reference)
 
         self._start(fetch, self._loaded, "公開巻を取得して対応候補を推定中…")
+
+    def _choose_candidate(self):
+        candidate = self.candidate_combo.currentData()
+        if candidate is not None:
+            self._discover(candidate=candidate)
+
+    def _discover(self, *, search_only=False, candidate=None):
+        if self.worker is not None:
+            return
+        if self.reference and not self._ask("シリーズの検索・選択をやり直します。未保存の編集は破棄しますか？"):
+            return
+
+        def discover(progress):
+            plan = self._fresh_plan()
+            result = asyncio.run(find_mapping_reference(
+                self.root, plan, catalog=self.owner.catalog_path, watchlist=self.owner.watchlist_path,
+                runtime=self.owner.runtime_path, check=self._check, progress=progress,
+                search_only=search_only, candidate=candidate,
+            ))
+            current = self._fresh_plan()
+            if (current.inventory.layout_revision != plan.inventory.layout_revision
+                    or current.inventory.work != plan.inventory.work):
+                raise FinalizationStale("検索中に作品情報または入力が変わりました。再読込してください")
+            return self._snapshot(current, result.reference), result
+
+        self._start(discover, self._discovered, "BOOK☆WALKERのシリーズを確認中…")
+
+    def _discovered(self, value):
+        snapshot, result = value
+        # A failed/ambiguous lookup keeps the current URL, reference and edits.
+        if result.reference is not None:
+            self._loaded(snapshot)
+        self.search_candidates = result.candidates
+        self.candidate_combo.clear()
+        self.candidate_combo.addItem("候補を選択してください（作品名／著者／種類・版を確認）", None)
+        for candidate in result.candidates:
+            self.candidate_combo.addItem(
+                f"{candidate.title} ／ {candidate.author or '著者不明'} ／ {candidate.genre or '種類不明'}", candidate,
+            )
+            self.candidate_combo.setItemData(self.candidate_combo.count() - 1, candidate.url, Qt.ItemDataRole.ToolTipRole)
+        self.candidate_combo.setVisible(bool(result.candidates))
+        self.candidate_button.setVisible(bool(result.candidates))
+        self.status.setText(result.message + (
+            f" 公開商品 {len(result.reference.products)} 件。巻対応を確認して保存してください。"
+            if result.reference else ''
+        ))
 
     def _summary(self, selections):
         products = {product.external_id: product.title for product in self.reference.products}

@@ -57,11 +57,16 @@ async def read_series(
     if canonical is None or url != canonical:
         raise FinalizationError("BOOK☆WALKERの正規シリーズ一覧URLを指定してください")
     work = inventory.work
-    target = WatchlistTarget("frontmatter-preview", work.work_key, "bookwalker", canonical, work.title)
     async with public_reference_session(runtime, "bookwalker", bookwalker_access_profile()) as session:
-        preview, products, title = await session.observe(
-            lambda page: adapter.preview_frontmatter_series(page, target),
-        )
+        return await read_series_in_session(session, work, canonical, saved)
+
+
+async def read_series_in_session(session, work, canonical, saved):
+    adapter = BookWalkerDiscoveryAdapter()
+    target = WatchlistTarget("frontmatter-preview", work.work_key, "bookwalker", canonical, work.title)
+    preview, products, title = await session.observe(
+        lambda page: adapter.preview_frontmatter_series(page, target),
+    )
     return SeriesReference(canonical, title, preview.digest, tuple(products), canonical in saved)
 
 

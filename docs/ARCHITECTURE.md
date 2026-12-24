@@ -1088,6 +1088,13 @@ Catalog job lockと管理ルート単位の素材準備ロックを持ち、公�
 紐付けCASを再検証する。画像形式・SHA・順序を既存素材サービスで検証して世代を公開し、
 失敗時には一時取得のみを破棄する。
 `gui/bookwalker_frontmatter.py` は全巻の対応表、全公開商品の選択、巻別枚数と一括結果を扱う。
+URL空欄時の取得と「作品名から探す」は `frontmatter_mapping.find_mapping_reference()` が担当する。
+有効な保存済み対応→登録済みシリーズ→作品名検索の順で候補を探す。検索と商品からの
+シリーズ解決は `site_adapters/bookwalker/work_search.py` に置き、既存の静的GET観測を使う。
+共有CDPの専用Page、AccessGuard、文書間pacing、Catalog/巻頭ブラウザlockを維持し、
+先頭24候補までで自動選択の完全性と書誌一致を判定する。HTTP 404の0件は明示件数と
+無結果表示で確認する。候補選択後もパンくず・canonical・最新一覧の所属を検証する。
+GUIのWorker完了後は入力・Work metadataを再検証し、候補だけでは対応や素材を保存しない。
 `frontmatter_mapping.py` は既存の明示巻番号候補を全巻に適用し、保存済みの有効な手動対応を
 維持する。公開一覧は一度取得し、`read_mapping_authors()`は実巻1の明示選択商品、
 未選択なら有効な保存済みの実巻1対応、なければ公開第1巻の一意な候補を代表として著者を一度取得する。先頭巻を特定できない場合は

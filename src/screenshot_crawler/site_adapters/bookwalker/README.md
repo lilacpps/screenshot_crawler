@@ -2,6 +2,17 @@
 
 ## Public series listing and frontmatter references
 
+The finalization all-volume dialog resolves an empty series URL from current
+confirmed mappings, then registered targets, then public title search. An explicit
+search button bypasses saved URLs. `work_search.py` reads only static GET metadata:
+at most 24 first-page candidates, with complete counts required for automatic
+title/author/medium matching. Unknown credits/medium, editions, ties and partial
+results require selection. No-result HTTP 404 requires explicit zero counts and
+the observed empty message. Product canonical, product breadcrumb series and
+membership in the complete current listing are checked before handing the URL
+to the existing review flow. No reader, mapping write or Catalog registration is
+performed by search. Manual URL entry remains available after failure or no match.
+
 Frontmatter preparation always uses native capture, retaining the existing
 original/reconstructed JPEG priority and verified lossless WebP fallback. It
 rejects rendered-canvas and screenshot fallback. New material provenance records

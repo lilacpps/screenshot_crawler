@@ -1,3 +1,38 @@
+## 終了処理の公開作品検索（2026-12-24）
+
+全巻の巻頭素材準備画面ではURL空欄の公開巻取得から、現在有効な保存済み巻対応→登録済みシリーズ→
+作品名検索の順でシリーズを探す。「作品名から探す」は保存済みURLを迂回する。起動時の自動通信はしない。
+`site_adapters/bookwalker/work_search.py` が `/search/?word=...` の静的GET文書を読む。
+`section.t-c-list-main .t-c-tile-card` のタイトル商品リンク、著者、種類、レーベルだけを候補に使う。
+検索履歴・おすすめ・試し読みリンクは候補へ混ぜない。先頭ページ最大24候補で停止し、
+表示件数・カード数・総件数を検証して全件性を判定する。HTTP 404でも0件カウンタと既知の無結果表示が
+一致すれば0件とするが、通信異常・未知DOM・redirect・不整合は読取失敗として手動入力を案内する。
+作品名はNFKC/空白/casefoldと、カードで確認した末尾レーベルだけを正規化する。版の文字列は除去しない。
+自動選択には完全な検索結果、Workの著者と既知の種類、同名候補の書誌欠落がないこと、一意な一致を要求する。
+未知の著者/種類・「他」で省略された著者・版違い・競合・部分結果は候補欄からの明示選択に戻す。
+選択商品のcanonical、パンくず内の一意な正規シリーズ一覧URL、最新完全一覧への商品所属を確認する。
+`frontmatter_mapping.find_mapping_reference()` が既存の共有CDP専用Page・静的文書制限・AccessGuard・
+文書間pacing・Catalog/巻頭browser lockを使って直列化する。検索結果は対応表の候補としてだけ渡し、
+巻対応の保存や素材取得を自動実行しない。新規CLI・設定・恒久検索cacheはなく、対応保存に既存series URLを使う。
+単巻の手動指定・通常Discovery/Catalog/Watchlist/Batch・viewer captureは変更しない。
+
+実サイトでは共有CDPで「隙間」を検索して全18候補・著者「高妍」・種類「マンガ」を確認し、
+選択商品から `https://bookwalker.jp/series/509999/list/` を取得できた。存在しない検索語でHTTP 404の
+0件表示を確認し、実装した `search_works()` も完全な0候補として返すことを確認した。
+公開書誌を与えた `exact_candidate()` の自動選択から既存のシリーズ読取までを続けて実行し、
+全4商品と選択商品の所属も確認した。「ようこそ実力至上主義の教室へ」は10候補で、
+マンガ・ラノベ・本棚・画集の混在を確認した。この2作品以外の検索DOMは未確認である。
+画像・Cookie・認証情報は調査出力へ保存していない。素材再取得・完成ZIP再生成はこの検索確認には含めない。
+自動選択・手動候補・0件・通信失敗・入力変更・保存優先と、人工Chromiumで件数/URL/パンくずの
+不整合・redirect・未知DOM・読取中のscript/reader非実行を回帰検証した。
+検証は `test_frontmatter_mapping.py`・`test_frontmatter.py`・`test_frontmatter_matching.py`・
+`test_volume_builder.py`・`test_finalized_output_lifecycle.py` のUnit/Qt、および
+`test_bookwalker_work_search_browser.py`・`test_bookwalker_frontmatter_browser.py` のChromiumで
+402 passed、skip 0。Windowsの長い保存先による14件は短い `.tmp/bw2` で同じ群を再実行して通過した。
+変更PythonのRuff・diff checkはPASS。全体 `ruff check src tests` は今回未変更の
+`site_adapters/mangapark/discovery.py:170` と `tests/unit/test_mangapark_policy.py:122` の
+既存DTZ001 2件で失敗する。shared/Coreやcapture変更がないためfull suite/Researchは未実行。
+
 ## 再開照合前の描画安定待ち（2026-12-24）
 
 表示寸法が変わった再開では、保存済み境界へ戻した後、native画像を照合する前に

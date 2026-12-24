@@ -5,6 +5,12 @@ from dataclasses import dataclass
 from screenshot_crawler.catalog.job_lock import CatalogJobLock
 from screenshot_crawler.site_adapters.bookwalker.access import bookwalker_access_profile
 from screenshot_crawler.site_adapters.bookwalker.discovery import BookWalkerDiscoveryAdapter
+from screenshot_crawler.site_adapters.bookwalker.work_search import (
+    WorkCandidate,
+    candidate_series_url,
+    exact_candidate,
+    search_works,
+)
 
 from .frontmatter import (
     current_mapping,
@@ -12,7 +18,13 @@ from .frontmatter import (
     merge_volume_starts,
     update_mappings,
 )
-from .frontmatter_reference import SeriesReference, confirmed_product, read_series
+from .frontmatter_reference import (
+    SeriesReference,
+    confirmed_product,
+    read_series,
+    read_series_in_session,
+    registered_series,
+)
 from .inventory import FinalizationError, FinalizationStale
 from .piccoma_reference import public_reference_session
 
@@ -23,6 +35,56 @@ class MappingProposal:
     product_id: str | None
     status: str
     saved: dict | None
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesSearch:
+    reference: SeriesReference | None
+    candidates: tuple[WorkCandidate, ...] = ()
+    message: str = ''
+
+
+async def find_mapping_reference(
+    root, plan, *, catalog, watchlist, runtime, check, progress=lambda _text: None,
+    search_only=False, candidate=None,
+):
+    """Find a URL without publishing a mapping or changing Catalog/Watchlist."""
+    with CatalogJobLock(catalog), CatalogJobLock(root / 'frontmatter-browser'):
+        check()
+        saved = registered_series(watchlist, plan.inventory.work.work_key)
+        if not search_only and candidate is None:
+            state, _, _ = load_frontmatter_state(root, plan.inventory)
+            urls = {entry['series_url'] for number, source in merge_volume_starts(plan).items()
+                    if (entry := current_mapping(plan, state, number, source))
+                    and entry.get('status') == 'confirmed' and entry.get('series_url')}
+            if len(urls) > 1 or (not urls and len(saved) > 1):
+                return SeriesSearch(None, message='保存済み・登録済みのシリーズが複数あります。作品名で検索するかURLを指定してください。')
+            url = next(iter(urls)) if urls else saved[0] if saved else None
+            if url:
+                reference = await read_series(plan.inventory, watchlist, runtime, url)
+                check()
+                return SeriesSearch(reference, message='保存済み・登録済みのシリーズを確認しました。')
+        async with public_reference_session(runtime, 'bookwalker', bookwalker_access_profile()) as session:
+            if candidate is None:
+                progress(f'「{plan.inventory.work.title}」をBOOK☆WALKERで検索中…')
+                search = await session.observe(lambda page: search_works(page, plan.inventory.work.title))
+                check()
+                candidate = exact_candidate(search, plan.inventory.work)
+                if candidate is None:
+                    message = ('検索候補がありません。シリーズURLを手動入力できます。' if not search.candidates
+                               else '作品名・著者・種類・版を確認して候補を選んでください。')
+                    if not search.complete:
+                        message += ' 検索結果の一部（最大24件）です。自動選択しません。'
+                    return SeriesSearch(None, search.candidates, message)
+            check()
+            progress(f'「{candidate.title}」の商品とシリーズを確認中…')
+            url = await session.observe(lambda page: candidate_series_url(page, candidate))
+            check()
+            reference = await read_series_in_session(session, plan.inventory.work, url, saved)
+            if not any(product.url == candidate.url for product in reference.products):
+                raise FinalizationError('選択した商品を現在のシリーズ一覧で確認できません')
+            check()
+            return SeriesSearch(reference, message='BOOK☆WALKERのシリーズを確認しました。商品・版と巻対応は未確定です。')
 
 
 def propose_mappings(plan, state, reference: SeriesReference | None):
