@@ -24,7 +24,24 @@ from screenshot_crawler.volume_reference import (
     NativeVolumeReference,
     ReferenceBook,
     native_reference,
+    work_title_key,
 )
+
+
+@pytest.mark.parametrize(("local", "public", "matched"), [
+    ("〖合成作品〗", "【合成作品】", True),
+    ("【合成作品】", "〖合成作品〗", True),
+    ("〖合成作品〗　１", "【合成作品】 1", True),
+    ("〖合成作品〗", "合成作品", False),
+    ("〖合成作品〗", "【別作品】", False),
+    ("〖合成作品〗", "【合成作品】 完全版", False),
+    ("〖合成作品〗", "【合成作品 完全版】", False),
+    ("[合成作品]", "【合成作品】", False),
+])
+def test_reference_title_comparison_keeps_title_text_and_edition(local, public, matched):
+    assert (work_title_key(local) == work_title_key(public)) == matched
+    assert matches_work(SimpleNamespace(title=public, author="作者"),
+                        SimpleNamespace(title=local, author="作者"), require_author=True) == matched
 
 
 @pytest.mark.parametrize(("local", "public", "matched"), [
@@ -190,19 +207,25 @@ def test_zeblack_joins_book_ids_and_checks_work_for_every_episode():
             read_volume_reference(bad, volume, "10")
 
 
-@pytest.mark.parametrize("has_more", [False, True])
-def test_zeblack_search_requires_result_envelope_and_preserves_edition_candidates(has_more):
+@pytest.mark.parametrize("novels", [False, True])
+def test_zeblack_search_requires_result_envelope_and_preserves_edition_candidates(novels):
     results = _f(
         (1, _f((2, "garaku://title_detail?titleId=11"), (3, "合成作品"), (4, "著者 合成作者"))),
         (1, _f((2, "garaku://title_detail?titleId=12"), (3, "合成作品 合本版"))),
         (3, "検索結果"),
     )
-    if has_more:
-        results += _f((2, 1))
-    assert read_search(results) == ({"11": ("合成作品", "合成作者"), "12": ("合成作品 合本版", None)}, not has_more)
+    if novels:
+        results += _f((2, _f((2, "garaku://title_detail?titleId=13"), (3, "合成作品 小説"))))
+    results += _f((5, 0), (6, 1))
+    expected = {"11": ("合成作品", "合成作者"), "12": ("合成作品 合本版", None)}
+    assert read_search(results) == (expected, True)
+    assert read_search(results + _f((7, 1))) == (expected, False)
     assert read_search(_f((3, "検索結果"))) == ({}, True)
-    with pytest.raises(ObservationUnavailable):
-        read_search(_f((3, "検索結果"), (1000, 1)))
+    for bad in (results + _f((1000, 1)), results + _f((4, _f((1, 1))))):
+        with pytest.raises(ObservationUnavailable):
+            read_search(bad)
+    with pytest.raises(ValueError):
+        read_search(results + _f((2, 1)))
 
 
 def test_hanayume_acquisition_uses_catalog_series_identity_without_opening_seed_episode():
@@ -234,6 +257,7 @@ async def test_piccoma_title_hit_without_confirmed_volume_information_keeps_its_
     ("source_status", "piccoma_status", "zeblack_author", "order", "chosen"),
     [
         ("valid", "empty", None, ["source"], "comicfuz"),
+        ("brackets", "empty", None, ["source"], "comicfuz"),
         ("ambiguous", "empty", None, ["source", "source_other"], None),
         ("absent", "valid", None, ["source", "piccoma"], "piccoma"),
         ("absent", "empty", "合成作者", ["source", "piccoma", "zeblack", "volume"], "zeblack"),
@@ -247,7 +271,7 @@ async def test_acquisition_then_piccoma_then_zeblack(
 ):
     calls = []
     source_url = "https://comic-fuz.com/manga/10"
-    work = SimpleNamespace(title="合成作品", author="合成作者")
+    work = SimpleNamespace(title="〖合成作品〗" if source_status == "brackets" else "合成作品", author="合成作者")
     row = SimpleNamespace(
         kind="episode", status="ready", source=SimpleNamespace(site="comicfuz", external_id="1"),
     )
@@ -261,7 +285,7 @@ async def test_acquisition_then_piccoma_then_zeblack(
     inventory = SimpleNamespace(work=work, rows=rows, source_reference_urls=listings.items())
 
     def reference(site):
-        return native_reference(site, "10", listings.get(site, source_url), work.title, work.author, [
+        return native_reference(site, "10", listings.get(site, source_url), work_title_key(work.title), work.author, [
             (ReferenceBook("99", "第1巻", 1, None), [("1", "第1話")]),
         ])
 
@@ -312,3 +336,43 @@ async def test_acquisition_then_piccoma_then_zeblack(
         if source_status == "ambiguous":
             assert {candidate.url for candidate in result.candidates} == set(listings.values())
     assert calls == order
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False])
+async def test_zeblack_search_retries_public_title_after_empty_piccoma(monkeypatch, complete):
+    work = SimpleNamespace(title="〖合成作品〗", author="合成作者")
+    inventory = SimpleNamespace(work=work, rows=(), source_reference_urls=())
+    calls = []
+    reference = native_reference(
+        "zeblack", "10", service.zeblack.chapter_list_url("10"), "【合成作品】", work.author,
+        [(ReferenceBook("99", "第1巻", 1, None), [("1", "第1話")])],
+    )
+
+    async def piccoma(*_):
+        calls.append("piccoma")
+        return ReferenceSearch(None, (), "候補なし", True)
+
+    async def search(_, title):
+        calls.append(title)
+        if title == work.title:
+            return {}, True
+        assert title == "【合成作品】"
+        return {"10": (title, work.author)}, complete
+
+    async def volumes(_, product):
+        calls.append("volumes")
+        assert product == "10"
+        return reference
+
+    async def session_for(_):
+        return SimpleNamespace(observe=None)
+
+    monkeypatch.setattr(service, "find_reference", piccoma)
+    monkeypatch.setattr(service.zeblack, "search_works", search)
+    monkeypatch.setattr(service.zeblack, "observe_volume_reference", volumes)
+    result = await service._discover_reference(inventory, None, session_for)
+    assert result.reference == (reference if complete else None)
+    assert calls == ["piccoma", work.title, "【合成作品】", *(["volumes"] if complete else [])]
+    if not complete:
+        assert [candidate.url for candidate in result.candidates] == [reference.url]

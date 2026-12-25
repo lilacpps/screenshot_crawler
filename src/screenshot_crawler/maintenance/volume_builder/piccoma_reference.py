@@ -30,7 +30,7 @@ from screenshot_crawler.site_adapters.piccoma.work_search import (
     exact_candidate,
     search_works,
 )
-from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match
+from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match, work_title_key
 
 from .inventory import FinalizationError
 
@@ -127,7 +127,7 @@ class ReferenceSearch:
 
 
 def matches_work(reference: PiccomaReference | NativeVolumeReference, work: Work, *, require_author: bool) -> bool:
-    if normalized(reference.title) != normalized(work.title):
+    if work_title_key(reference.title) != work_title_key(work.title):
         return False
     if work.author and reference.author:
         return authors_match(work.author, reference.author)
@@ -167,7 +167,7 @@ async def find_reference(
     if saved_product:
         ref = await confirm(saved_product)
         if ref:
-            same_title = normalized(ref.title) == normalized(str(saved.get("title", "")))
+            same_title = work_title_key(ref.title) == work_title_key(str(saved.get("title", "")))
             saved_author = str(saved.get("author") or "")
             same_author = (
                 normalized(ref.author or "") == normalized(saved_author)
@@ -191,8 +191,8 @@ async def find_reference(
     search = await session.search(title)
     searched = {candidate.product: candidate for candidate in search.candidates}
     complete = search.complete
-    if exact_candidate(search.candidates, title) is None and normalized(title) != title:
-        search = await session.search(normalized(title))
+    if exact_candidate(search.candidates, title) is None and work_title_key(title) != title:
+        search = await session.search(work_title_key(title))
         complete = complete and search.complete
     for candidate in search.candidates:
         searched.setdefault(candidate.product, candidate)

@@ -143,6 +143,22 @@ def _add_completed_archive(
         ("ebookjapan", ["page-0001.webp", "page-0002.jpg"], "UNEXPECTED_FORMAT"),
         ("mangaone", ["001.WEBP"], "PREFERRED_ONLY"),
         ("mangaone", ["001.webp", "002.png"], "FALLBACK_INCLUDED"),
+        ("piccoma", ["001.WEBP", "002.webp"], "PREFERRED_ONLY"),
+        ("piccoma", ["001.png"], "FALLBACK_INCLUDED"),
+        ("piccoma", ["001.webp", "002.PNG"], "FALLBACK_INCLUDED"),
+        ("piccoma", ["001.jpg"], "UNEXPECTED_FORMAT"),
+        *[(site, entries, expected)
+          for site in ("championcross", "mangapark")
+          for entries, expected in (
+              (["001.WEBP"], "PREFERRED_ONLY"),
+              (["001.png"], "FALLBACK_INCLUDED"),
+              (["001.webp", "002.PNG"], "FALLBACK_INCLUDED"),
+              (["001.jpg"], "UNEXPECTED_FORMAT"),
+          )],
+        ("kadocomi", ["001.webp"], "PREFERRED_ONLY"),
+        ("kadocomi", ["001.png"], "UNEXPECTED_FORMAT"),
+        ("zeblack", ["001.jpg", "002.webp"], "PREFERRED_ONLY"),
+        ("zeblack", ["001.png", "002.jpeg"], "FALLBACK_INCLUDED"),
         ("hanayume", ["001.WEBP"], "PREFERRED_ONLY"),
         ("hanayume", ["001.PNG"], "FALLBACK_INCLUDED"),
         ("hanayume", ["001.webp", "002.png"], "FALLBACK_INCLUDED"),
@@ -172,6 +188,13 @@ def test_site_archive_policies_classify_synthetic_zip(
     )
 
     assert inspection.classification.value == expected
+
+
+def test_every_registered_capture_site_has_an_explicit_archive_policy():
+    from screenshot_crawler.cli import _batch_adapter_registry, _registry
+
+    capture_sites = set(_registry({}).sites()) | set(_batch_adapter_registry({}).sites())
+    assert capture_sites == prepare_recrawl.SITE_ARCHIVE_POLICIES.keys()
 
 
 
@@ -321,7 +344,10 @@ def test_ambiguous_artifact_is_classified_and_not_applied(tmp_path: Path, force:
     assert catalog.get_artifact(artifact.id).locator == first.as_posix()
 
 
-@pytest.mark.parametrize(("site", "extension"), [("comicdays", "jpg"), ("herosweb", "webp")])
+@pytest.mark.parametrize(("site", "extension"), [
+    ("comicdays", "jpg"), ("herosweb", "webp"),
+    *((site, "webp") for site in ("piccoma", "championcross", "mangapark")),
+])
 def test_default_output_shows_only_problems_and_show_all_adds_preferred(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], site: str, extension: str,
 ) -> None:
@@ -652,7 +678,10 @@ def test_missing_default_marks_artifact_missing_and_pending(tmp_path: Path) -> N
     assert catalog.get_item(item.id).status == "pending"
 
 
-@pytest.mark.parametrize(("site", "extension"), [("comicdays", "jpg"), ("ebookjapan", "webp"), ("herosweb", "webp")])
+@pytest.mark.parametrize(("site", "extension"), [
+    ("comicdays", "jpg"), ("ebookjapan", "webp"), ("herosweb", "webp"),
+    *((site, "webp") for site in ("piccoma", "championcross", "mangapark")),
+])
 def test_preferred_apply_is_unchanged(tmp_path: Path, site: str, extension: str) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     _work, item, _source, _target, _run, artifact, archive_path = _add_completed_archive(

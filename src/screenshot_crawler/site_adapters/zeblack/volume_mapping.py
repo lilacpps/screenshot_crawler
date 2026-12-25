@@ -124,8 +124,18 @@ def read_volume_reference(chapters: bytes, volumes: bytes, product: str):
 
 def read_search(data: bytes):
     fields = _wire(data)
-    if _string(fields, 3) != "検索結果":
+    if _string(fields, 3) != "検索結果" or _fields_by_number(fields, 4):
         raise ObservationUnavailable("ゼブラックの検索結果を確認できません")
+    # SearchResultViewV3: 1=mangas, 2=novels, 3=pageName, 4=error,
+    # 5=searchOrder, 6=noticeBadge. Field 2 is not a pagination flag.
+    # Keep novels outside manga reference candidates, but validate their shape.
+    for row in _records(fields, 2):
+        if not re.fullmatch(r"garaku://title_detail\?titleId=([1-9][0-9]{0,11})", _string(row, 2)):
+            raise ObservationUnavailable("ゼブラックの小説検索結果の作品IDを確認できません")
+        _string(row, 3)
+    for number in (5, 6):
+        if _fields_by_number(fields, number):
+            _integer(fields, number)
     found = {}
     for row in _records(fields, 1):
         match = re.fullmatch(r"garaku://title_detail\?titleId=([1-9][0-9]{0,11})", _string(row, 2))
@@ -133,7 +143,7 @@ def read_search(data: bytes):
             raise ObservationUnavailable("ゼブラックの検索候補の作品IDを確認できません")
         author = _string(row, 4, required=False)
         found[match[1]] = (_string(row, 3), author.removeprefix("著者 ").strip() if author else None)
-    return found, not _fields_by_number(fields, 2)
+    return found, all(field.field_number in {1, 2, 3, 5, 6} for field in fields)
 
 
 async def _read_public_api(page, url: str, path: str, *, key: str, value: str):

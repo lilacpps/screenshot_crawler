@@ -110,6 +110,19 @@ SITE_ARCHIVE_POLICIES: dict[str, ArchivePolicy] = {
         preferred_extensions=frozenset({".webp"}),
         fallback_extensions=frozenset({".png"}),
     ),
+    "piccoma": ArchivePolicy(
+        # Native replay prefers lossless WebP; codec/rendered fallbacks remain PNG.
+        preferred_extensions=frozenset({".webp"}),
+        fallback_extensions=frozenset({".png"}),
+    ),
+    "championcross": ArchivePolicy(
+        preferred_extensions=frozenset({".webp"}),
+        fallback_extensions=frozenset({".png"}),
+    ),
+    "mangapark": ArchivePolicy(
+        preferred_extensions=frozenset({".webp"}),
+        fallback_extensions=frozenset({".png"}),
+    ),
     "hanayume": ArchivePolicy(
         # PNG can also be a native-size codec fallback; this classifies format, not fidelity.
         preferred_extensions=frozenset({".webp"}),

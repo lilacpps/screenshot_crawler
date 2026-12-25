@@ -9,6 +9,13 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 
 
+def work_title_key(value: str) -> str:
+    """Compare public work titles while preserving brackets and edition labels."""
+    return " ".join(unicodedata.normalize("NFKC", value).translate(
+        str.maketrans("〖〗", "【】"),
+    ).split())
+
+
 def authors_match(left: str, right: str) -> bool:
     """Compare ordered public credits, allowing slash/space separator differences."""
     def key(value: str) -> str | None:

@@ -178,6 +178,8 @@ class WorkFinalizationDialog(QDialog):
             status_root if status_root is not None else library_root.parent / "crawl-status",
         )
         self.acquisition_inventory = None
+        self.acquisition_rows = ()
+        self.acquisition_reasons = {}
         self.renumber_plan = None
         self.quality_report = None
         self.quality_rows = ()
@@ -349,6 +351,16 @@ class WorkFinalizationDialog(QDialog):
         self.acquisition_page = QWidget()
         tabs.addTab(self.acquisition_page, "取得状況")
         body = QVBoxLayout(self.acquisition_page)
+        options = QHBoxLayout()
+        body.addLayout(options)
+        self.acquisition_filter = QComboBox()
+        self.acquisition_filter.addItem("すべて")
+        self.acquisition_filter.addItem("要確認のみ", "review")
+        self.acquisition_filter.currentIndexChanged.connect(self._render_acquisition_table)
+        options.addWidget(self.acquisition_filter)
+        self.acquisition_counts = QLabel()
+        options.addWidget(self.acquisition_counts)
+        options.addStretch()
         self.acquisition_table = QTableWidget(0, 8)
         self.acquisition_table.setHorizontalHeaderLabels(
             ["順", "話・巻", "サイト / key", "Item / Source", "取得", "閲覧条件", "ZIP", "未収録了承"],
@@ -428,6 +440,7 @@ class WorkFinalizationDialog(QDialog):
             self.quality_filter.addItem(classification.value, classification)
             if classification is ArchiveClassification.PREFERRED_ONLY:
                 self.quality_filter.addItem("PREFERRED_ONLY 以外", _NON_PREFERRED)
+        self.quality_filter.setCurrentIndex(self.quality_filter.findData(_NON_PREFERRED))
         self.quality_filter.currentIndexChanged.connect(self._render_quality)
         options.addWidget(self.quality_filter)
         self.quality_counts = QLabel()
@@ -1009,7 +1022,7 @@ class WorkFinalizationDialog(QDialog):
     def _invalidate_after_recrawl(self):
         self.requires_reload = True
         self.acquisition_inventory = None
-        self.acquisition_table.setRowCount(0)
+        self._render_acquisition_table()
         self._clear_renumber_preview()
 
     def _recrawl_recovered(self, _result):
@@ -1030,7 +1043,7 @@ class WorkFinalizationDialog(QDialog):
         if self.busy:
             return
         self.acquisition_inventory = None
-        self.acquisition_table.setRowCount(0)
+        self._render_acquisition_table()
         self.acquisition_summary.clear()
         check = self._cancellable_check()
         self._start(
@@ -1048,21 +1061,8 @@ class WorkFinalizationDialog(QDialog):
     def _render_acquisition(self, result):
         inventory, reasons, warning = result
         self.acquisition_inventory = inventory
-        self.acquisition_table.setRowCount(len(inventory.rows))
-        for index, row in enumerate(inventory.rows):
-            source = row.source
-            access = source.access_mode if source.available else "unavailable"
-            values = (
-                row.position or "", row_label(row), f"{source.site} / {source.discovery_key or '—'}",
-                f"{row.item.id} / {source.id}", row.item.status, access,
-                str(row.path.name) if row.status == "ready" and row.path else row.issue,
-                reasons.get(source.id, ""),
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
-                if column == 6 and row.path:
-                    item.setToolTip(str(row.path))
-                self.acquisition_table.setItem(index, column, item)
+        self.acquisition_reasons = reasons
+        self._render_acquisition_table()
         checks = [
             f"{key}  最新観測 {latest or '未確認'}  完了一覧の証拠 {complete or '未確認'}"
             for key, latest, complete in inventory.listing_checks
@@ -1073,14 +1073,51 @@ class WorkFinalizationDialog(QDialog):
         ]))
         self.status.setText("取得状況を確認しました。")
 
+    def _render_acquisition_table(self):
+        inventory = self.acquisition_inventory
+        self.acquisition_table.clearSelection()
+        if inventory is None:
+            self.acquisition_rows = ()
+            self.acquisition_table.setRowCount(0)
+            self.acquisition_counts.clear()
+            return
+        reasons = self.acquisition_reasons
+        review = tuple(
+            row for row in inventory.rows
+            if row.status != "excluded" and row.source.id not in reasons
+            and (row.status != "ready" or row.needs_classification)
+        )
+        rows = review if self.acquisition_filter.currentData() == "review" else inventory.rows
+        self.acquisition_rows = rows
+        self.acquisition_counts.setText(f"表示 {len(rows)}件 ／ 全 {len(inventory.rows)}件 ／ 要確認 {len(review)}件")
+        self.acquisition_table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            source = row.source
+            access = source.access_mode if source.available else "unavailable"
+            archive_label = str(row.path.name) if row.status == "ready" and row.path else row.issue
+            if row.status == "ready" and row.needs_classification:
+                archive_label += " / 入力種別・巻番号未確定"
+            values = (
+                row.position or "", row_label(row), f"{source.site} / {source.discovery_key or '—'}",
+                f"{row.item.id} / {source.id}", row.item.status, access,
+                archive_label,
+                reasons.get(source.id, ""),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column == 6 and row.path:
+                    item.setToolTip(str(row.path))
+                self.acquisition_table.setItem(index, column, item)
+        self._refresh_actions()
+
     def _selected_acquisition(self):
         inventory = self.acquisition_inventory
         if inventory is None:
             return []
         return [
-            inventory.rows[index.row()]
+            self.acquisition_rows[index.row()]
             for index in self.acquisition_table.selectionModel().selectedRows()
-            if index.row() < len(inventory.rows)
+            if index.row() < len(self.acquisition_rows)
         ]
 
     def _approve_omissions(self):
@@ -1236,7 +1273,7 @@ class WorkFinalizationDialog(QDialog):
 
     def _renumber_finished(self, result):
         self.acquisition_inventory = None
-        self.acquisition_table.setRowCount(0)
+        self._render_acquisition_table()
         self.requires_reload = True
         self.renumber_summary.setPlainText("\n".join([
             result.error or f"ZIP {result.renamed} 件 / status {result.status_updated} 件を更新しました。",

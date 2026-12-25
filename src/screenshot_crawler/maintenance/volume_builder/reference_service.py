@@ -11,12 +11,11 @@ from screenshot_crawler.site_adapters import hakusensha_volume
 from screenshot_crawler.site_adapters.comicfuz import volume_mapping as comicfuz
 from screenshot_crawler.site_adapters.comicfuz.access import comicfuz_access_profile
 from screenshot_crawler.site_adapters.hanayume.access import hanayume_access_profile
-from screenshot_crawler.site_adapters.piccoma.volume_mapping import normalized
 from screenshot_crawler.site_adapters.piccoma.work_search import WorkCandidate
 from screenshot_crawler.site_adapters.younganimal.access import younganimal_access_profile
 from screenshot_crawler.site_adapters.zeblack import volume_mapping as zeblack
 from screenshot_crawler.site_adapters.zeblack.access import zeblack_access_profile
-from screenshot_crawler.volume_reference import authors_match
+from screenshot_crawler.volume_reference import authors_match, work_title_key
 
 from .inventory import FinalizationError, InputInventory
 from .piccoma_reference import (
@@ -69,7 +68,7 @@ def _candidate(reference, evidence):
 
 
 def _selectable(candidates, title):
-    return tuple(candidate for candidate in candidates if normalized(candidate.title) == normalized(title))
+    return tuple(candidate for candidate in candidates if work_title_key(candidate.title) == work_title_key(title))
 
 
 async def discover_reference(
@@ -133,9 +132,9 @@ async def _discover_reference(inventory, saved, session_for):
 
     session = await session_for("zeblack")
     found, complete = await zeblack.search_works(session.observe, work.title)
-    normalized_title = normalized(work.title)
+    normalized_title = work_title_key(work.title)
     if normalized_title != work.title and not any(
-        normalized(title) == normalized_title for title, _ in found.values()
+        work_title_key(title) == normalized_title for title, _ in found.values()
     ):
         more, more_complete = await zeblack.search_works(session.observe, normalized_title)
         complete = complete and more_complete and all(

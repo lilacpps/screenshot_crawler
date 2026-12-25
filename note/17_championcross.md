@@ -1,5 +1,15 @@
 # Championcross
 
+## ZIP品質検査（2026-12-25）
+
+共通 `maintenance/recrawl.py` に未登録だったArchivePolicyを追加した。既存のcapture出力に合わせ、
+WebPのみはPREFERRED_ONLY、PNGを含むZIPはFALLBACK_INCLUDED、JPEG等はUNEXPECTED_FORMAT。
+native codec fallbackとrendered fallbackのPNGを形式だけで区別せず、画質やprovenanceは推定しない。
+CLI/終了処理/終了確定が同じpolicyを使い、所有・CRC・ページ数・SHA/サイズの検査を保持する。
+取得・権利操作・出力bytesは変更していない。新たな実サイト取得や権利消費は行っていない。
+関連の品質/巻統合/終了確定3ファイルは397 passed、skip 0、最終GUI6件もPASS（一部重複）。
+形式・CLI表示・優先形式の無変更とGUIからの選択再取得を人工入力で検証した。詳細な未実行範囲は `00_core.md`。
+
 **Current implementation snapshot — Discovery, Viewer, free and finite-grant direct Batch, Work/Premium Ticket resource paths, and registration/preview.**
 Discovery code is in `discovery.py`, direct access proof is in `access.py`,
 and the rental badge and countdown parser are in `rental.py`.

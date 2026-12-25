@@ -11,6 +11,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page
 
 from screenshot_crawler.registration.observation import ObservationUnavailable
+from screenshot_crawler.volume_reference import work_title_key
 
 from .volume_mapping import ORIGIN, normalized, product_id
 
@@ -181,5 +182,5 @@ def _confirmed_search_page(dom: SearchPage, payload: object) -> SearchPage:
 
 
 def exact_candidate(candidates: tuple[WorkCandidate, ...], title: str) -> WorkCandidate | None:
-    exact = [candidate for candidate in candidates if normalized(candidate.title) == normalized(title)]
+    exact = [candidate for candidate in candidates if work_title_key(candidate.title) == work_title_key(title)]
     return exact[0] if len(exact) == 1 else None

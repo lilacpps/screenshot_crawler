@@ -471,6 +471,7 @@ def test_offscreen_webp_selection_preview_cancel_and_adopt(library, monkeypatch)
     wait()
     dialog._scan_quality()
     wait()
+    dialog.quality_filter.setCurrentText("すべて")
     dialog.quality_table.selectRow(1)
     assert not dialog.convert_webp_button.isEnabled()
     dialog.quality_table.selectRow(0)
@@ -1186,6 +1187,11 @@ def test_offscreen_manual_plan_workflow(library, monkeypatch):
     wait(dialog)
     assert dialog.acquisition_table.rowCount() == 2
     assert "完了一覧の証拠" in dialog.acquisition_summary.toPlainText()
+    assert dialog.acquisition_filter.currentText() == "すべて"
+    dialog.acquisition_filter.setCurrentText("要確認のみ")
+    assert dialog.acquisition_table.rowCount() == 0
+    assert dialog.acquisition_counts.text() == "表示 0件 ／ 全 2件 ／ 要確認 0件"
+    dialog.acquisition_filter.setCurrentText("すべて")
     dialog._preview_renumber()
     wait(dialog)
     assert dialog.renumber_plan.work_key == work.work_key
@@ -1311,7 +1317,73 @@ def test_offscreen_renumber_shows_work_order_and_blocking_reasons(library, monke
     dialog.reject()
 
 
-def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
+def test_offscreen_acquisition_review_filter_preserves_selected_source(library, monkeypatch):
+    from time import monotonic, sleep
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    catalog, watchlist, root, work, _, add = library
+    _, ready, _ = add(1)
+    _, pending, _ = add(2, status="pending")
+    _, missing, path = add(3)
+    path.unlink()
+    _, unknown, _ = add(4, kind=None)
+    dialog = WorkFinalizationDialog(
+        work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
+        library_root=root, management_root=root.parent / "management",
+    )
+
+    def wait():
+        deadline = monotonic() + 20
+        while dialog.busy and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.01)
+        assert not dialog.busy, dialog.status.text()
+
+    try:
+        wait()
+        assert dialog.acquisition_table.rowCount() == 4
+        dialog.acquisition_table.selectRow(0)
+        dialog.acquisition_filter.setCurrentText("要確認のみ")
+        assert not dialog._selected_acquisition()
+        assert [row.source.id for row in dialog.acquisition_rows] == [pending.id, missing.id, unknown.id]
+        assert "入力種別・巻番号未確定" in dialog.acquisition_table.item(2, 6).text()
+        dialog.acquisition_table.selectRow(0)
+        assert [row.source.id for row in dialog._selected_acquisition()] == [pending.id]
+        assert dialog.omit_button.isEnabled()
+        dialog._save_omissions("未収録を了承")
+        wait()
+        assert dialog.completion.omissions(dialog.acquisition_inventory) == {pending.id: "未収録を了承"}
+        assert ready.id not in dialog.acquisition_reasons
+        assert [row.source.id for row in dialog.acquisition_rows] == [missing.id, unknown.id]
+        dialog.acquisition_table.selectRow(0)
+        assert not dialog.omit_button.isEnabled()
+        dialog._refresh_acquisition()
+        wait()
+        assert dialog.acquisition_filter.currentText() == "要確認のみ"
+        assert [row.source.id for row in dialog.acquisition_rows] == [missing.id, unknown.id]
+        # A filtered-out normal row must not conceal a whole-inventory warning.
+        inventory = replace(dialog.acquisition_inventory, blockers=("全体の確認が必要",), rows=tuple(
+            replace(row, status="excluded") if row.source.id == ready.id else row
+            for row in dialog.acquisition_inventory.rows
+        ))
+        dialog._render_acquisition((inventory, dialog.acquisition_reasons, "了承の警告"))
+        assert [row.source.id for row in dialog.acquisition_rows] == [missing.id, unknown.id]
+        assert "全体の確認が必要" in dialog.acquisition_summary.toPlainText()
+        assert "了承の警告" in dialog.acquisition_summary.toPlainText()
+        dialog.acquisition_filter.setCurrentText("すべて")
+        assert dialog.acquisition_table.rowCount() == 4
+    finally:
+        dialog.reject()
+
+
+@pytest.mark.parametrize("site", ["mangaone", "piccoma", "championcross", "mangapark"])
+def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch, site):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from time import monotonic, sleep
@@ -1321,9 +1393,10 @@ def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
     from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
 
     app = QApplication.instance() or QApplication([])
-    catalog, watchlist, root, work, _, add = library
-    first, _, first_path = add(1, members=(("page-0001.webp", b"preferred page"),))
-    second, _, second_path = add(2)
+    catalog, watchlist, root, work, configure, add = library
+    configure(("chapters", site, None))
+    first, _, first_path = add(1, site=site, members=(("page-0001.webp", b"preferred page"),))
+    second, _, second_path = add(2, site=site)
     dialog = WorkFinalizationDialog(
         work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
         library_root=root, management_root=root.parent / "management",
@@ -1339,7 +1412,9 @@ def test_offscreen_quality_can_prepare_one_selected_row(library, monkeypatch):
     wait()
     dialog._scan_quality()
     wait()
-    assert dialog.quality_table.rowCount() == 2
+    assert dialog.quality_filter.currentText() == "PREFERRED_ONLY 以外"
+    assert [row.item.id for row in dialog.quality_rows] == [second.id]
+    assert dialog.quality_table.rowCount() == 1
     assert dialog.quality_counts.text() == "PREFERRED_ONLY 1件 ／ それ以外 1件 ／ 要確認 1件"
     for option, expected in (("PREFERRED_ONLY", first), ("PREFERRED_ONLY 以外", second),
                              ("FALLBACK_INCLUDED", second)):
@@ -2376,7 +2451,8 @@ def test_matching_never_overwrites_manual_boundaries(library):
 
 
 @pytest.mark.parametrize("site", ["piccoma", "zeblack"])
-def test_exact_product_uses_ids_and_blocks_a_partial_volume(library, site):
+@pytest.mark.parametrize("brackets", [False, True])
+def test_exact_product_uses_ids_and_blocks_a_partial_volume(library, site, brackets):
     catalog, watchlist, root, work, _, add = library
     reference = _split_reference(work, site)
     for index, _ in enumerate(reference.episodes, 1):
@@ -2388,7 +2464,10 @@ def test_exact_product_uses_ids_and_blocks_a_partial_volume(library, site):
     )
     inventory = replace(
         inventory, rows=rows, source_reference_urls=((site, reference.url),),
+        work=replace(work, title=f"〖{work.title}〗") if brackets else work,
     )
+    if brackets:
+        reference = replace(reference, title=f"【{work.title}】")
     draft, issues = match_reference(inventory, MappingDraft(), reference)
     assert not issues and build_plan(inventory, draft).ready
     assert {boundary.basis for boundary in draft.boundaries} == {site}
@@ -2549,6 +2628,8 @@ def test_work_row_search_match_manual_override_and_export(library, monkeypatch, 
     catalog, watchlist, root, work, _, add = library
     if site == "piccoma_custom":
         work = catalog.upsert_work(WorkInput(work.work_key, work.title, "合成原作者/合成漫画家", work.genre))
+    if site == "zeblack":
+        work = catalog.upsert_work(WorkInput(work.work_key, "〖Same Title〗", work.author, work.genre))
     for index, label in enumerate(("第29話", "第30話①", "第30話②", "第31話", "第32話", "第33話"), 1):
         if site == "piccoma_custom":
             label = label.replace("第", "拷問").replace("話", "")
@@ -2559,6 +2640,9 @@ def test_work_row_search_match_manual_override_and_export(library, monkeypatch, 
     }
     monkeypatch.chdir(root.parent.parent)
     reference = _split_reference(work, site)
+    if site == "zeblack":
+        reference = replace(reference, title="【Same Title】")
+        reference = replace(reference, evidence_digest=reference.fingerprint())
     if site == "piccoma_generic":
         reference = make_reference(
             "98", (work.title, work.author, tuple(

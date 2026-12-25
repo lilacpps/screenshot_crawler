@@ -84,6 +84,23 @@ async def test_no_results_and_transport_failure_remain_distinct():
     assert exact_candidate((EXACT, EDITION), WORK.title) == EXACT
 
 
+async def test_bracket_variant_search_retries_public_title_and_keeps_duplicate_candidates():
+    work = replace(WORK, title="〖試験作品〗")
+    reference = replace(REFERENCE, title="【試験作品】")
+    candidate = replace(EXACT, title=reference.title)
+
+    class BracketSession(Session):
+        async def search(self, title):
+            self.calls.append(("search", title))
+            return SearchPage((candidate,) if title == reference.title else (), True)
+
+    session = BracketSession(None, reference)
+    result = await find_reference(session, work, (), None)
+    assert result.reference == reference
+    assert session.calls == [("search", work.title), ("search", reference.title), ("reference", "7")]
+    assert exact_candidate((candidate, replace(candidate, product="8", title=work.title)), work.title) is None
+
+
 def test_search_api_pagination_prevents_exact_auto_selection_without_a_more_button():
     visible = SearchPage((EXACT,), True)
     data = {"products": [{}], "total_count": 1, "total_page": 1, "no_search_result": False}

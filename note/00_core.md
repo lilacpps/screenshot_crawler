@@ -87,6 +87,12 @@ ZIPは最新の該当成功Runの一意な現役Artifactに限定し、実パス
 未収録了承は明示したSource・理由・
 Item状態・入力状態・取得範囲・採用Run/Artifactと内容に紐付け、管理ディレクトリの `finalization_omissions/`
 に保存する。採番整理は既存renumberプランの通し順で話・巻と現在／予定のZIP名を表示する。
+取得状況には「すべて／要確認のみ」のフィルターがあり、初期値は「すべて」。
+要確認は担当外を除き、有効な未収録了承がなく、statusがready以外または入力種別・巻番号が
+未確定の行。未取得・現役ZIP欠損・不正・種別未確定を含む。未確定の理由もZIP欄へ表示する。
+`acquisition_rows` が表示行と選択Sourceの対応を保持し、絞り込みで別のSourceを了承しない。
+表示切替は再通信や書き込みを行わず、全体の警告・一覧観測日時を保持する。
+表示・全件・要確認の件数を表示し、再読込や未収録了承保存後も選択中のフィルターを保持する。
 「改名予定」と「要確認」で絞り込み、行選択でフルパスと判定理由を表示する。
 SHA不一致は品質確認への案内を出す。改名対象がない場合は適用不要と表示する。
 適用は確認済みの作品全体プランが対象で、適用成功後は入力を再読込する。
@@ -100,10 +106,35 @@ ZIP品質確認の共通読み取りサービスは `maintenance/recrawl.py`。
 `scripts/prepare_recrawl.py` は `--work-key`、`--watchlist` と従来の絞り込みを受け付ける。
 Work・取得担当・成功Runと一意なZIPを照合し、実測SHA、CRC、安全なZIPメンバー、
 成功Runのページ数、形式別枚数を記録する。形式ポリシーのないサイトは構造検査後に
-`UNKNOWN` を返す。ジャンプ＋とCOMIC FUZはJPEG、カドコミとヒーローズはWebP、ゼブラックは
-JPEG/WebPを優先形式とする。アーカイブ済み作品のZIPは通常品質確認から除外する。
-品質確認の一覧は `PREFERRED_ONLY`、それ以外の集約、個別判定で絞り込める。
+`UNKNOWN` を返す。2026-12-25に本番manual/Batch registryの全16サイトと取得コード・site noteを照合し、
+未登録だったpiccoma/championcross/mangaparkへWebP優先・PNG代替を追加した。
+その他の既存設定との相違はなく、次の形式ポリシーを明示的に持つ。
+
+| サイト | 優先形式 | 既知の代替形式 | 例外 |
+| --- | --- | --- | --- |
+| bookwalker | JPEG | PNG / WebP | 正規ページ名の末尾5ページに限りPNGを許容 |
+| comicdays / comicfuz / jumpplus / magapoke | JPEG | PNG | なし |
+| championcross / ebookjapan / hanayume / herosweb / mangaone / mangapark / piccoma / yanmaga / younganimal | WebP | PNG | なし |
+| kadocomi | WebP | なし | native取得不能時は停止 |
+| zeblack | JPEG / WebP | PNG | なし |
+
+拡張子の優先分類は画質判定やprovenance証明ではない。BookWalkerのsource-native PNGや
+codec fallbackのPNGも元の画素を正しく保持できるが、ここでは既存の形式優先順位に基づき分類する。
+PNGの取得を不正と扱ったり、JPEGへ変換する方針に変更していない。
+本番registryとpolicy登録集合の一致をテストで確認し、将来の新規サイトの登録漏れを検知する。
+アーカイブ済み作品のZIPは通常品質確認から除外する。
+品質確認の一覧は初期状態で `PREFERRED_ONLY` 以外を表示し、全件・優先形式のみ・個別判定にも切り替えられる。
 検査全件の分類別集約と、終了確定と同じ品質条件で算出した要確認件数を表示する。
+「がっこうぐらし！」の現役ZIP168件を読み取り専用で検査し、168件すべてPREFERRED_ONLY、
+UNKNOWNとその他の問題分類0件を確認した。結果は `.tmp/gakkou-quality-result.json`。
+検証は `test_prepare_recrawl.py`、`test_volume_builder.py`、`test_finalized_output_lifecycle.py`
+で397 passed、skip 0。最終の表示理由・取得状況の絞り込み・選択Source・了承保存・再読込・
+3サイトのGUI品質確認を含む6件も再確認してPASS（一部重複）。変更PythonのRuffとdiff checkはPASS。
+全体Ruffは既存MangaparkのDTZ001 2件が残る。全16サイトのregistry/policy集合一致、形式の分類、
+CLIでの問題のみ/全件表示、優先形式ZIPの無変更、品質判断と再取得準備の境界を検証した。
+Browser-backed Integration・既存Research suite・実サイト再取得・full suiteは未実行。
+変更はローカルの品質形式分類とGUI表示に限定し、browser/capture/Core RunnerやCatalog schemaは変更していない。
+既存実ZIPの検査はread-onlyで、通常Catalog/Watchlist/ZIP/品質判断を更新していない。
 
 品質確認の「選択をロスレスWebP化して採用…」は `maintenance/png_webp.py` を使う
 明示的な保守操作。選択したPNG入りの現役ZIPについて、プレビューで変換枚数、
@@ -398,6 +429,26 @@ Catalog namespaceのjournalで復旧可。明示復元は退避時の有効な�
 ピッコマ、ゼブラック、ヤングアニマルWeb、COMIC FUZ、花とゆめ＋。
 ピッコマ探索では保存URLを再確認できる。自動検索候補の採用には作品名・著者の
 一致と同名候補の一意性を使う。GUIでは候補を選び、対応サイトの作品URLを入力できる。
+作品名の比較と正規化した検索語の再試行には `volume_reference.work_title_key()` を使用し、
+NFKC・空白と `〖〗` / `【】` の差を許容する。取得元の選択、保存済み参照の再確認、
+ピッコマ・ゼブラック検索、開始話照合で同じ規則を使う。括弧を削除せず、作品名・版の注記・
+著者・一意性を保持する。Catalog/Watchlistの登録名や公開参照digestは書き換えない。
+2026-12-25に `oshi-no-ko` の登録名 `〖推しの子〗` と公開名 `【推しの子】` の差による
+照合拒否を確認し修正した。実入力178件（すべてready）と保存済みゼブラック参照16巻を
+読み取り専用で照合し、全16巻の開始話・最終収録話が未解決なし、生成計画readyとなった。
+共有CDPの公開一覧で取得元ゼブラック4558の自動選択も確認した。巻設定保存・完成品生成は行っていない。
+取得元URLを外した実検索では表記補正後にピッコマ37428が自動選択された。
+ピッコマ0件を明示的に模擬した別診断でも、以後のゼブラック実検索・公開巻取得で4558/16巻を自動選択した。
+検証は `test_native_volume_references.py`、`test_piccoma_work_search.py`、`test_volume_builder.py`、
+`test_piccoma_volume_mapping.py`、`test_volume_chapter_labels.py` とChromiumの
+`test_piccoma_finalization_browser.py`、`test_native_finalization_browser.py` で386 passed、skip 0。
+ゼブラックのQt終了処理→照合→手動変更→生成テストも登録名と公開名の括弧差を含めて確認した。
+変更PythonのRuffとdiff checkはPASS。全体Ruffは未変更MangaparkのDTZ001が2件残る
+（`site_adapters/mangapark/discovery.py:170`、`tests/unit/test_mangapark_policy.py:122`）。
+最初の実行は既存temp/cacheへのアクセス拒否、その次は長いtest temp pathで既存の再生成テスト3件が
+WinError 3となった。短い専用TEMPで全7ファイルを再実行し全件PASSした。
+Full suiteと既存Research suiteは未実行。変更範囲は公開参照の作品比較・検索parserとその終了処理利用に限り、
+Core Runner・Catalog schema・captureは変更していない。実作品の巻設定保存・完成品生成は未実施。
 公開巻区間と取得済みSourceの照合は、同じサイト・作品の外部IDまたは保守的な
 話番号・分割・前後関係を使う。採用できない境界はプレビューに残り、話番号などが
 一致する入力候補があれば取得順と話名を表示する。手動

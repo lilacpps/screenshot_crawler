@@ -14,7 +14,7 @@ from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
     normalized,
     product_id,
 )
-from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match
+from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match, work_title_key
 
 from .inventory import FinalizationError, InputArchive, InputInventory
 from .planner import Boundary, MappingDraft, row_label
@@ -292,7 +292,7 @@ def match_reference(
     base = clear_automatic(draft)
     work = inventory.work
     matching_registration = registered_reference(inventory, reference)
-    if (normalized(work.title) != normalized(reference.title)
+    if (work_title_key(work.title) != work_title_key(reference.title)
             or work.author and reference.author and not authors_match(work.author, reference.author)):
         return base, ("参照作品の作品名・著者・版に差があります。手動で設定してください。",)
     if (not matching_registration and not edition_confirmed

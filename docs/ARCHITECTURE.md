@@ -983,6 +983,11 @@ and execution controls retain their existing order and meaning.
 `gui/work_finalization.py` がWork行から起動し、`maintenance/volume_builder/`
 の読み取り専用入力一覧、境界プラン、ZIP検証と公開をWorkerで呼ぶ。
 入力一覧は既存Catalog snapshot APIとarchive order plannerを使用する。
+取得状況のGUIフィルターは全体のInputInventoryを保持し、未取得・不正・種別未確定かつ有効な
+未収録了承のない行を別の表示行配列へ抽出する。選択操作も表示行配列のSourceへ対応付ける。
+全体の警告・観測証拠は常に表示する。品質一覧の初期値は `PREFERRED_ONLY` 以外。
+品質検査の `maintenance/recrawl.py` は本番全16サイトに明示的なArchivePolicyを持つ。
+ピッコマ・チャンピオンクロス・マンガParkのWebP優先/PNG代替も含み、未登録サイトのUNKNOWNを維持する。
 不一致ZIPの明示採用は `maintenance/recrawl_apply.py` が品質検査を再利用して
 プレビューと再検証を行う。Catalog job lockとWatchlist edit lockの下で
 `recrawl_review/` に承認と旧Artifactを保存し、選択したArtifactの指紋を
@@ -1008,6 +1013,11 @@ ICC/gamma/sRGB/chromaticity/EXIFを持つPNGは安全側に保持する。ステ
 `maintenance/volume_builder/reference_service.py` は取得元と検索の優先順位を
 管理し、接続と専用Pageには既存のBrowserSession、AccessGuard、サイト設定を使う。
 参照記録はサイト・作品ID・公開URL・巻区間・証拠digestで照合結果と関連付ける。
+`volume_reference.work_title_key()` は公開作品の比較と検索語の再試行に限り、NFKC・空白と
+`〖〗` / `【】` の表記差を正規化する。作品名・版の注記を保持し、Catalogや参照digestを書き換えない。
+ゼブラックの `SearchResultViewV3` は漫画候補(field 1)と小説候補(field 2)を区別する。
+小説の存在を検索未完了と扱わず、漫画だけを候補へ渡す。公開エラー(field 4)は停止し、
+未知のトップレベルfieldがあれば自動採用を止める。
 `matching.py` の別サイト照合は、話番号・連続した分割話・近隣話・副題の整合を確認する。
 明示的な話/回の見出しでは漢数字・大字を比較用の話番号へ変換し、元ラベルと分割番号は保持する。
 不正・未対応の漢数字を末尾の分割番号へ読み替えず、複合話は従来どおり自動開始から除外する。
