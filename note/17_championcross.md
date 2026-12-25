@@ -60,10 +60,43 @@ Ticket implementation and P4 verification gates are tracked at
   `mode-loading` waits for a settled recognized state; populated loading
   mirrors fail closed. Each public row must have one exact `eliLnk` link, one exact
   `eliTitle` title, and one access wrapper.
+  The episode link is a direct row child, either alone or preceded by one exact
+  `DIV.series-eplist-store-item`. This optional volume-store cell may contain
+  a store link/volume label or be empty. It supplies no episode identity or
+  access permission, and the same shape check permits authenticated rental
+  countdowns. Other siblings, duplicate episode links/titles/access wrappers,
+  and malformed row markers remain incomplete; access signals outside the
+  wrapper still classify as unknown.
 - Complete-list preview and exclusion-only discovery use
   `record_listing_preview`, `PreparedListingReplay`, and
   `take_exclusion_replay`. Preview remains read-only. Catalog writes are left
   to `DiscoveryService`.
+
+Live verification on 2026-12-26 used the shared CDP Chrome and the production
+Discovery adapter on `haruka-reset-championcross` / Work `82594f4a166ec`.
+The old one-child row rule reproduced the reported incomplete error on range 1:
+its 30 public rows each had a volume-store cell before the episode link.
+The corrected rule completed all 10 declared ranges with 282 unique episode
+identities, contiguous positions 1–282, 120 free and 162 quota observations.
+This was adapter-only read-only enumeration: no Catalog writes, Viewer entry,
+store navigation, ticket consumption, or capture. Synthetic browser coverage
+includes populated/empty cells, rental countdown preservation, unchanged
+access ambiguity handling, and rejection of unknown/duplicate siblings or
+competing episode links.
+
+Validation for this correction: Discovery Unit 24 passed; the affected Adapter/
+Policy Unit plus Discovery/Registration/Viewer browser selection had 187 passed,
+1 failed, and 0 skipped (211 unique passes in total). The failure was
+`test_work_ticket_native_conflict_before_proof_is_unconfirmed`: it expected a
+second document navigation within its 50 ms reconciliation fixture, but only
+one was observed. An isolated rerun failed identically; replacing the changed
+row reader in memory with the unmodified HEAD implementation also reproduced
+the same assertion. This existing Viewer test failure remains unresolved by
+this site-local Discovery correction. Changed-file Ruff and `git diff --check`
+passed. Repository-wide Ruff reported two existing DTZ001 findings in
+`site_adapters/mangapark/discovery.py` and `tests/unit/test_mangapark_policy.py`.
+Full pytest and Research/capture/resource Live checks were not run because no
+shared, capture, or resource contract changed.
 
 ## Access modes
 

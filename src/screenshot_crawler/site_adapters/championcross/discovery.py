@@ -1074,6 +1074,15 @@ async def _read_range_rows(
       const userListing = userDefaults.length === 1 ? userDefaults[0] : null;
       const readRow = row => {
         const links = [...row.querySelectorAll('a.series-eplist-item-link')];
+        const rowChildren = [...row.children];
+        // Some Works put a volume-store cell (including empty placeholders)
+        // before the episode link. It is metadata, never access evidence.
+        const storeCell = rowChildren.length === 2 ? rowChildren[0] : null;
+        const rowChildrenValid = links.length === 1 && (
+          (rowChildren.length === 1 && rowChildren[0] === links[0]) ||
+          (storeCell?.tagName === 'DIV' && storeCell.classList.length === 1 &&
+            storeCell.classList.contains('series-eplist-store-item') &&
+            rowChildren[1] === links[0]));
         const titles = [...row.querySelectorAll('.series-eplist-item-h-text')];
         const accessWrappers = [...row.querySelectorAll('.series-eplist-item-access')];
         const accessWrapper = accessWrappers.length === 1 ? accessWrappers[0] : null;
@@ -1140,6 +1149,7 @@ async def _read_range_rows(
           rowClasses: [...row.classList],
           accessWrapperCount: accessWrappers.length,
           rowChildCount: row.children.length,
+          rowChildrenValid,
           linkCount: links.length,
           linkMarker: links.length === 1 ? links[0].dataset.e2e : null,
           linkOwnsAccess: links.length === 1 && accessWrappers.length === 1 &&
@@ -1149,9 +1159,9 @@ async def _read_range_rows(
           titleMarker: titles.length === 1 ? titles[0].dataset.e2e : null,
           titleTag: titles.length === 1 ? titles[0].tagName : null,
           title: titles.length === 1 ? (titles[0].textContent || '').replace(/\s+/g, ' ').trim() : null,
-          rental_countdown: row.children.length === 1 && links.length === 1 &&
+          rental_countdown: rowChildrenValid && links.length === 1 &&
             links[0].contains(accessWrapper) ? rentalCountdown(row) : null,
-          rental_marker_present: row.children.length === 1 && links.length === 1 &&
+          rental_marker_present: rowChildrenValid && links.length === 1 &&
             links[0].contains(accessWrapper) && row.querySelectorAll('[data-e2e="eliRentStat"]').length > 0,
           labels: accessTexts.map(node => (node.textContent || '').replace(/\s+/g, ' ').trim()),
           free_badges: freeBadges,
@@ -1277,7 +1287,7 @@ async def _read_range_rows(
             or not isinstance(raw.get("rowClasses"), list)
             or "series-eplist-item" not in raw["rowClasses"]
             or raw.get("accessWrapperCount") != 1
-            or raw.get("rowChildCount") != 1
+            or raw.get("rowChildrenValid") is not True
             or raw.get("linkCount") != 1
             or raw.get("linkMarker") != "eliLnk"
             or raw.get("linkOwnsAccess") is not True

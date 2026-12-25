@@ -25,6 +25,11 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 BASE = "https://championcross.jp"
 WORK_ID = "e1aa05ff39ede"
 TOTAL = 32
+STORE_CELL = '''<div class="series-eplist-store-item">
+  <a class="series-eplist-store-item-link" href="/store_items/123">
+    <div class="series-eplist-store-item-img-wrap"><img alt="Synthetic volume"></div>
+    <p class="series-eplist-store-item-text" data-e2e="eliVolTitle">1巻</p>
+  </a></div>'''
 
 
 def _episode_id(position: int) -> str:
@@ -198,6 +203,7 @@ async def _install_routes(
     challenge_marker: bool = False,
     rental_countdown: str | None = None,
     native_states: dict[int, dict[str, object]] | None = None,
+    store_cells: bool = False,
 ) -> list[str]:
     requested: list[str] = []
 
@@ -215,25 +221,25 @@ async def _install_routes(
             return
         last_segment = path.rsplit("/", 1)[-1]
         selected = int(last_segment) if last_segment.isdigit() else None
-        await route.fulfill(
-            status=200,
-            content_type="text/html; charset=utf-8",
-            body=_document(
-                path,
-                selected_page=selected,
-                omit_last=omit_last,
-                authenticated=authenticated,
-                mirror_mismatch=mirror_mismatch,
-                post_missions=post_missions,
-                post_missions_main=post_missions_main,
-                access_drift=access_drift,
-                loading_user_rows=loading_user_rows,
-                delayed_user_hydration=delayed_user_hydration,
-                challenge_marker=challenge_marker,
-                rental_countdown=rental_countdown,
-                native_enabled=native_states is not None,
-            ),
+        body = _document(
+            path,
+            selected_page=selected,
+            omit_last=omit_last,
+            authenticated=authenticated,
+            mirror_mismatch=mirror_mismatch,
+            post_missions=post_missions,
+            post_missions_main=post_missions_main,
+            access_drift=access_drift,
+            loading_user_rows=loading_user_rows,
+            delayed_user_hydration=delayed_user_hydration,
+            challenge_marker=challenge_marker,
+            rental_countdown=rental_countdown,
+            native_enabled=native_states is not None,
         )
+        if store_cells:
+            body = body.replace('<a class="series-eplist-item-link',
+                                STORE_CELL + '<a class="series-eplist-item-link')
+        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=body)
 
     if native_states is not None:
         async def native_api(route):
@@ -284,14 +290,18 @@ def _target(*, scope: DiscoveryScope | None = None) -> WatchlistTarget:
 
 
 @pytest.mark.parametrize(
-    ("countdown", "grant_offset"),
-    [(None, None), ("2日+23時間", timedelta(days=2, hours=22)), ("45分", None), ("2日+24時間", None)],
+    ("countdown", "grant_offset", "store_cells"),
+    [(None, None, False), ("2日+23時間", timedelta(days=2, hours=22), False),
+     ("45分", None, False), ("2日+24時間", None, False),
+     ("2日+23時間", timedelta(days=2, hours=22), True)],
 )
 async def test_discovery_buffers_ranges_and_preserves_global_positions(
-    browser_page, monkeypatch, countdown, grant_offset
+    browser_page, monkeypatch, countdown, grant_offset, store_cells
 ) -> None:
     monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
-    requested = await _install_routes(browser_page, rental_countdown=countdown)
+    requested = await _install_routes(
+        browser_page, rental_countdown=countdown, store_cells=store_cells
+    )
     await _use_fixture_transport(monkeypatch)
     adapter = ChampioncrossDiscoveryAdapter()
 
@@ -405,6 +415,46 @@ async def test_discovery_service_full_and_incremental_persist_native_expiry_upda
     assert source is not None and source.access_granted_until is None
 
 
+@pytest.mark.parametrize(
+    "store_cell", [STORE_CELL, '<div class="series-eplist-store-item"></div>'],
+    ids=["populated", "empty"],
+)
+async def test_listing_store_cell_keeps_episode_identity_and_access(browser_page, store_cell):
+    row = _row(1).replace('<a class="series-eplist-item-link',
+                          store_cell + '<a class="series-eplist-item-link')
+    document = _document(f"/series/{WORK_ID}/1", selected_page=1, authenticated=False)
+    await browser_page.set_content(
+        document.replace(_row(1), row).replace('href="/episodes/', f'href="{BASE}/episodes/')
+    )
+    rows, _ = await championcross_discovery._read_range_rows(browser_page, first_position=1)
+    assert len(rows) == 30
+    assert rows[0].episode_id == _episode_id(1)
+    assert rows[0].title == "第1話"
+    assert rows[0].access.access_mode == "free"
+    assert [item.global_position for item in rows] == list(range(1, 31))
+
+
+@pytest.mark.parametrize(
+    "extra", [
+        '<div class="unrecognized-cell"></div>',
+        '<span class="series-eplist-store-item"></span>',
+        '<div class="series-eplist-store-item unexpected"></div>',
+        STORE_CELL + STORE_CELL,
+        STORE_CELL.replace('series-eplist-store-item-link', 'series-eplist-item-link'),
+    ],
+    ids=["unknown-class", "wrong-tag", "extra-class", "duplicate-store", "competing-link"],
+)
+async def test_listing_rejects_unrecognized_siblings_or_competing_episode_links(browser_page, extra):
+    row = _row(1).replace('<a class="series-eplist-item-link',
+                          extra + '<a class="series-eplist-item-link')
+    document = _document(f"/series/{WORK_ID}/1", selected_page=1, authenticated=False)
+    await browser_page.set_content(
+        document.replace(_row(1), row).replace('href="/episodes/', f'href="{BASE}/episodes/')
+    )
+    with pytest.raises(DiscoveryIncompleteError, match="public row is incomplete or ambiguous"):
+        await championcross_discovery._read_range_rows(browser_page, first_position=1)
+
+
 async def test_incomplete_range_yields_no_records(browser_page, monkeypatch) -> None:
     monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
     await _install_routes(browser_page, omit_last=True)
@@ -473,11 +523,12 @@ async def test_main_frame_post_to_missions_is_fatal_and_aborted(browser_page, mo
 
 
 @pytest.mark.parametrize("access_drift", ["outside_free", "extra_access", "extra_text"])
+@pytest.mark.parametrize("store_cells", [False, True])
 async def test_unscoped_or_unfamiliar_access_marker_stays_unknown(
-    browser_page, monkeypatch, access_drift
+    browser_page, monkeypatch, access_drift, store_cells
 ) -> None:
     monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
-    await _install_routes(browser_page, access_drift=access_drift)
+    await _install_routes(browser_page, access_drift=access_drift, store_cells=store_cells)
     await _use_fixture_transport(monkeypatch)
     adapter = ChampioncrossDiscoveryAdapter()
 

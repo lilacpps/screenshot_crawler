@@ -33,6 +33,11 @@ existing GUI registration flow.
   only at zero height. Transient `mode-loading` waits for a settled state;
   populated loading mirrors fail closed. All public row
   siblings must use the observed exact row, link, and title markers.
+- Each episode row has its direct episode link alone, or one exact
+  `DIV.series-eplist-store-item` followed by that link. The store cell may be
+  populated or empty and supplies no episode identity or access permission.
+  Other siblings and competing episode links remain incomplete; out-of-wrapper
+  access signals remain unknown. Rental countdowns use the same row structure.
 - The canonical URL, Work title, range map, and public row data are sampled
   twice and must match. All ranges, row counts, IDs, positions, and guard state
   are validated before the adapter yields any record.
