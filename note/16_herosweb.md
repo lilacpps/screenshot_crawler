@@ -1,5 +1,15 @@
 # HERO'S WEB current implementation
 
+## Discovery target pacing (2026-12-26)
+
+The root `crawler.yaml` sets `discovery_inter_target_delay_ms: 15000` for
+HERO'S WEB, one of the supported Comici+ sites. CLI/GUI applies it after this
+target's Page/CDP cleanup and before the next target, across incremental, full
+and bounded Discovery. First/single/final targets add no wait; listing-page and
+Batch pacing remain independent. Config loading and the 15-second wait are
+verified with fake sleep; live timing and error recovery are unverified. See
+[shared runtime details](00_core.md#phase-1-runtime-settings--pacing).
+
 ## 再開位置のPR初期化待機（2026-12-10）
 
 17:13〜17:14の通常Batchで8話（Source 57084 / 57090 / 57106 / 57108 /

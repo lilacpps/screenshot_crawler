@@ -4314,7 +4314,13 @@ siteを切り替えても状態を引き継ぎ、同一Work内の別key・full/i
 状態はjob/commandを跨いで保持しない。GUIは200ms以下に分割して既存checkpointを確認し、
 待機中の停止要求では次targetへ接続しない。CLIは`discover --crawler-config PATH`
 （既定`crawler.yaml`）、GUIは既存`runtime_path`を使用する。0は明示無効、不正値は接続前に失敗。
-同梱YAMLのDiscovery待機はHanayumeとChampioncrossが10000ms、HERO'S WEBとYounganimalが5000ms、他は3000ms。
+同梱YAMLのDiscovery待機はコミチ系のHanayume、Younganimal、HERO'S WEB、Championcrossが15000ms、Manga Parkが5000ms、他は3000ms（2026-12-26）。
+対象4siteは[コミチ公式の導入メディア一覧](https://comici.co.jp/business/comici-plus)と登録済みDiscovery siteを照合した。
+既存のsite別設定だけを変更し、incremental/full/bounded共通で適用する。15秒設定はfake sleepで検証し、実サイトでの時間計測・エラー解消は未確認。
+この設定更新はruntime設定・Discovery pacing・CLI/GUI workerの関連Unit 73件がpass（skip 0、対象外177件）。
+通常Catalogの使用中lockに当たるCLI検証は隔離cwdで再実行して通過した。
+変更testのRuffとdiff checkはpass。全体RuffはManga Parkの既存DTZ001計2件で停止。
+DOMや共通pacerの変更がないためbrowser Integration・Research・full suiteは未実施。
 Magapokeの同梱設定はページ送りが1500ms、Batchの候補間が6000ms。Adapter内の一覧ページ間待機は独立しており、Championcrossは数値range遷移ごとに3000ms待つ。
 fake sleepによるCLI/GUI workerの順序・回数・失敗継続・停止を検証し、実サイト時間計測は未実施。
 2026-11-13の関連Unitは218件と全site YAML設定確認1件が通過し、GUI入力・Jump+/Manga ONE
@@ -4978,7 +4984,7 @@ behavior, final audit paths and verification limits are in
 Championcross is wired into the existing manual Viewer, Batch Viewer,
 Discovery, and Batch policy CLI registries. Its policy admits only available
 free rows through direct access and exposes no quota/resource or grant-only
-passes. `crawler.yaml` sets 10 s between Discovery targets, 1.5 s between Viewer
+passes. `crawler.yaml` sets 15 s between Discovery targets, 1.5 s between Viewer
 turns, and 5 s between Batch candidates, with all configured access stop flags
 enabled. Championcross Discovery also waits 3 s before each in-Work numeric
 range navigation. The existing URL registration flow accepts canonical Work URLs.

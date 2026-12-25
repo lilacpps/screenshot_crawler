@@ -59,11 +59,11 @@ def test_distributed_discovery_delays_cover_all_registered_sites() -> None:
 
     settings = load_runtime_settings(Path(__file__).parents[2] / "crawler.yaml")
     overrides = {
-        "championcross": 10000,
-        "hanayume": 10000,
-        "herosweb": 5000,
+        "championcross": 15000,
+        "hanayume": 15000,
+        "herosweb": 15000,
         "mangapark": 5000,
-        "younganimal": 5000,
+        "younganimal": 15000,
     }
     for site in _discovery_registry().sites():
         assert site in settings.sites
@@ -92,7 +92,7 @@ def test_distributed_crawler_yaml_resolves_site_overrides() -> None:
         stop_on_http_429=True,
         stop_on_challenge=True,
         stop_on_captcha=True,
-        discovery_inter_target_delay_ms=5000,
+        discovery_inter_target_delay_ms=15000,
     )
     assert settings.for_site("championcross") == SiteRuntimeSettings(
         page_turn_delay_ms=1500,
@@ -101,7 +101,7 @@ def test_distributed_crawler_yaml_resolves_site_overrides() -> None:
         stop_on_http_429=True,
         stop_on_challenge=True,
         stop_on_captcha=True,
-        discovery_inter_target_delay_ms=10000,
+        discovery_inter_target_delay_ms=15000,
     )
 
 

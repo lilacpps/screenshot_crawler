@@ -1,5 +1,15 @@
 # Championcross
 
+## Discovery target pacing (2026-12-26)
+
+The root `crawler.yaml` sets `discovery_inter_target_delay_ms: 15000` for
+Championcross, one of the supported Comici+ sites. CLI/GUI applies it after this
+target's Page/CDP cleanup and before the next target, across incremental, full
+and bounded Discovery. First/single/final targets add no wait; listing-page and
+Batch pacing remain independent. Config loading and the 15-second wait are
+verified with fake sleep; live timing and error recovery are unverified. See
+[shared runtime details](00_core.md#phase-1-runtime-settings--pacing).
+
 ## ZIP品質検査（2026-12-25）
 
 共通 `maintenance/recrawl.py` に未登録だったArchivePolicyを追加した。既存のcapture出力に合わせ、

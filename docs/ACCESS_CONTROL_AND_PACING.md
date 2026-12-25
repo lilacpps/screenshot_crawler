@@ -232,8 +232,9 @@ different keys of one Work and site changes. GUI waits check cooperative stop
 at most every 200 ms. State is not persisted between commands/jobs.
 
 Missing file/site/field defaults to 3000 ms. Explicit zero disables this delay.
-The distributed YAML sets 10000 ms for Hanayume, 5000 ms for HERO'S WEB and
-Younganimal, and 3000 ms for the other registered sites. Adapter-internal listing
+The distributed YAML sets 15000 ms for the supported Comici+ sites Hanayume,
+Younganimal, HERO'S WEB and Championcross, 5000 ms for Manga Park, and 3000 ms
+for the other registered sites. Adapter-internal listing
 pacing remains independent. `discover --crawler-config PATH` selects the file
 (default `crawler.yaml`); the GUI uses its existing `runtime_path`.
 This addition has synthetic CLI/worker coverage; live timing is unverified.

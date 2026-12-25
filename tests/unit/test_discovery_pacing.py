@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -5,7 +6,11 @@ import pytest
 from screenshot_crawler import cli
 from screenshot_crawler.catalog import CatalogService
 from screenshot_crawler.discovery.pacing import DiscoveryPacer
-from screenshot_crawler.runtime_settings import CrawlerRuntimeSettings, SiteRuntimeSettings
+from screenshot_crawler.runtime_settings import (
+    CrawlerRuntimeSettings,
+    SiteRuntimeSettings,
+    load_runtime_settings,
+)
 from screenshot_crawler.watchlist.service import WatchlistService
 
 
@@ -35,7 +40,19 @@ async def test_pacing_zero_and_cancellation_during_chunked_wait(monkeypatch):
     assert waits == [0.2]
 
 
-async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("site", "delay_seconds"),
+    [
+        ("mangaone", 3.0),
+        ("hanayume", 15.0),
+        ("younganimal", 15.0),
+        ("herosweb", 15.0),
+        ("championcross", 15.0),
+    ],
+)
+async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(
+    tmp_path, monkeypatch, site, delay_seconds
+):
     waits = []
 
     async def sleep(seconds):
@@ -47,14 +64,14 @@ async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(tmp
     monkeypatch.setattr("screenshot_crawler.discovery.pacing.asyncio.sleep", sleep)
     monkeypatch.setattr(cli.BrowserSession, "connect", connect)
     monkeypatch.setattr(cli, "resolve_cdp_endpoint", lambda **kwargs: "unused")
-    pacer = DiscoveryPacer(CrawlerRuntimeSettings(sites={}))
+    pacer = DiscoveryPacer(load_runtime_settings(Path(__file__).parents[2] / "crawler.yaml"))
     adapter = SimpleNamespace(supports_incremental_discovery=True, supports_bounded_discovery=True)
     catalog = CatalogService(tmp_path / "catalog.sqlite")
     watchlist = WatchlistService(tmp_path / "watchlist.yaml")
     kwargs = {"mode": "incremental", "catalog": catalog, "watchlist": watchlist,
               "registry": SimpleNamespace(create=lambda site: adapter),
               "values": {}, "cli_endpoint": None, "pacer": pacer}
-    target = watchlist.add(key="a", work_key="a", label="A", site="mangaone",
+    target = watchlist.add(key="a", work_key="a", label="A", site=site,
                            url="https://example.invalid/a", enabled=False)
     await cli._discover_target(target=target, **kwargs)
     assert waits == []
@@ -68,4 +85,4 @@ async def test_target_preflight_skips_do_not_pace_but_connection_failures_do(tmp
     adapter.supports_incremental_discovery = True
     with pytest.raises(RuntimeError, match="connection failed"):
         await cli._discover_target(target=target, **kwargs)
-    assert waits == [3.0]
+    assert waits == [delay_seconds]
