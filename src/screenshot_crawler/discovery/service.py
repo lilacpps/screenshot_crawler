@@ -20,6 +20,7 @@ from screenshot_crawler.catalog.models import CatalogRecord, Item
 from screenshot_crawler.discovery.listing import ListingPreview, ListingRow, listing_digest
 from screenshot_crawler.discovery.listing_service import ListingPreviewService
 from screenshot_crawler.discovery.models import (
+    INCREMENTAL_KNOWN_STREAK_LIMIT,
     DiscoveredRecord,
     DiscoveryMode,
     DiscoveryResult,
@@ -45,7 +46,6 @@ if TYPE_CHECKING:
     from screenshot_crawler.watchlist.models import WatchlistTarget
 
 _VALID_MODES = frozenset({"full", "incremental"})
-_KNOWN_STREAK_LIMIT = 5
 _WHITESPACE = re.compile(r"\s+")
 
 
@@ -293,7 +293,7 @@ class DiscoveryService:
                         break
                     if stop_decision is IncrementalStopDecision.CONTINUE:
                         continue
-                if mode == "incremental" and known_streak >= _KNOWN_STREAK_LIMIT:
+                if mode == "incremental" and known_streak >= INCREMENTAL_KNOWN_STREAK_LIMIT:
                     stopped_reason = "known_streak"
                     break
             if bounded and any(

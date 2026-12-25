@@ -2220,11 +2220,11 @@ sourceは物理削除しない。
 既定の停止条件:
 
 ```text
-異なる既知sourceが2件連続したら正常終了
+異なる既知sourceが5件連続したら正常終了
 ```
 
 既知sourceとは、stable source identityがCatalogに既に存在するものを指す。
-ただし、site側のaccess状態遷移により「既知source 2件」が安全な境界にならない
+ただし、site側のaccess状態遷移により「既知source 5件」が安全な境界にならない
 場合は、Discovery frameworkに小さいsite-specific incremental stop hookを許容する。
 defaultはこのknown-streak ruleを維持し、BookWalkerは8.4のstable-access boundaryを使う。
 
@@ -2244,6 +2244,18 @@ latest
 ```
 
 incremental syncでは、観測していない過去sourceを `available=false` にしない。
+
+Championcrossのscopeなしincrementalは、Workの安定した完全なrange mapを確認した後、
+数値rangeを最新側から必要な分だけ読む。各rangeの既存のidentity・row数・access・
+安定性検証を完了し、run開始時の同一keyのsnapshotで既知5件が連続したら、
+それより古いrangeを開かずに終了する。新規sourceでstreakをresetする。
+ブラウザ読み取りとServiceの停止条件は共通の5件定数を使い、検証済みの最新prefixだけを
+newest-firstでServiceへ渡す。全件既知なら通常5件、新着N件なら通常N+5件を同期する。
+rangeページ自体は最大30行単位で取得・検証するため、通信が5行だけになる保証ではない。
+初回や既知境界が見つからない場合は全rangeを読む。Full・complete-list previewと、
+明示scope/除外を持つincrementalの境界検証は引き続き完全一覧を使う。
+scope付きでもCatalog反映は共通known-streakを適用する。incrementalは旧話の手動grantや
+無料化を全件再確認する手段ではなく、全体の権利・公開状態のrefreshにはFullを使う。
 
 ### 8.3 FullとIncrementalの関係
 
@@ -3027,7 +3039,7 @@ DiscoveryResultのoptional `error` は捕捉した `DiscoveryIncompleteError` �
 - complete full syncだけがmissing sourceをunavailable化する
 - incomplete full syncで既存sourceを誤ってunavailable化しない
 - incrementalはlatest側から走査する
-- default incremental policyはknown source 2件連続で停止する
+- default incremental policyはknown source 5件連続で停止する
 - site固有のstable boundaryが必要な場合は小さいoverrideを許容する
 - incrementalで新規sourceを取りこぼさず追加できる
 - incrementalは未観測過去sourceをunavailable化しない

@@ -34,12 +34,21 @@ Ticket implementation and P4 verification gates are tracked at
 
 ## Current Discovery behavior
 
+Incremental now uses the shared five-known boundary. The 95-known synthetic
+fixture reproduced the former 95-record scan before the fix. The targeted and
+disjoint affected selections passed 126 cases with zero skips. A read-only
+shared-CDP check on the 906-source Work returned positions 906 through 902 after
+only the Work and last numeric-range documents; no Catalog synchronization was
+run. Other Works and live new-source runs remain unverified. Full details and
+the comparison across all 16 sites are in
+[the incremental audit](incremental_discovery_audit.md).
+
 - Accepts only the canonical Work target
   `https://championcross.jp/series/<13 lowercase hex>`. Registration
   normalization supports an optional trailing slash and returns the canonical
   Work URL. Episode URLs are `/episodes/<13 lowercase hex>` and source identity
   is `<work-id>:<episode-id>`.
-- Opens the Work route and then every declared numeric range as a separate
+- Opens the Work route and then the required numeric ranges as separate
   exact main-document `GET`. The route must return HTTP 200 and have one exact
   matching canonical link. A redirect, unexpected main-frame navigation, or
   non-GET request to `championcross.jp` stops Discovery, except the exact
@@ -56,9 +65,17 @@ Ticket implementation and P4 verification gates are tracked at
 - On each range document, the exact canonical URL, Work title, range map, and
   public row snapshot are read twice with a bounded settle interval. The two
   snapshots must match. Each range must contain its declared row count and
-  unique canonical episode URLs. Rows receive explicit global display
-  positions in oldest-first order, and records are yielded newest-first only
-  after the complete listing and final guard checkpoint pass.
+  unique canonical episode URLs. Rows retain explicit global display positions
+  in oldest-first order. Full and complete-list preview read every range;
+  unscoped Incremental reads ranges newest-first, stopping browser reads at
+  five consecutive run-start known identities. New identities reset the streak.
+  Only that validated newest prefix is yielded newest-first after guard cleanup.
+  Each visited range still validates all of its up-to-30 rows. Initial runs or
+  runs without a known boundary read the complete listing. Explicit scope and
+  exclusion validation still read the complete listing before slicing/replay;
+  their Catalog Incremental sync now also uses the common five-known stop.
+  Untouched older rows and grants require Full to refresh and are never marked
+  unavailable merely because an Incremental stopped early.
 - The public owner is the unique `.series-eplist` without `.mode-user`, with
   one direct `.series-eplist-default.mode-last` child containing direct
   `.series-eplist-item[data-e2e="eli"]` rows. In anonymous mode it must be
@@ -130,7 +147,8 @@ The public row classification is intentionally narrow:
   blank access wrappers, mismatched labels, and unfamiliar markers.
 
 All listed rows have `available=True` to record listing presence. Full and
-Incremental Discovery refresh existing in-scope Catalog sources. A matched
+Incremental Discovery refresh the Catalog sources they actually observe;
+Incremental leaves older unobserved grants unchanged. A matched
 visible authenticated row with one exact `eliRentStat`
 badge shows `レンタル中`, `閲覧期限`, and a finite positive countdown.
 Discovery keeps the independently classified public mode. A display countdown
@@ -475,7 +493,7 @@ remain unverified. This free baseline does not verify ticket entry or capture
 after ticket use.
 
 The CLI manual Viewer, Batch Viewer, Discovery, and Batch policy registries
-include Championcross. Runtime defaults are 10,000 ms between Discovery
+include Championcross. Runtime defaults are 15,000 ms between Discovery
 targets, 1,500 ms between Viewer turns, and 5,000 ms between Batch candidates;
 HTTP 403/429, challenge, and CAPTCHA stops are enabled. Within each Work,
 Discovery waits 3,000 ms before every numeric range navigation, including the

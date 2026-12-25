@@ -1,10 +1,14 @@
 # Championcross Discovery and Viewer
 
-Discovery reads and verifies all public episode ranges before yielding
+Full Discovery reads and verifies all public episode ranges before yielding
 records. The Viewer requires fresh proof of free access, an existing rental, or a confirmed Work Ticket grant. It prefers verified source Canvas pixels and uses rendered Canvas PNG when source evidence is unavailable. Batch supports free/direct captures and the evidence-bound Work Ticket path through the existing runner, packager, and Catalog completion flow.
 CLI registries, runtime
 defaults, URL registration, and complete-list preview are connected through the
 existing GUI registration flow.
+
+Unscoped Incremental reads numeric ranges newest-first and stops after five
+consecutive run-start known sources, retaining every new source before that
+boundary. Older episode access/grant refreshes require Full Discovery.
 
 ## URL and listing contract
 
@@ -39,8 +43,14 @@ existing GUI registration flow.
   Other siblings and competing episode links remain incomplete; out-of-wrapper
   access signals remain unknown. Rental countdowns use the same row structure.
 - The canonical URL, Work title, range map, and public row data are sampled
-  twice and must match. All ranges, row counts, IDs, positions, and guard state
-  are validated before the adapter yields any record.
+  twice and must match. All visited ranges, row counts, IDs, positions, and guard
+  state are validated before the adapter yields any record. Full, complete-list
+  preview, and explicit scope/exclusion validation read every range. Unscoped
+  Incremental reads only the newest ranges needed to reach five consecutive
+  known sources. New sources reset that streak; an initial run without a known
+  boundary still reads the complete listing. Each visited page validates all
+  of its up-to-30 rows, while only the newest prefix through the known boundary
+  is emitted with its original global display positions.
 - Access classification reads only the unique row access wrapper and its
   observed direct child tree. Free requires the whole wrapper text to equal
   the exact badge label. Quota requires it empty. Paid requires it to equal the

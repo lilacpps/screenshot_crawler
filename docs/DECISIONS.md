@@ -529,7 +529,12 @@ site固有Web操作と永続化を分離し、Adapter追加時にDB実装を持�
 Discovery modeを次の2種類とする。
 
 - `full`: target内の現在列挙可能な全sourceを同期する
-- `incremental`: latest側から走査し、defaultではknown sourceが2件連続したら停止する
+- `incremental`: latest側から走査し、defaultではknown sourceが5件連続したら停止する
+
+2026-12-26に、現行Service/testの5件と本文に残っていた2件の不一致を確認した。
+ユーザーが「新着をすべて取り込み、既知5件が連続したら終了」を明示したため、
+共有停止数は5件を維持し、仕様記述を同期した。Championcrossのscopeなしincrementalも
+この境界で古いrange取得を停止する。旧話を含む全体refreshにはFullを使う。
 
 site固有のaccess状態遷移によりknown-source streakが安全な境界にならない場合は、
 Discovery frameworkに小さいsite-specific incremental stop policyを許容する。

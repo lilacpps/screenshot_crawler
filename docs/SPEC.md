@@ -956,7 +956,7 @@ Patternは必須frameworkではなく補助部品。2サイト以上で実際に
 - Watchlistに明示されたtargetだけをDiscoveryする
 - full / incremental syncを分離する
 - full syncはcomplete時だけmissing sourceをunavailable化する
-- incrementalのdefaultはknown source 2件連続停止とし、site固有のstable boundaryが必要な場合は小さいstop policy overrideを許容する
+- incrementalのdefaultはknown source 5件連続停止とし、site固有のstable boundaryが必要な場合は小さいstop policy overrideを許容する
 - BookWalkerは手動登録した `/series/<id>/list/` をDiscovery scope authorityとし、既存paid/unknownを再確認して既知quota/owned境界でincremental停止する
 - Schema v3 Catalogは `works / items / sources / source_targets / crawl_runs / artifacts` の6テーブルを基本とする
 - 別siteの類似itemはwarningのみで自動mergeしない
@@ -1036,7 +1036,7 @@ existing Screenshot Crawler
 - Watchlist targetは一意なstable `key`、stable `work_key`、必須 `label` を持つ
 - Discovery結果sourceは `discovery_key` を保持し、full syncのscopeを限定する
 - 初回・reconciliationはfull、通常更新はincrementalを利用できる
-- incrementalはlatest側から走査し、defaultではknown source 2件連続で停止する。site固有のaccess遷移上それが安全でない場合はstable boundary overrideを許容する
+- incrementalはlatest側から走査し、defaultではknown source 5件連続で停止する。site固有のaccess遷移上それが安全でない場合はstable boundary overrideを許容する
 - BookWalkerはWatchlist登録series listだけを探索し、paid/unknownを再確認してrun開始前からquota/ownedだった既知sourceをstable boundaryとする
 - access stateは `owned / free / quota / paid / unknown`
 - 期間限定無料は `free + free_until` で表す

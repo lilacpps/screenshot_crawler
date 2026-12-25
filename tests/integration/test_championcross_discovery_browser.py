@@ -406,6 +406,8 @@ async def test_discovery_service_full_and_incremental_persist_native_expiry_upda
     incremental = await service.discover(browser_page, target, "incremental")
     source = catalog.find_source(target.site, f"{WORK_ID}:{_episode_id(3)}")
     assert incremental.error is None
+    assert incremental.observed_count == 5
+    assert incremental.stopped_reason == "known_streak"
     assert source is not None and source.access_granted_until == shortened_expiry.isoformat()
 
     native_states[3] = {"accessType": "paidContent", "hasAccess": False}
@@ -413,6 +415,73 @@ async def test_discovery_service_full_and_incremental_persist_native_expiry_upda
     source = catalog.find_source(target.site, f"{WORK_ID}:{_episode_id(3)}")
     assert cleared.complete is True
     assert source is not None and source.access_granted_until is None
+
+
+@pytest.mark.parametrize(
+    ("total", "known_through", "new_positions", "oldest_observed", "range_pages"),
+    [
+        (95, 95, (), 91, [4]),
+        (92, 92, (), 88, [4, 3]),
+        (95, 92, (), 88, [4, 3]),
+        (95, 95, (90, 94), 85, [4, 3]),
+        (95, 0, (), 1, [4, 3, 2, 1]),
+        (4, 4, (), 1, [1]),
+    ],
+    ids=["known", "cross-range", "new-prefix", "streak-reset", "initial", "short"],
+)
+async def test_incremental_stops_browser_reads_at_five_known_sources(
+    browser_page, tmp_path, monkeypatch,
+    total, known_through, new_positions, oldest_observed, range_pages,
+):
+    monkeypatch.setattr(f"{__name__}.TOTAL", total)
+    monkeypatch.setattr(championcross_discovery, "RANGE_PACING_MS", 0)
+    requested = await _install_routes(browser_page)
+    await _use_fixture_transport(monkeypatch)
+    target = _target()
+    catalog = CatalogService(tmp_path / "catalog.sqlite")
+    work = catalog.create_work(WorkInput(work_key=target.work_key, title=target.label))
+    for position in range(1, known_through + 1):
+        if position in new_positions:
+            continue
+        catalog.create_discovered_item_source_target(
+            work_id=work.id,
+            item_input=ItemInput(kind="episode", order_key=f"{position:06d}"),
+            source_input=SourceInput(
+                site=target.site,
+                external_id=f"{WORK_ID}:{_episode_id(position)}",
+                discovery_key=target.key,
+                access_mode="unknown",
+                display_position=position,
+            ),
+            web_target_input=SourceTargetInput(
+                backend="web", locator=f"{BASE}/episodes/{_episode_id(position)}",
+            ),
+        )
+    registry = DiscoveryAdapterRegistry()
+    registry.register("championcross", ChampioncrossDiscoveryAdapter)
+    service = synthetic_discovery_service(catalog, registry)
+
+    result = await service.discover(browser_page, target, "incremental")
+
+    assert result.error is None
+    assert result.complete is None
+    assert result.observed_count == total - oldest_observed + 1
+    assert result.new_count == total - known_through + len(new_positions)
+    assert result.stopped_reason == ("known_streak" if oldest_observed > 1 else "exhausted")
+    assert requested == [f"/series/{WORK_ID}"] + [
+        f"/series/{WORK_ID}/{number}" for number in range_pages
+    ]
+    for position in range(1, total + 1):
+        source = catalog.find_source(target.site, f"{WORK_ID}:{_episode_id(position)}")
+        assert source is not None
+        assert source.display_position == position
+        assert source.available
+        if position < oldest_observed:
+            assert source.access_mode == "unknown"
+            assert source.access_checked_at is None
+        else:
+            assert source.access_mode != "unknown"
+            assert source.access_checked_at is not None
 
 
 @pytest.mark.parametrize(

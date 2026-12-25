@@ -9,6 +9,7 @@ from typing import Literal
 
 DiscoveryMode = Literal["full", "incremental"]
 TimestampValue = datetime | str | None
+INCREMENTAL_KNOWN_STREAK_LIMIT = 5
 
 
 @dataclass(frozen=True, slots=True)

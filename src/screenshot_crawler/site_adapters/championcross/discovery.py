@@ -25,12 +25,12 @@ from screenshot_crawler.discovery.listing_replay import (
     take_exclusion_replay,
 )
 from screenshot_crawler.discovery.models import (
+    INCREMENTAL_KNOWN_STREAK_LIMIT,
     DiscoveredItem,
     DiscoveredRecord,
     DiscoveredSource,
     DiscoveryMode,
     DiscoverySourceSnapshot,
-    IncrementalStopDecision,
 )
 from screenshot_crawler.discovery.service import DiscoveryIncompleteError
 from screenshot_crawler.registration.models import (
@@ -1328,12 +1328,18 @@ def _records_from_rows(
     *, rows_oldest_first: Sequence[ChampioncrossListingRow], work_id: str, work_title: str,
     observed_at: datetime,
     previous_sources: Mapping[str, DiscoverySourceSnapshot] | None = None,
+    first_position: int = 1,
 ) -> list[DiscoveredRecord]:
     if not rows_oldest_first or len(rows_oldest_first) > MAX_LISTING_ROWS:
         raise DiscoveryIncompleteError("Championcross listing is empty or exceeds its row bound")
     ids = [row.episode_id for row in rows_oldest_first]
     positions = [row.global_position for row in rows_oldest_first]
-    if len(ids) != len(set(ids)) or positions != list(range(1, len(rows_oldest_first) + 1)):
+    if (
+        type(first_position) is not int
+        or first_position < 1
+        or len(ids) != len(set(ids))
+        or positions != list(range(first_position, first_position + len(rows_oldest_first)))
+    ):
         raise DiscoveryIncompleteError("Championcross listing identities or positions are incomplete")
     newest_first = []
     for row in rows_oldest_first:
@@ -1463,7 +1469,7 @@ def _apply_discovery_scope(
 
 
 class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
-    """Validate the full numeric public listing before yielding any records."""
+    """Validate numeric ranges, reading newest-first for unscoped Incremental."""
 
     registration_hosts = (ALLOWED_HOST,)
     supports_bounded_discovery = True
@@ -1686,7 +1692,7 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
     async def _read_preview_records(
         self, page: Page, target: WatchlistTarget
     ) -> tuple[ListingPreview, list[DiscoveredRecord]]:
-        all_records = await self._read_all_records(page, target)
+        all_records = await self._read_records(page, target)
         work_id = parse_championcross_work_url(target.url)
         if work_id is None:
             raise DiscoveryIncompleteError("Championcross preview requires a strict Work target")
@@ -1695,8 +1701,8 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
         )
         return preview, all_records
 
-    async def _read_all_records(
-        self, page: Page, target: WatchlistTarget
+    async def _read_records(
+        self, page: Page, target: WatchlistTarget, *, incremental: bool = False
     ) -> list[DiscoveredRecord]:
         work_id = parse_championcross_work_url(target.url)
         work_url = WORK_URL.format(work_id=work_id) if work_id else None
@@ -1706,13 +1712,14 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
             )
         assert work_id is not None
         observed_at = datetime.now(UTC)
-        work_title, rows = await self._read_listing(page, work_id)
+        work_title, rows = await self._read_listing(page, work_id, incremental=incremental)
         self._last_access_observations = {
             f"{work_id}:{row.episode_id}": row.access for row in rows
         }
         return _records_from_rows(
             rows_oldest_first=rows, work_id=work_id, work_title=work_title,
             observed_at=observed_at, previous_sources=self._source_snapshots,
+            first_position=rows[0].global_position if incremental else 1,
         )
 
     async def find_episode(
@@ -1723,7 +1730,8 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
         return rows[0]
 
     async def _read_listing(
-        self, page: Page, work_id: str, *, episode_id: str | None = None
+        self, page: Page, work_id: str, *, episode_id: str | None = None,
+        incremental: bool = False,
     ) -> tuple[str, list[ChampioncrossListingRow]]:
         work_url = WORK_URL.format(work_id=work_id)
         guard = AccessGuard.from_profile(
@@ -1762,7 +1770,8 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
 
             rows_oldest_first: list[ChampioncrossListingRow] = []
             seen_ids: set[str] = set()
-            for episode_range in ranges:
+            known_streak = 0
+            for episode_range in reversed(ranges) if incremental else ranges:
                 await page.wait_for_timeout(RANGE_PACING_MS)
                 await _guard_checkpoint(guard, page)
                 request_guard.raise_if_failed()
@@ -1810,18 +1819,40 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
                                 "Championcross ranges overlap or repeat episode IDs"
                             )
                         seen_ids.add(row.episode_id)
-                    rows_oldest_first.extend(page_rows)
+                    if incremental:
+                        rows_oldest_first[:0] = page_rows
+                    else:
+                        rows_oldest_first.extend(page_rows)
                     await _guard_checkpoint(guard, page)
                     request_guard.raise_if_failed()
                     if episode_id is not None:
                         for row in page_rows:
                             if row.episode_id == episode_id:
                                 return work_title, [row]
+                    if incremental:
+                        # Match the service boundary before opening another range.
+                        # Every ID is unique and scoped to the run-start target.
+                        for row in reversed(page_rows):
+                            external_id = f"{work_id}:{row.episode_id}"
+                            known_streak = (
+                                known_streak + 1 if external_id in self._source_snapshots else 0
+                            )
+                            if known_streak >= INCREMENTAL_KNOWN_STREAK_LIMIT:
+                                rows_oldest_first = [
+                                    candidate for candidate in rows_oldest_first
+                                    if candidate.global_position >= row.global_position
+                                ]
+                                break
+                        if known_streak >= INCREMENTAL_KNOWN_STREAK_LIMIT:
+                            break
                 finally:
                     await native_observer.close()
             if episode_id is not None:
                 raise DiscoveryIncompleteError("Championcross episode is absent from the Work listing")
-            if len(rows_oldest_first) != ranges[-1].end_position:
+            first_position = rows_oldest_first[0].global_position if incremental else 1
+            if [row.global_position for row in rows_oldest_first] != list(
+                range(first_position, ranges[-1].end_position + 1)
+            ):
                 raise DiscoveryIncompleteError(
                     "Championcross ranges do not cover their declared total"
                 )
@@ -1862,7 +1893,9 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
                 )
             return
         self._prepared_access_observations = {}
-        all_records = await self._read_all_records(page, target)
+        all_records = await self._read_records(
+            page, target, incremental=mode == "incremental" and target.discovery_scope is None,
+        )
         work_id = parse_championcross_work_url(target.url)
         if work_id is None:
             raise DiscoveryIncompleteError("Championcross Work identity disappeared")
@@ -1878,17 +1911,6 @@ class ChampioncrossDiscoveryAdapter(DiscoveryAdapter):
             )
         for record in records:
             yield record
-
-    def incremental_stop_decision(
-        self,
-        record: DiscoveredRecord,
-        previous: DiscoverySourceSnapshot | None,
-        target: WatchlistTarget,
-    ) -> IncrementalStopDecision:
-        # Validate every declared range before yielding; access labels can
-        # change on older rows, so a known recent streak does not stop refresh.
-        del record, previous, target
-        return IncrementalStopDecision.CONTINUE
 
 
 __all__ = [

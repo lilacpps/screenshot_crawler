@@ -3928,7 +3928,7 @@ Watchlist CLI、Catalog Service、Work-aware Discovery framework、Crawl Request
 - Watchlist targetはstable `key` と明示的な `work_key` / `label` を持つ
 - Catalog v3 Phase 5は `works / items / sources / source_targets / crawl_runs / artifacts` の6テーブルをauthorityとする
 - full syncはcomplete時だけmissing sourceをunavailable化
-- 現行incremental実装はlatest側から異なるknown source 2件連続で停止し、同一stable identityの重複観測はstreakに加算しない
+- 現行incremental実装はlatest側から異なるknown source 5件連続で停止し、同一stable identityの重複観測はstreakに加算しない
 - 採用仕様ではdefault known-streakを維持しつつ、site固有access遷移に必要なstable boundary hookを許容する。BookWalker Discoveryはこのhookを利用する
 - 別site同一作品は自動mergeせずwarning only
 - access modeは `owned / free / quota / paid / unknown`
@@ -4034,13 +4034,22 @@ Discovery Serviceは各recordについて、canonical titleをItemへ保存せ�
 Discovery開始時、Serviceは対象siteの既存sourceからCatalog非依存の
 `DiscoverySourceSnapshot`を一度だけ作成し、adapter hookへ渡す。このsnapshotはrun開始時点をauthorityとし、run中に新規upsertされたsourceを既存sourceとして扱わない。
 `DiscoveryAdapter.reconcile_access_mode()`は観測したaccess modeだけをsite-specificに調整でき、defaultは観測値をそのまま返す。`incremental_stop_decision()`は
-`DEFAULT` / `CONTINUE` / `STOP`を返し、defaultでは従来のknown source 2件連続停止を使う。`STOP`はrecordのupsert後に`stable_boundary`で終了し、full modeではstop hookを呼ばない。両hookからの`DiscoveryIncompleteError`は既存のincomplete semanticsに従う。
+`DEFAULT` / `CONTINUE` / `STOP`を返し、defaultではknown source 5件連続停止を使う。共有定数は`discovery.models.INCREMENTAL_KNOWN_STREAK_LIMIT`で、ServiceとChampioncrossの最新側range読み取りで共用する。`STOP`はrecordのupsert後に`stable_boundary`で終了し、full modeではstop hookを呼ばない。両hookからの`DiscoveryIncompleteError`は既存のincomplete semanticsに従う。
 
-fullはiteratorの正常終了だけを`complete=true`とし、`DiscoveryIncompleteError`または予期しない例外ではmissing sourceのreconciliationを行わない。complete fullだけが同じ`site + discovery_key` scopeの未観測sourceを`available=false`にする。現行incrementalのknown判定と2件連続streakはServiceが管理し、2件目をrefreshしてから停止する。未観測sourceはunavailableにしない。
+fullはiteratorの正常終了だけを`complete=true`とし、`DiscoveryIncompleteError`または予期しない例外ではmissing sourceのreconciliationを行わない。complete fullだけが同じ`site + discovery_key` scopeの未観測sourceを`available=false`にする。現行incrementalのknown判定と5件連続streakはServiceが管理し、5件目をrefreshしてから停止する。未観測sourceはunavailableにしない。
 
 BookWalkerはこのextension pointを実装し、run開始時点でowned/quotaだったsourceをstable boundaryとして扱う。既存owned/quotaのaccess stateは、商品ページの観測がpaid/unknownへ揺れた場合も保持する。Manga ONEはhookをoverrideせず、従来のknown-streak挙動を使う。
 
 ### 22.4 Discovery CLIの複数target同期（実装済み）
+
+2026-12-26のincremental調査で、Catalog停止とブラウザ取得停止を区別して全16siteを
+確認した。Championcrossは従来の全range先読みと`CONTINUE` overrideを変更し、scopeなしでは
+最新rangeから新着を取り込み、run-start既知5件で次の古いrange取得を止める。
+Full・preview・明示scope/除外の完全一覧検証は維持する。他siteの停止方式は変更しない。
+既存の5件実装に対して上位docsと本noteに残っていた2件の記述も、今回の明示指示に同期した。
+126件の関連Unit/人工browser Integrationがpass（skip 0）。既知906件のWorkではread-only
+共有CDP調査でWork＋末尾rangeの2文書・最新既知5件だけを確認し、Catalogへwriteしていない。
+site別の取得・同期範囲、検証と制約は[incremental調査一覧](incremental_discovery_audit.md)を参照。
 
 `discover` は `--key KEY`、`--site SITE`、`--all` のmutually exclusive required
 groupを持つ。`--key` は従来どおり1 targetを処理する。`--site SITE` は
