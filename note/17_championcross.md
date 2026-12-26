@@ -1,5 +1,55 @@
 # Championcross
 
+## Viewer current-row volume-store cell (2026-12-26)
+
+The 10:27 normal Batch failed before saving any page for Item 68309 / Source
+68616 (`はるかリセット・特別イラスト`, episode `62bda1b01c368`):
+`Championcross episode has no settled same-document direct Viewer proof`.
+Metrics recorded zero HTTP 403/429/5xx, challenge and CAPTCHA events. This is
+the episode access-proof gate, separate from the earlier Incremental change.
+The saved public and authenticated current rows both had exactly two direct
+children: an empty `DIV.series-eplist-store-item` followed by the exact episode
+link. Both rows retained the correct episode and ordinary free badge. Discovery
+already accepts this observed shape; the Viewer proof still required one child.
+
+The access snapshot now accepts the one-link shape or exactly one leading
+`DIV.series-eplist-store-item` with no additional classes followed by that link.
+The same structural check binds the authenticated mirror. Volume metadata is
+not access evidence. Link/title uniqueness, canonical/header/Viewer Work and
+episode identity, exact badge/native-rental evidence, settled ownership and
+visible gate checks remain required. Unknown or duplicate siblings, wrong
+store tag/classes, competing episode links and access markers outside the
+access wrapper do not establish direct access. No timeout, retry, runtime,
+resource consumption, native capture, shared Core or Batch code changed.
+
+The new empty-store parameter of the existing direct Batch browser test failed
+with the same error before the fix. Synthetic coverage extends that test with
+ordinary empty-store, member campaign with volume metadata and existing rental
+with an empty store cell through END/ZIP/Catalog completion. Additional focused
+denial cases cover malformed public and authenticated rows.
+
+Validation: targeted browser selection 29 passed / 77 deselected; disjoint
+affected Adapter/Premium Unit and Viewer/Premium browser selection 265 passed /
+1 failed / 29 deselected. Combined: 294 unique passes, 1 existing failure, skip
+0. `test_work_ticket_native_conflict_before_proof_is_unconfirmed` still expects
+two document navigations within its 50 ms reconciliation fixture but observes
+one. Running that same test with the unmodified `8032cc88` access snapshot substituted
+in memory reproduces the same assertion; the test failure was already recorded
+in the Discovery correction below. This access-row fix does not resolve that
+separate timing fixture. Changed-file Ruff and `git diff --check` pass; full
+Ruff still reports the two existing Manga Park DTZ001 findings.
+
+At verification time, the user's normal Batch was active, so no shared real-browser
+operation or live retry of Source 68616 was performed for this change. Its failed CrawlRun,
+pending state and original diagnostics are retained. The synthetic direct
+Batch cases verify capture through END, archive contents and Catalog completion;
+real-site retry of the original episode remains unverified. Full pytest and
+Research tests were not run because this changes only site-local access-row
+shape recognition and its production browser tests. No shared note update is
+needed for Core/Batch/Discovery, whose behavior is unchanged.
+Original diagnostics remain at
+`output/batch/championcross/item-68309-source-68616-20261226T102705222825+0900-139d18dd0489406d9ee0c3cde6ad10ad/diagnostics/`.
+
 ## Discovery target pacing (2026-12-26)
 
 The root `crawler.yaml` sets `discovery_inter_target_delay_ms: 15000` for

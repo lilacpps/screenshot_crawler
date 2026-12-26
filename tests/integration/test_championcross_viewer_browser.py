@@ -2206,20 +2206,24 @@ async def test_core_runner_records_capture_provenance_and_exact_pixels(
 
 
 @pytest.mark.parametrize(
-    ("access_variant", "top_empty"),
+    ("access_variant", "top_empty", "store_cell"),
     [
-        ("ordinary", False),
-        ("campaign", False),
-        ("member", False),
-        ("omitted", False),
-        ("rental", False),
-        ("rental-omitted", False),
-        ("campaign", True),
+        ("ordinary", False, ""),
+        ("campaign", False, ""),
+        ("member", False, ""),
+        ("omitted", False, ""),
+        ("rental", False, ""),
+        ("rental-omitted", False, ""),
+        ("campaign", True, ""),
+        ("ordinary", False, '<div class="series-eplist-store-item"></div>'),
+        ("member", False, '<div class="series-eplist-store-item"><a href="/store_items/123">Synthetic volume</a></div>'),
+        ("rental", False, '<div class="series-eplist-store-item"></div>'),
     ],
-    ids=["ordinary", "campaign", "member", "omitted", "rental", "rental-omitted", "campaign-top-empty"],
+    ids=["ordinary", "campaign", "member", "omitted", "rental", "rental-omitted", "campaign-top-empty",
+         "ordinary-empty-store", "member-volume-store", "rental-empty-store"],
 )
 async def test_direct_batch_plans_executes_packages_and_completes_catalog(
-    browser_context, browser_page, monkeypatch, tmp_path, access_variant, top_empty
+    browser_context, browser_page, monkeypatch, tmp_path, access_variant, top_empty, store_cell
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
     page_roles = None
@@ -2233,6 +2237,12 @@ async def test_direct_batch_plans_executes_packages_and_completes_catalog(
     document_urls = await _install_document_route(
         browser_context, monkeypatch, native_source=True, access_variant=access_variant,
         page_roles=page_roles,
+        entry_html=(
+            lambda body: body.replace(
+                '<a class="series-eplist-item-link"',
+                store_cell + '<a class="series-eplist-item-link"',
+            )
+        ) if store_cell else None,
     )
     rented = access_variant.startswith("rental")
     catalog, executor, plan, sources = _make_batch(tmp_path, rented=rented)
@@ -2482,6 +2492,37 @@ async def test_member_campaign_requires_matching_signed_in_viewer_row(
     with pytest.raises(UnknownPageStateError, match="no settled same-document public free or rental proof"):
         await wait_for_episode_access(
             browser_page, episode_url=EPISODE_URL, episode_id=EPISODE_ID, timeout_ms=500,
+        )
+
+
+@pytest.mark.parametrize("owner", ["public", "user"])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        '<div class="unrecognized-cell"></div>',
+        '<span class="series-eplist-store-item"></span>',
+        '<div class="series-eplist-store-item extra"></div>',
+        '<div class="series-eplist-store-item"></div>' * 2,
+        '<a class="series-eplist-item-link" data-e2e="eliLnk" href="/episodes/0000000000001">Other</a>',
+        '<div class="series-eplist-store-item"><span data-e2e="eliFreeBadge">無料</span></div>',
+    ],
+    ids=["unknown", "wrong-tag", "extra-class", "duplicate-store", "competing-link", "outside-badge"],
+)
+async def test_current_row_structure_does_not_accept_ambiguous_store_cells(
+    browser_context, browser_page, monkeypatch, owner, extra,
+):
+    await _install_document_route(browser_context, monkeypatch, access_variant="member")
+    adapter = ChampioncrossAdapter()
+    await adapter.prepare_page(browser_page)
+    await browser_page.goto(adapter.resolve_initial_navigation_url(EPISODE_URL))
+    root = ".series-eplist:not(.mode-user)" if owner == "public" else ".series-eplist.mode-user"
+    await browser_page.locator(f"{root} .series-eplist-item.mode-current").evaluate(
+        "(row, extra) => row.insertAdjacentHTML('afterbegin', extra)", extra,
+    )
+    with pytest.raises(UnknownPageStateError):
+        await wait_for_episode_access(
+            browser_page, episode_url=EPISODE_URL, episode_id=EPISODE_ID,
+            expected_work_id=WORK_ID, timeout_ms=500,
         )
 
 

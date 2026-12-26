@@ -2229,7 +2229,15 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
   const titles = allTitles.filter(node => node.tagName === 'SPAN' && node.dataset.e2e === 'eliTitle');
   const href = links.length === 1 ? links[0].href : '';
   const title = titles.length === 1 ? norm(titles[0].textContent) : '';
-  const publicRowBound = current && current.children.length === 1 && allLinks.length === 1 &&
+  const observedRowChildren = (row, link) => {
+    const children = row ? [...row.children] : [];
+    const storeCell = children.length === 2 ? children[0] : null;
+    // The optional volume-store cell supplies no episode identity or access proof.
+    return children.length === 1 && children[0] === link ||
+      storeCell?.tagName === 'DIV' && storeCell.classList.length === 1 &&
+      storeCell.classList.contains('series-eplist-store-item') && children[1] === link;
+  };
+  const publicRowBound = current && observedRowChildren(current, links[0]) && allLinks.length === 1 &&
     links.length === 1 && allTitles.length === 1 && titles.length === 1 &&
     links[0].contains(current.querySelector('.series-eplist-item-access'));
   const publicBadge = publicRowBound ? exactFreeBadge(current) : null;
@@ -2259,14 +2267,15 @@ _ACCESS_SNAPSHOT_SCRIPT = r"""(expected) => {
     const userRow = currentRowIn(currentRowsIn(userRoot, userBranches), userBranches);
     const userLinks = userRow ? [...userRow.querySelectorAll('a.series-eplist-item-link')] : [];
     const userTitles = userRow ? [...userRow.querySelectorAll('.series-eplist-item-h-text')] : [];
-    userCurrentMatches = userLinks.length === 1 && userLinks[0].dataset.e2e === 'eliLnk' && userLinks[0].href === href &&
+    userCurrentMatches = userLinks.length === 1 && observedRowChildren(userRow, userLinks[0]) &&
+      userLinks[0].dataset.e2e === 'eliLnk' && userLinks[0].href === href &&
       userTitles.length === 1 && userTitles[0].tagName === 'SPAN' && userTitles[0].dataset.e2e === 'eliTitle' &&
       norm(userTitles[0].textContent) === title;
     const userOwnsListing = publicRect.width === 0 && publicRect.height === 0 &&
       publicStyle.display === 'none' && visible(userRoot) && userBranches.length === publicBranches.length;
     ownerReady = userOwnsListing && userCurrentMatches;
     omittedOwnerReady = userOwnsListing && previewOmitsEpisode(userRoot, userBranches);
-    if (ownerReady && userRow.children.length === 1 &&
+    if (ownerReady &&
       userLinks[0].contains(userRow.querySelector('.series-eplist-item-access'))) {
       userBadge = exactFreeBadge(userRow);
       userRentalCountdown = rentalCountdown(userRow);

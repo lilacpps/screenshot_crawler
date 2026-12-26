@@ -89,6 +89,11 @@ refresh below for exact native update and clear rules.
   Member-only campaign access requires the matching authenticated current row.
   Current-row rental proof requires the public quota icons and the matching
   authenticated `eliRentStat` countdown.
+- Current public/authenticated rows accept a direct episode link, optionally
+  preceded by exactly one `DIV.series-eplist-store-item` with no other classes.
+  This cell may be empty or contain volume metadata and supplies no episode
+  identity or access proof. Competing episode links, unknown/duplicate siblings
+  and access markers outside the unique access wrapper remain unproven.
 - Batch opens the exact Catalog episode URL once per attempt. If both
   branches of the observed preview omit that episode, the adapter checks the
   unique episode header, canonical URL and Work identity, and the live Viewer
