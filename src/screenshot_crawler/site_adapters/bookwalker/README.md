@@ -526,7 +526,14 @@ Shared-profile live verification confirmed BookWalker login and crawl, coexisten
 
 ## Output naming and packaging
 
-For product-page entry, the adapter collects title/author/category/series metadata before opening the reader. Campaign tags such as `【期間限定】` are removed and numeric volume suffixes are normalized according to `docs/BOOK_NAMING_RULES.md`.
+For product-page entry, the adapter collects title/author/category/series metadata before opening the reader.
+Only the known labels `【電子特別版】`, `【期間限定】`, `【期間限定無料】`,
+`【購入特典】` and `【特典】` are removed. Other brackets remain part of the title.
+Numeric volume suffixes are normalized according to `docs/BOOK_NAMING_RULES.md`;
+a digit sequence cannot be split between the title and volume number.
+The same helpers feed Discovery and finalization volume proposals: a bracketed
+title followed by 11 means volume 11, while bare `11` has no inferred volume.
+Saved confirmed mappings still require explicit reselection to correct an old assignment.
 
 On normal `END` / `NEXT_CONTENT`, manifest-declared PNGs are archived under:
 

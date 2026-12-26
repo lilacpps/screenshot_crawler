@@ -17,7 +17,7 @@ from screenshot_crawler.site_adapters.piccoma.volume_mapping import (
 from screenshot_crawler.volume_reference import NativeVolumeReference, authors_match, work_title_key
 
 from .inventory import FinalizationError, InputArchive, InputInventory
-from .planner import Boundary, MappingDraft, row_label
+from .planner import Boundary, MappingDraft, Supplement, row_label
 from .reference_sources import reference_location
 
 _PART = re.compile(r"\(\s*([1-9][0-9]*)\s*\)$|\(?\s*(前編|中編|後編)\s*\)?$")
@@ -251,7 +251,9 @@ def clear_automatic(draft: MappingDraft) -> MappingDraft:
         draft, boundaries=tuple(entry for entry in draft.boundaries if entry.basis == "manual"),
         last_episode=None if draft.last_episode_is_auto else draft.last_episode,
         last_episode_is_auto=False, unresolved_volumes=(), reference_evidence=None,
-        separate_sources=(),
+        # Keep the observed separation guard until a new reference is matched.
+        # Removing a named group must not append its inputs to a manual main volume.
+        supplements=(),
     )
 
 
@@ -404,6 +406,7 @@ def match_reference(
         if end is not None:
             last = active[end].source.id
     separate_sources = []
+    supplements = []
     for area in reference.ranges:
         if area.volume is not None:
             continue
@@ -414,7 +417,19 @@ def match_reference(
         ]
         if sources:
             separate_sources.extend(sources)
-            issues.append(f"『{area.label}』の入力があります。本編の出力範囲を確認してください。")
+            group = reference.episodes[area.start.position - 1:area.end.position]
+            covered = [same_product[episode.external_id] for episode in group
+                       if episode.external_id in same_product]
+            named = any(book.number is None and book.label == area.label for book in reference.books)
+            unique = all(sum(row.source.site == reference.site
+                             and row.source.external_id == episode.external_id for row in active) == 1
+                         for episode in group)
+            if (named and len(covered) == len(group) and unique
+                    and covered == list(range(covered[0], covered[0] + len(covered)))
+                    and all(active[index].status == "ready" for index in covered)):
+                supplements.append(Supplement(area.label, tuple(sources)))
+            else:
+                issues.append(f"『{area.label}』の別冊区間を確定できません。入力の欠落・順序・取得状態を確認してください。")
     if (last is None and not partial_reference and not exclusively_exact
             and (matched or base.boundaries) and active
             and all(area.volume is not None for area in reference.ranges)
@@ -427,6 +442,7 @@ def match_reference(
         last_episode_is_auto=last is not None and base.last_episode is None,
         unresolved_volumes=tuple(unresolved), reference_evidence=reference.evidence_digest,
         separate_sources=tuple(separate_sources),
+        supplements=tuple(supplements),
     ), tuple(issues)
 
 

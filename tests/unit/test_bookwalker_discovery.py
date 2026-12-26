@@ -242,6 +242,12 @@ def test_bookwalker_order_keeps_special_products_unparsed() -> None:
     assert parse_bookwalker_order("作品名 番外編") == (None, "作品名 番外編")
 
 
+@pytest.mark.parametrize("number", [1, 2, 10, 11, 12, 16, 101])
+def test_bookwalker_order_preserves_bracketed_titles_and_all_number_digits(number) -> None:
+    assert parse_bookwalker_order(f"【架空作品】 {number}") == (str(number), f"第{number:02d}巻")
+    assert parse_bookwalker_order(str(number)) == (None, str(number))
+
+
 def _listed_product(
     number: int,
     title: str,

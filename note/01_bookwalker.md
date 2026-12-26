@@ -1549,9 +1549,12 @@ BookWalker capture follows Core's capture-part full key. Capture fingerprint alo
 
 を取得する。
 
-キャンペーンtag `【...】` はtitleから除去する。
+タイトルから除去するのは既知の明示ラベル `【電子特別版】`、`【期間限定】`、
+`【期間限定無料】`、`【購入特典】`、`【特典】` に限定する。その他の `【...】` は
+作品名として保持する。`【推しの子】` のように作品名全体が括弧に囲まれていても削除しない。
 
-末尾数字はvolume候補。
+末尾数字はvolume候補。数字列の途中を作品名と巻番号に分割しない。数字だけの
+`11` は巻番号不明のまま保持し、`【作品名】 11` は11巻として読む。
 
 ```text
 作品名4【電子特別版】
@@ -1559,6 +1562,19 @@ BookWalker capture follows Core's capture-part full key. Capture fingerprint alo
 ```
 
 series countが100以上なら3桁volumeを使う。
+
+2026-12-27の巻対応修正では、旧処理が `【推しの子】 1` を巻番号不明、
+`【推しの子】 11` を1巻、12巻を2巻と読むことをローカルで再現した。
+上記のラベル制限と数字境界をDiscovery・終了処理・通常取得の共通title helperに適用する。
+作品名を使わない人工データで1/2/10/11/12/16/101巻と、全巻対応の11/12巻混在を回帰検証する。
+実サイトの公開シリーズ一覧は共有CDPの静的GET観測で通信確認に失敗し、今回の全商品読取・
+reader/captureは未確認。保存済みの明示確定対応は従来どおり保持するため、誤った対応を
+保存済みならGUIで商品を選び直して確定する。新規CLI・設定・保存形式はない。
+関連Unit/QtとDiscovery Chromium Integrationの6ファイルは452 passed、skip 0。
+Windowsの一時パス長で失敗した終了処理3件は短い `.tmp/bwv` で再実行し3 passed。
+既知ラベル5種のparameterized testも5 passed。変更PythonのRuffとdiff checkはPASS。
+全体Ruffは未変更のManga ParkのDTZ001 2件が残る。Full suite・Research/Probe・
+reader/captureのLiveは未実行（BookWalkerのtitle/巻番号parserに限定した変更）。
 
 命名詳細は `docs/BOOK_NAMING_RULES.md`。
 

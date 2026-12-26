@@ -76,7 +76,7 @@ def inspect_volume(volume: PlannedVolume, *, prefix_count: int = 0, prefix_bytes
         except BadZipFile as exc:
             raise FinalizationError(f"不正なZIP: {row.path}") from exc
     if total > _MAX_ARCHIVE_BYTES or volume.page_count + prefix_count > _MAX_ARCHIVE_PAGES:
-        raise FinalizationError(f"第{volume.number}巻のページ件数またはサイズが上限を超えています")
+        raise FinalizationError(f"{volume.display_label}のページ件数またはサイズが上限を超えています")
     return total
 
 
@@ -147,6 +147,7 @@ def write_verified_volume(
     return {
         "volume": volume.number, "mode": volume.mode, "file": destination.name,
         "sha256": sha256, "page_count": len(pages), "pages": pages,
+        **({"label": volume.label} if volume.number is None else {}),
     }
 
 

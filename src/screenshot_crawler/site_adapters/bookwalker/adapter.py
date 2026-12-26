@@ -4405,13 +4405,15 @@ async ({reconstructed, intermediate, finalTarget, snapshotHandles, snapshotHandl
 }
 """
 
-_CAMPAIGN_TAG = re.compile(r"【[^】]*】")
-_TRAILING_VOLUME = re.compile(r"^(?P<title>.+?)(?:\s*第\s*)?(?P<number>\d+)\s*巻?$")
+_CAMPAIGN_TAG = re.compile(r"【(?:電子特別版|期間限定(?:無料)?|(?:購入)?特典)】")
+_TRAILING_VOLUME = re.compile(
+    r"^(?P<title>.+?)(?:\s*第\s*)?(?<!\d)(?P<number>\d+)\s*巻?$"
+)
 _SERIES_COUNT = re.compile(r"[（(]\s*(\d+)\s*冊[）)]")
 
 
 def clean_bookwalker_title(raw_title: str | None) -> str:
-    """Remove BookWalker's campaign labels from a product title."""
+    """Remove known campaign labels, preserving brackets belonging to the title."""
 
     normalized = " ".join((raw_title or "").split())
     return _CAMPAIGN_TAG.sub("", normalized).strip()

@@ -188,6 +188,8 @@ def _verify_inputs(plan, manifest, check) -> None:
             raise FinalizationError("巻数が生成記録と一致しません")
         material = _frontmatter_records(plan, manifest)
         for volume, name, record in zip(plan.volumes, names, manifest["volumes"], strict=True):
+            if volume.number is None and record.get("label") != volume.label:
+                raise FinalizationError("別冊の名称が生成記録と一致しません")
             pages = _verified_prefix(material.get(volume.number), record["pages"])
             if (volume.number, volume.mode, name, volume.page_count + len(pages)) != (
                 record["volume"], record["mode"], record["file"], record["page_count"],
@@ -212,7 +214,8 @@ def _frontmatter_records(plan, manifest) -> dict:
     entries = manifest["frontmatter"]
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise FinalizationError("巻頭追加の生成記録が不正です")
-    numbers = [volume.number for volume in plan.volumes if volume.mode == "merge"]
+    numbers = [volume.number for volume in plan.volumes
+               if volume.mode == "merge" and volume.number is not None]
     if [entry.get("volume") for entry in entries] != numbers:
         raise FinalizationError("巻頭追加の生成記録と話統合巻が一致しません")
     return {entry["volume"]: entry for entry in entries}

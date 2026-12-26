@@ -2520,16 +2520,18 @@ def test_partial_piccoma_reference_matches_confirmed_volumes_and_bounds_the_last
         assert plan.volumes[-1].rows[-1].source.id == expected_last
 
 
-def test_unnumbered_supplement_is_shown_and_cannot_leak_into_the_last_main_volume(library):
+@pytest.mark.parametrize("fault", [None, "missing", "reordered", "unavailable", "duplicate", "partial_exclusion", "manual_overlap"])
+def test_named_supplement_is_a_separate_complete_volume(library, fault):
     catalog, watchlist, root, work, _, add = library
     title = "がっこうぐらし！"
     product = "15876"
-    for index in range(1, 14):
+    for index in range(1, 16):
         add(index)
     inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
     episodes = tuple(
-        ReferenceEpisode(f"{product}:{index}", f"合成第{index}話", index, True, True, f"episode-{index}")
-        for index in range(1, 14)
+        ReferenceEpisode(f"{product}:{index}", f"合成第{index}話", index,
+                         index <= 13, index <= 12 or index == 15, f"episode-{index}")
+        for index in range(1, 16)
     )
     books = tuple(
         ReferenceBook(f"{product}:b{index}", f"第{index}巻", index, f"c{index}")
@@ -2539,22 +2541,129 @@ def test_unnumbered_supplement_is_shown_and_cannot_leak_into_the_last_main_volum
         replace(row, source=replace(row.source, site="piccoma", external_id=episode.external_id))
         for row, episode in zip(inventory.rows, episodes, strict=True)
     )
+    if fault == "missing":
+        rows = (*rows[:13], rows[14])
+    elif fault == "reordered":
+        rows = (*rows[:13], rows[14], rows[13])
+    elif fault == "unavailable":
+        rows = (*rows[:13], replace(rows[13], status="unavailable"), rows[14])
+    elif fault == "duplicate":
+        rows = (*rows[:13], replace(rows[13], source=replace(rows[13].source, external_id=rows[12].source.external_id)), rows[14])
     inventory = replace(
         inventory, work=replace(work, title=title), rows=rows,
         piccoma_urls=(f"https://piccoma.com/web/viewer/{product}/1",),
     )
     reference = make_reference(product, (title, work.author, episodes), (title, books))
     assert reference.to_dict()["ranges"][-1]["label"] == f"{title}～おたより～"
-    draft, issues = match_reference(inventory, MappingDraft(), reference)
-    assert issues and draft.last_episode == rows[11].source.id
-    assert draft.separate_sources == (rows[12].source.id,)
-    assert not build_plan(inventory, replace(draft, last_episode=rows[12].source.id)).ready
+    base = MappingDraft(excluded=(rows[13].source.id,)) if fault == "partial_exclusion" else MappingDraft()
+    draft, issues = match_reference(inventory, base, reference)
+    assert draft.last_episode == (None if fault == "duplicate" else rows[11].source.id)
+    if fault == "manual_overlap":
+        draft = replace(draft, boundaries=(*draft.boundaries, Boundary(rows[12].source.id, 13)))
+    plan = build_plan(inventory, draft)
+    if fault:
+        assert not plan.ready
+        assert bool(draft.supplements) == (fault == "manual_overlap")
+        return
+    assert not issues
+    assert draft.separate_sources == tuple(row.source.id for row in rows[12:])
+    assert draft.supplements[0].source_ids == draft.separate_sources
+    assert plan.ready and len(plan.volumes) == 13
+    assert plan.volumes[11].number == 12 and plan.volumes[11].rows == (rows[11],)
+    assert plan.volumes[-1].number is None and plan.volumes[-1].rows == rows[12:]
+    assert plan.volumes[-1].label == f"{title}～おたより～"
+    from screenshot_crawler.maintenance.volume_builder.matching import clear_automatic
+
+    manual = replace(draft, boundaries=tuple(replace(entry, basis="manual") for entry in draft.boundaries),
+                     last_episode=rows[-1].source.id, last_episode_is_auto=False)
+    cleared = clear_automatic(clear_automatic(manual))
+    assert not cleared.supplements and cleared.separate_sources == draft.separate_sources
+    assert not build_plan(inventory, cleared).ready
+    assert not build_plan(inventory, replace(draft, excluded=(rows[13].source.id,))).ready
+    assert not build_plan(replace(inventory, rows=rows[:-1]), draft).ready
+    assert not build_plan(inventory, replace(draft, supplements=(replace(
+        draft.supplements[0], source_ids=tuple(reversed(draft.separate_sources)),
+    ),))).ready
+    assert not build_plan(inventory, replace(draft, last_episode=rows[13].source.id)).ready
     plan = build_plan(inventory, replace(draft, excluded=draft.separate_sources))
     assert plan.ready and plan.volumes[-1].number == 12
-    assert plan.omissions == (rows[12],)
+    assert plan.omissions == rows[12:]
     directory = root.parent / "management"
     token = save_draft(directory, inventory, draft, None)
     assert load_draft(directory, inventory) == (draft, "", token)
+
+
+def test_supplement_export_gui_frontmatter_and_finalization_keep_a_named_separate_zip(library, monkeypatch):
+    from time import monotonic, sleep
+
+    from screenshot_crawler.maintenance.volume_builder.frontmatter_review import (
+        confirm_reviews,
+        plan_frontmatter,
+        read_reviews,
+    )
+    from screenshot_crawler.maintenance.volume_builder.planner import OutputNaming, Supplement
+
+    catalog, watchlist, root, work, _, add = library
+    sources = [add(number, members=(("page-0001.webp", b"synthetic page"),))[1]
+               for number in (1, 2, 3)]
+    inventory = read_inventory(catalog.path, watchlist, root, work.work_key)
+    supplement = Supplement("合成別冊", tuple(source.id for source in sources[1:]))
+    draft = MappingDraft((Boundary(sources[0].id, 1),), last_episode=sources[0].id,
+                         separate_sources=supplement.source_ids, supplements=(supplement,),
+                         output_naming=OutputNaming(work.title, work.author, 1, source_url="synthetic", source_digest="proof"))
+    plan = build_plan(inventory, draft)
+    assert plan.ready
+    management = root.parent / "management"
+    save_draft(management, inventory, draft, None)
+    reviews = read_reviews(management, plan)
+    assert [row.number for row in reviews] == [1]
+    confirm_reviews(management, plan, reviews, {1: 0})
+    plan = plan_frontmatter(management, plan)
+    args = {"catalog": catalog.path, "watchlist": watchlist, "library": root,
+            "management": management, "root": root.parent / "final"}
+    originals = {row.path: row.path.read_bytes() for row in inventory.rows}
+    result = export.apply_export(plan, **args)
+    manifest = json.loads(result.manifest.read_text(encoding="utf-8"))
+    assert len(manifest["volumes"]) == 2
+    separate = manifest["volumes"][-1]
+    assert separate["volume"] is None and separate["label"] == supplement.label
+    assert "別冊-合成別冊" in separate["file"] and "全01巻" in result.directory.name
+    with ZipFile(result.directory / separate["file"]) as stream:
+        assert stream.namelist() == ["page-0001.webp", "page-0002.webp"]
+        assert all(stream.read(name) == b"synthetic page" for name in stream.namelist())
+    assert export.apply_export(plan, **args).status == "already_generated"
+    completion = WorkCompletion(work.work_key, catalog.path, watchlist, root, management,
+                                root.parent / "crawl-status")
+    paths = RecrawlPaths(catalog.path, watchlist, root, root.parent / "backup", completion.status, management)
+    finalized = preview_finalization(completion, paths, mapping=draft)
+    assert finalized.ready, finalized.blockers
+    original_manifest = result.manifest.read_bytes()
+    manifest["volumes"][-1]["label"] = "別の冊子"
+    result.manifest.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    assert any("別冊" in issue for issue in preview_finalization(completion, paths, mapping=draft).blockers)
+    result.manifest.write_bytes(original_manifest)
+    assert originals == {path: path.read_bytes() for path in originals}
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from screenshot_crawler.gui.work_finalization import WorkFinalizationDialog
+
+    app = QApplication.instance() or QApplication([])
+    dialog = WorkFinalizationDialog(work.work_key, catalog_path=catalog.path, watchlist_path=watchlist,
+                                   library_root=root, management_root=management)
+    deadline = monotonic() + 20
+    while dialog.busy and monotonic() < deadline:
+        app.processEvents()
+        sleep(.01)
+    assert not dialog.busy
+    assert dialog.plan.ready and "別冊 合成別冊　統合" in dialog.preview.toPlainText()
+    assert "第None巻" not in dialog.preview.toPlainText()
+    dialog.reject()
+    receipt = apply_finalization(completion, paths, preview_finalization(completion, paths))
+    assert active_receipt(completion) == receipt
+    assert WatchlistService(watchlist).read_document().is_archived(work.work_key)
 
 
 def test_matching_stops_when_an_episode_overlaps_an_existing_volume(library):

@@ -248,9 +248,16 @@ def test_search_gui_loads_candidates_without_confirming_or_capturing(library, mo
     owner.reject()
 
 
-def test_all_volume_inference_is_number_based_and_preserves_manual_mapping(library):
+@pytest.mark.parametrize("bracketed", [False, True])
+def test_all_volume_inference_is_number_based_and_preserves_manual_mapping(library, bracketed):
     plan, root, _, _, _ = multi_volume(library)
     ref = reference(product(3), product(22, actual=2), product(1), product(2), product(9, actual=1, special=True))
+    if bracketed:
+        # Release order is not a volume number; volume 11 must never become volume 1.
+        ref = replace(ref, title="【架空作品】", products=tuple(
+            replace(item, title=item.title.replace("Same Title", "【架空作品】"))
+            for item in (product(11), product(12), *ref.products)
+        ))
     proposals = mapping.propose_mappings(plan, None, ref)
     assert [(row.number, row.status) for row in proposals] == [(1, "suggested"), (2, "ambiguous"), (3, "suggested")]
     assert proposals[0].product_id == product(1).external_id and proposals[1].product_id is None

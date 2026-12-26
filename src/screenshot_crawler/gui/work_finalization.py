@@ -1437,6 +1437,8 @@ class WorkFinalizationDialog(QDialog):
                      if entry.source_id == source_id), row.kind if row else None)
         episode = row is not None and row.status == "ready" and kind == "episode"
         self.start_button.setEnabled(episode)
+        if row and any(source_id in entry.source_ids for entry in self.draft.supplements):
+            self.start_button.setEnabled(False)
         self.end_button.setEnabled(episode)
         self.remove_button.setEnabled(row is not None and any(
             entry.source_id == source_id for entry in self.draft.boundaries
@@ -1519,6 +1521,7 @@ class WorkFinalizationDialog(QDialog):
             return
         self.plan = build_plan(self.inventory, self.draft)
         starts = {entry.source_id: entry for entry in self.draft.boundaries}
+        supplements = {entry.source_ids[0]: entry for entry in self.draft.supplements}
         self.table.setRowCount(len(self.inventory.rows))
         for index, row in enumerate(self.inventory.rows):
             identifier = row.source.id
@@ -1531,6 +1534,8 @@ class WorkFinalizationDialog(QDialog):
                 marks.append("最終収録話")
             if identifier in self.draft.separate_sources:
                 marks.append("別冊")
+            if identifier in supplements:
+                marks.append(f"{supplements[identifier].label} 開始")
             if identifier in self.draft.excluded:
                 marks.append("除外")
             override = next((item for item in self.draft.classifications
@@ -1549,7 +1554,7 @@ class WorkFinalizationDialog(QDialog):
                     cell.setToolTip(str(value))
                 self.table.setItem(index, column, cell)
         preview = [
-            f"第{volume.number}巻　{'コピー' if volume.mode == 'copy' else '統合'}　"
+            f"{volume.display_label}　{'コピー' if volume.mode == 'copy' else '統合'}　"
             f"{row_label(volume.rows[0])} ～ {row_label(volume.rows[-1])}　"
             f"{len(volume.rows)} ZIP / {volume.page_count} ページ"
             for volume in self.plan.volumes
@@ -1865,7 +1870,10 @@ class WorkFinalizationDialog(QDialog):
         except (ValueError, OSError) as exc:
             self.status.setText(str(exc))
             return
-        text = f"{destination}\n\n{len(plan.volumes)}巻を検証して公開します。"
+        supplements = sum(volume.number is None for volume in plan.volumes)
+        text = f"{destination}\n\n{len(plan.volumes)}冊を検証して公開します。"
+        if supplements:
+            text += f"（本編{len(plan.volumes) - supplements}巻・別冊{supplements}冊）"
         if plan.frontmatter is not None:
             for row in plan.frontmatter:
                 text += f"\n第{row.number}巻　巻頭追加 {row.confirmed} 枚"

@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 from screenshot_crawler.catalog.job_lock import CatalogJobLock
 
 from .inventory import FinalizationError, InputInventory, checked_path, digest, file_state
-from .planner import Boundary, Classification, MappingDraft, OutputNaming, valid_volume
+from .planner import Boundary, Classification, MappingDraft, OutputNaming, Supplement, valid_volume
 from .reference_sources import SITE_LABELS
 
 
@@ -87,14 +87,20 @@ def parse_draft(raw: dict) -> MappingDraft:
         raw.get("reference_evidence"),
         tuple(raw.get("separate_sources", ())),
         OutputNaming(**raw["output_naming"]) if raw.get("output_naming") is not None else None,
+        tuple(Supplement(record["label"], tuple(record["source_ids"]))
+              for record in raw.get("supplements", ())),
     )
     ids = [entry.source_id for entry in (*draft.boundaries, *draft.classifications)]
     ids.extend(draft.excluded)
     ids.extend(draft.separate_sources)
+    ids.extend(source_id for entry in draft.supplements for source_id in entry.source_ids)
     if draft.last_episode is not None:
         ids.append(draft.last_episode)
     if any(type(value) is not int or value <= 0 for value in ids):
         raise ValueError("invalid Source ID")
+    if any(not isinstance(entry.label, str) or not entry.label.strip() or not entry.source_ids
+           or len(set(entry.source_ids)) != len(entry.source_ids) for entry in draft.supplements):
+        raise ValueError("invalid supplement")
     if any(not valid_volume(entry.volume) or entry.basis != "manual" and entry.basis not in SITE_LABELS
            for entry in draft.boundaries):
         raise ValueError("invalid boundary")

@@ -279,8 +279,8 @@ Liveは公開一覧の再取得だけで、viewer・購入・権利操作は行�
 [1冊目](https://comic-days.com/episode/3269754496607127115)、
 [1話](https://shonenjumpplus.com/episode/13932016480028799982)の見出しを確認した。
 副題中の数式、固有名の年、末尾の丸数字を複合話と誤認する問題は比較中に修正し、人工例で検証した。
-姫様の実ローカル287入力は19境界・未解決0・plan readyを維持した。がっこうぐらし！は本編12境界、
-別冊入力の12件を従来どおりblockした。ゴーストフィクサーズ、Ｓ・Ａ、2.5次元の誘惑は現在Archivedのため、
+姫様の実ローカル287入力は19境界・未解決0・plan readyを維持した。がっこうぐらし！の本編12境界と
+別冊12入力は、下記の名前付き別冊統合で別々に扱う。ゴーストフィクサーズ、Ｓ・Ａ、2.5次元の誘惑は現在Archivedのため、
 実Inventoryによる再照合を行わず、Archived guardを維持した。公開参照やCatalog、Watchlist、
 ZIP、保存済み巻設定は変更していない。新規CLI/設定はなく、GUI再起動後の再照合で利用する。
 `matching.py`、既存`test_volume_builder.py`と新規`test_volume_chapter_labels.py`を変更し、
@@ -312,6 +312,32 @@ Full suite・Research/Probe・実サイトでのLiveは未実行（巻照合pars
 影響する生成・GUI・公開一覧Integrationと保存済み実入力を確認済み）。
 
 手動確認から既定の `output/Books-finalized/<ジャンル>/<作品>/` に公開する。
+名前と閉じた区間を公開参照で確認できる別冊は、同じサイト・作品の全話IDが一意な
+取得済み話ZIPへ連続して対応する場合、独立した1冊として統合する。
+`MappingDraft.supplements` の `Supplement(label, source_ids)` に全入力を保存し、
+`separate_sources` の印と照合して生成時にも範囲・状態・順序・重複・部分除外を検証する。
+参照変更で自動別冊設定を解除しても、旧入力の分離guardは再照合まで保持し、手動本編へ混入させない。
+本編は番号付きのまま、別冊は `PlannedVolume(number=None, label=...)` として表示する。
+本編の末尾指定と別冊の閉じた区間を分離し、別冊途中の末尾指定や本編の開始指定との重複は停止する。
+別冊の全入力を明示除外すると本編だけを生成できる。未確認区間・別サイトの話番号からは推定しない。
+出力は `別冊-<名称>` を含むZIPとし、manifestに `volume=null`、`label` と全ページ証拠を残す。
+終了確定でも別冊名・入力・ページ対応を検証する。通常巻数付きフォルダー名の一致検証と
+巻頭補完・BOOK☆WALKER巻対応は番号付き本編だけを対象とし、別冊に続巻番号や素材を自動割当しない。
+別冊なしの旧設定はそのまま読み込み、空のsupplementsは生成digestから省く。新CLI・設定はない。
+GUI再起動後に保存済み参照で「開始話を照合」を再実行し、プレビュー確認・巻設定保存後に生成する。
+2026-12-27、がっこうぐらし！の保存参照と実ローカル168入力を読み取り検証した。
+従来の13 blockerは0となり、本編12巻（156入力）と別冊『おたより』（12入力・197ページ）の
+13冊が生成可能な計画になった。本編12巻は17入力・242ページで、別冊を含まない。
+巻設定・Catalog・Watchlist・元ZIP・既存完成品は変更せず、実サイト再取得やviewer操作は行っていない。
+関連Unit/Qt/人工ZIPと公開一覧Chromium Integrationの9ファイルは478 passed、skip 0。
+最終の参照解除guardを含む巻参照・完成品ライフサイクルの5ファイルは163 passed、skip 0。
+別冊を含む生成・再実行・GUI・終了確定の適用まで通す最終1ケースもpass。
+変更PythonのRuffとdiff checkはpass。全体Ruffは変更外Manga Parkの既存DTZ001が2件。
+フル13,767件は試行したが、この終了処理内の限定変更には上記の関連範囲で十分と判断し、
+不要に広げた全体回帰を途中停止した。フル完走・Research/Probe・実サイトLiveの成功とは扱わない。
+変更ファイルは `maintenance/volume_builder/{matching,planner,storage,export,packaging,frontmatter_review}.py`、
+`maintenance/work_finalize.py`、`gui/work_finalization.py`、`tests/unit/test_volume_builder.py`。
+SPEC・ARCHITECTURE・DECISIONS・GUI_READMEと本note・09_piccoma.mdを同期した。
 設定は画面で出力ルートを変更できる。巻ZIPは全バイトを保持し、話ZIPは
 ページ順・画像のハッシュとCRCを検証して統合する。既存品の再生成は
 所有確認と明示承認後に旧フォルダを退避する。生成記録と復旧journalは
@@ -524,6 +550,11 @@ Workの著者・種類不明、同名候補の書誌欠落、版違い・競合�
 検索と既存終了処理・巻頭補完のUnit/Qt/Chromium 7ファイルは402 passed、skip 0。
 変更PythonのRuffとdiff checkはPASS。全体Ruffの未変更Mangapark関連DTZ001 2件と検証範囲は同site noteに記録した。
 公開一覧取得後、明示巻番号が一意に一致すれば候補を設定する。複数候補・欠番は未確定で残す。
+BookWalkerのtitle helperは既知の明示キャンペーンラベルだけを除去し、作品名の `【...】` を保持する。
+数字列を途中で分けないため、`【作品名】 1` は1巻、11巻は11巻として候補にする。
+旧処理では括弧内の作品名を消し、残った11を1巻と誤読していた（2026-12-27修正）。
+確定済みの手動対応は再推定で変更しない。保存済みの誤対応は全巻表で選び直して確定する。
+CLI・設定・保存形式は変更しない。今回の公開一覧Live読取は通信確認に失敗して未検証。
 BookWalker一覧は現行の`section.t-c-list-main`と旧tile形式に対応する。
 新形式の件数・並べ替えと明示巻番号はsite側で検証し、見出しの既知カテゴリ・
 公開カードで確認できたレーベルを除いた作品名をWorkとの差分表示に使う。

@@ -38,6 +38,12 @@ class OutputNaming:
 
 
 @dataclass(frozen=True, slots=True)
+class Supplement:
+    label: str
+    source_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class MappingDraft:
     boundaries: tuple[Boundary, ...] = ()
     classifications: tuple[Classification, ...] = ()
@@ -48,13 +54,19 @@ class MappingDraft:
     reference_evidence: str | None = None
     separate_sources: tuple[int, ...] = ()
     output_naming: OutputNaming | None = None
+    supplements: tuple[Supplement, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class PlannedVolume:
-    number: int
+    number: int | None
     mode: str
     rows: tuple[InputArchive, ...]
+    label: str | None = None
+
+    @property
+    def display_label(self) -> str:
+        return f"別冊 {self.label}" if self.number is None else f"第{self.number}巻"
 
     @property
     def page_count(self) -> int:
@@ -102,6 +114,34 @@ def build_plan(inventory: InputInventory, draft: MappingDraft) -> VolumePlan:
     previous_volume = 0
     current: int | None = None
     merged = False
+    supplement_volumes = []
+    claimed = set()
+    positions = {source_id: index for index, source_id in enumerate(scope)}
+    for supplement in draft.supplements:
+        ids = supplement.source_ids
+        if (not isinstance(supplement.label, str) or not supplement.label.strip() or not ids
+                or len(set(ids)) != len(ids) or claimed.intersection(ids)
+                or not set(ids) <= separate & scope.keys()):
+            blockers.append("別冊の名称または収録範囲を確認できません。開始話を再照合してください")
+            continue
+        claimed.update(ids)
+        at = [positions[source_id] for source_id in ids]
+        if (at != list(range(at[0], at[0] + len(at))) or set(ids).intersection(starts)
+                or set(ids).intersection(excluded) and not set(ids) <= excluded):
+            blockers.append(f"別冊 {supplement.label}: 区間の順序・巻開始との重複・一部除外を確認してください")
+            continue
+        if set(ids) <= excluded:
+            continue
+        rows = tuple(scope[source_id] for source_id in ids)
+        if any(row.status != "ready" or (
+            classes[row.source.id].kind if row.source.id in classes else row.kind
+        ) != "episode" for row in rows):
+            blockers.append(f"別冊 {supplement.label}: 収録する取得済み話ZIPがそろっていません")
+            continue
+        if draft.last_episode in ids and draft.last_episode != ids[-1]:
+            blockers.append(f"別冊 {supplement.label}: 最終収録話が別冊区間の途中です")
+            continue
+        supplement_volumes.append(PlannedVolume(None, "merge", rows, supplement.label))
 
     def start_volume(number: int, mode: str, row: InputArchive) -> None:
         nonlocal previous_volume
@@ -132,7 +172,8 @@ def build_plan(inventory: InputInventory, draft: MappingDraft) -> VolumePlan:
             omissions.append(row)
             continue
         if source_id in separate:
-            blockers.append(f"{label}: 参照一覧の別冊に属します。本編の出力範囲から除外してください")
+            if source_id not in claimed:
+                blockers.append(f"{label}: 別冊区間を確定できません。再照合または明示除外してください")
             current = None
             continue
         if row.status != "ready":
@@ -173,13 +214,16 @@ def build_plan(inventory: InputInventory, draft: MappingDraft) -> VolumePlan:
     if closing and not any(
         mode == "merge" and any(row.source.id == closing.source.id for row in rows)
         for mode, rows in groups.values()
-    ):
+    ) and not any(closing.source.id in entry.source_ids for entry in draft.supplements):
         blockers.append("最終収録話は統合対象の取得済み話ZIPを選んでください")
     manually_resolved = {boundary.volume for boundary in draft.boundaries if boundary.basis == "manual"}
     blockers.extend(f"第{number}巻: 照合できない巻開始話を手動で確認してください"
                     for number in draft.unresolved_volumes if number not in manually_resolved)
     return VolumePlan(
         inventory, draft,
-        tuple(PlannedVolume(number, mode, tuple(rows)) for number, (mode, rows) in groups.items()),
+        tuple(sorted(
+            [PlannedVolume(number, mode, tuple(rows)) for number, (mode, rows) in groups.items()]
+            + supplement_volumes, key=lambda volume: positions[volume.rows[0].source.id],
+        )),
         tuple(omissions), tuple(blockers),
     )

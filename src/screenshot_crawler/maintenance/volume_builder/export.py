@@ -86,13 +86,15 @@ def output_names(plan: VolumePlan, root: Path) -> tuple[Path, tuple[str, ...]]:
     metadata = {"title": work.title, "genre": work.genre, "author": work.author}
     _, title, genre, _, _ = archive_stem(metadata)
     highest = max(
-        [volume.number for volume in plan.volumes]
+        [volume.number for volume in plan.volumes if volume.number is not None]
         + [row.volume or 0 for row in plan.inventory.rows],
         default=0,
     )
     width = 3 if highest >= 100 else 2
     names = tuple(
-        archive_stem({**metadata, "order": f"第{volume.number:0{width}d}巻"})[0] + ".zip"
+        archive_stem({**metadata, "order": (
+            f"別冊-{volume.label}" if volume.number is None else f"第{volume.number:0{width}d}巻"
+        )})[0] + ".zip"
         for volume in plan.volumes
     )
     if not all(_safe_name(part) for part in (genre, title, *names)):
@@ -105,7 +107,7 @@ def output_names(plan: VolumePlan, root: Path) -> tuple[Path, tuple[str, ...]]:
         if (not valid_volume(naming.volume_count)
                 or type(naming.completed) is not bool or not naming.title.strip() or not naming.author.strip()):
             raise FinalizationError("作品フォルダー名の書誌を確認してください")
-        if [volume.number for volume in plan.volumes] != list(range(1, naming.volume_count + 1)):
+        if [volume.number for volume in plan.volumes if volume.number is not None] != list(range(1, naming.volume_count + 1)):
             raise FinalizationError("BOOK☆WALKERの全巻数と生成対象の巻が一致しません")
         folder = (f"{safe_component(naming.title, fallback='作品名不明')}_"
                   f"{safe_component(naming.author, fallback='著者不明')}_"
@@ -361,6 +363,8 @@ def _publish(
         mapping.pop("separate_sources")
     if plan.draft.output_naming is None:
         mapping.pop("output_naming")  # Keep legacy generation digests stable.
+    if not plan.draft.supplements:
+        mapping.pop("supplements")
     materials = frontmatter_evidence(plan)
     plan_record = {**binding, "input_revision": plan.inventory.revision, "mapping": mapping,
                    "layout_revision": plan.inventory.layout_revision}
@@ -424,7 +428,7 @@ def _publish(
         volumes = []
         for volume, name in zip(plan.volumes, names, strict=True):
             check()
-            progress(f"第{volume.number}巻を生成・検証中…")
+            progress(f"{volume.display_label}を生成・検証中…")
             frontmatter = selected.get(volume.number)
             if frontmatter is None:
                 volumes.append(write_verified_volume(volume, stage / name, check))

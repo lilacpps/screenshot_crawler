@@ -300,7 +300,7 @@ def plan_frontmatter(root: Path, plan: VolumePlan, *, check=_noop) -> VolumePlan
     selections = []
     problems = []
     for volume in plan.volumes:
-        if volume.mode == "copy":
+        if volume.mode == "copy" or volume.number is None:
             continue
         row = current.get(volume.number)
         if row is None or row.confirmed is None:

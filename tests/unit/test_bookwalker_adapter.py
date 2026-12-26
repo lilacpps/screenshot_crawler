@@ -969,9 +969,10 @@ def test_bookwalker_read_link_candidate_excludes_cover_and_check_links() -> None
     )
 
 
-def test_bookwalker_title_removes_campaign_tag_and_formats_volume() -> None:
-    assert clean_bookwalker_title("作品名4【電子特別版】") == "作品名4"
-    assert split_bookwalker_title("作品名4【電子特別版】") == ("作品名", "第04巻")
+@pytest.mark.parametrize("tag", ["電子特別版", "期間限定", "期間限定無料", "購入特典", "特典"])
+def test_bookwalker_title_removes_campaign_tag_and_formats_volume(tag) -> None:
+    assert clean_bookwalker_title(f"作品名4【{tag}】") == "作品名4"
+    assert split_bookwalker_title(f"作品名4【{tag}】") == ("作品名", "第04巻")
 
 
 def test_bookwalker_title_uses_three_digits_for_large_series() -> None:
@@ -981,3 +982,11 @@ def test_bookwalker_title_uses_three_digits_for_large_series() -> None:
 
 def test_bookwalker_title_without_volume_is_preserved() -> None:
     assert split_bookwalker_title("作品名【期間限定】") == ("作品名", None)
+
+
+@pytest.mark.parametrize("number", [1, 2, 10, 11, 12, 16, 101])
+def test_bookwalker_bracketed_title_keeps_the_complete_volume_number(number) -> None:
+    title = f"【架空作品】 {number}【電子特別版】"
+    assert clean_bookwalker_title(title) == f"【架空作品】 {number}"
+    assert split_bookwalker_title(title) == ("【架空作品】", f"第{number:02d}巻")
+    assert split_bookwalker_title(str(number)) == (str(number), None)
