@@ -90,6 +90,7 @@ async def _run_premium(
     omit_target_from_natural_series: bool = False,
     initial_series_conflict: bool = False,
     postcheckout_refresh_failure: str | None = None,
+    viewer_lead_in: str | None = None,
 ) -> dict[str, object]:
     state: dict[str, object] = {
         "dispatches": [],
@@ -156,7 +157,13 @@ async def _run_premium(
         )
     else:
         raise ValueError(f"unsupported confirm fixture shape: {confirm_shape}")
-    body = fixture._fixture_html(initial_value=5).replace(
+    viewer_options = {"initial_value": 5}
+    if viewer_lead_in is not None:
+        viewer_options = {
+            "initial_value": 9,
+            "page_roles": ["top-pr", "top-empty", "body", "body", "body", "ci", "pr", "good", "last"],
+        }
+    body = fixture._fixture_html(**viewer_options).replace(
         '<div class="ep-main-content mode-viewer"></div>',
         '''<div class="ep-main-content mode-charge"><div class="ep-charge"><div class="ep-charge-act">
           <button type="button" class="ep-charge-act-btn" data-e2e="ifRead">\u3059\u3050\u7121\u6599\u3067\u8aad\u3080\u0031\u679a</button>
@@ -222,6 +229,16 @@ async def _run_premium(
     ).replace(
         "__CHECKOUT_PAYLOAD__",
         json.dumps(checkout_payload, ensure_ascii=True, separators=(",", ":")),
+    )
+
+    if viewer_lead_in == "missing-root-flag":
+        body = body.replace(" mode-has-top-emptypage", "")
+    if viewer_lead_in == "stalled-seek":
+        body = body.replace("const update = () => {", "const update = () => { seek.value = seek.max;")
+    body = body.replace(
+        "</body>",
+        "<script>window.__entrySeekValues=[];document.querySelector('.-cv-input-seek')"
+        ".addEventListener('change',e=>window.__entrySeekValues.push(e.target.value));</script></body>",
     )
 
     async with async_playwright() as playwright:
@@ -514,6 +531,7 @@ async def _run_premium(
             )
             state["capture_files"] = list(config.output_dir.glob("*.png"))
             state["manifest_exists"] = (config.output_dir / "manifest.json").exists()
+            state["seek_values"] = await page.evaluate("() => window.__entrySeekValues")
             return state
         finally:
             release.set()
@@ -527,11 +545,13 @@ async def _run_premium(
     [(False, None), (True, None), (False, "application/json")],
     ids=["normal-default-fetch", "grant-only-default-fetch", "json-header-regression"],
 )
+@pytest.mark.parametrize("viewer_lead_in", [None, "top-empty"], ids=["body-visible", "top-pr-blank"])
 async def test_premium_ticket_runner_entry_persists_and_finishes(
-    tmp_path: Path, entry_only: bool, checkout_content_type: str | None
+    tmp_path: Path, entry_only: bool, checkout_content_type: str | None, viewer_lead_in: str | None,
 ) -> None:
     state = await _run_premium(
-        tmp_path, entry_only=entry_only, checkout_content_type=checkout_content_type
+        tmp_path, entry_only=entry_only, checkout_content_type=checkout_content_type,
+        viewer_lead_in=viewer_lead_in,
     )
     result = state["result"]
     assert result is not None
@@ -569,8 +589,26 @@ async def test_premium_ticket_runner_entry_persists_and_finishes(
     assert result.stop_state.value == "end"
     assert len(result.pages) == (0 if entry_only else 3)
     assert state["manifest_exists"] is (not entry_only)
+    if viewer_lead_in:
+        assert state["seek_values"][0] == "7"
     if entry_only:
         assert state["capture_files"] == []
+
+
+@pytest.mark.parametrize("viewer_lead_in", ["missing-root-flag", "stalled-seek"])
+async def test_premium_lead_in_does_not_accept_unknown_layout_or_unconfirmed_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, viewer_lead_in: str,
+) -> None:
+    monkeypatch.setattr(fixture.championcross_adapter, "VIEWER_TIMEOUT_MS", 800)
+    state = await _run_premium(
+        tmp_path, entry_only=True, viewer_lead_in=viewer_lead_in,
+        expected_error=AccessConsumptionUnconfirmedError,
+    )
+    assert state["consumed"] is True
+    assert state["attempts"] == ["attempting", "confirmed"]
+    assert len(state["dispatches"]) == len(state["grants"]) == 1
+    assert state["capture_files"] == [] and state["manifest_exists"] is False
+    assert len(state["seek_values"]) == (1 if viewer_lead_in == "stalled-seek" else 0)
 
 
 async def test_premium_missing_fresh_auth_does_not_reuse_precheckout_state(

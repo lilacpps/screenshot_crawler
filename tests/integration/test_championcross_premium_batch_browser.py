@@ -41,7 +41,9 @@ BASE = "https://championcross.jp"
 CHECKOUT_BODY = '{"articleIds":["9be2fa7797f29"],"amount":0,"ticketCount":1}'
 
 
-async def _execute_premium_batch_case(tmp_path: Path, *, mode: str, transition_viewer: bool):
+async def _execute_premium_batch_case(
+    tmp_path: Path, *, mode: str, transition_viewer: bool, viewer_top_empty: bool = False,
+):
     attempts = []
     catalog, executor, _work_plan, sources = viewer_fixture._make_batch(
         tmp_path,
@@ -91,7 +93,11 @@ async def _execute_premium_batch_case(tmp_path: Path, *, mode: str, transition_v
         "document_token_after": None,
         "modal_open": False,
     }
-    body = viewer_fixture._fixture_html(initial_value=5).replace(
+    body = viewer_fixture._fixture_html(
+        initial_value=9 if viewer_top_empty else 5,
+        page_roles=["top-pr", "top-empty", "body", "body", "body", "ci", "pr", "good", "last"]
+        if viewer_top_empty else None,
+    ).replace(
         '<div class="ep-main-content mode-viewer"></div>',
         '''<div class="ep-main-content mode-charge"><div class="ep-charge"><div class="ep-charge-act">
           <button type="button" class="ep-charge-act-btn" data-e2e="ifRead">&#x3059;&#x3050;&#x7121;&#x6599;&#x3067;&#x8AAD;&#x3080;1&#x679A;</button>
@@ -394,13 +400,15 @@ class RecordingRunner:
 
 
 @pytest.mark.parametrize(
-    ("mode", "transition_viewer"),
+    ("mode", "transition_viewer", "viewer_top_empty"),
     [
-        ("normal", True),
-        ("grant-only", True),
-        ("viewer-failure", False),
-        ("preowned-normal", True),
-        ("preowned-grant-only", True),
+        ("normal", True, False),
+        ("grant-only", True, False),
+        ("viewer-failure", False, False),
+        ("preowned-normal", True, False),
+        ("preowned-grant-only", True, False),
+        ("normal", True, True),
+        ("grant-only", True, True),
     ],
     ids=(
         "normal-zip",
@@ -408,10 +416,12 @@ class RecordingRunner:
         "post-debit-viewer-failure",
         "preowned-direct-zero-checkout",
         "preowned-grant-only-skip",
+        "top-pr-blank-normal-zip",
+        "top-pr-blank-grant-only-artifact-zero",
     ),
 )
 async def test_premium_batch_persists_ticket_without_work_state(
-    tmp_path: Path, mode: str, transition_viewer: bool
+    tmp_path: Path, mode: str, transition_viewer: bool, viewer_top_empty: bool,
 ) -> None:
     RecordingRunner.results = []
     RecordingRunner.calls = 0
@@ -419,4 +429,5 @@ async def test_premium_batch_persists_ticket_without_work_state(
         tmp_path,
         mode=mode,
         transition_viewer=transition_viewer,
+        viewer_top_empty=viewer_top_empty,
     )

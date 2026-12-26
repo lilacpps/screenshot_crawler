@@ -492,6 +492,7 @@ async def _install_work_ticket_fixture(
     checkout_may_have_granted=False,
     post_remaining_seconds=250_000,
     viewer_body_delay_ms=0,
+    viewer_top_empty=False,
     series_hash=WORK_ID,
     initial_granted=False,
     series_episode_number=None,
@@ -559,7 +560,10 @@ async def _install_work_ticket_fixture(
         "</style>",
     )
     viewer_body = _fixture_html(
-        initial_value=7, body_render_delay_ms=viewer_body_delay_ms
+        initial_value=9 if viewer_top_empty else 7,
+        page_roles=["top-pr", "top-empty", "body", "body", "body", "ci", "pr", "good", "last"]
+        if viewer_top_empty else None,
+        body_render_delay_ms=viewer_body_delay_ms,
     )
     viewer_body = viewer_body.replace(
         "</body>",
@@ -932,9 +936,10 @@ async def _run_ticket_runner(
      (False, 0.0, "application/json")],
     ids=["capture", "grant-only", "delayed-dispatch", "json-header-regression"],
 )
+@pytest.mark.parametrize("viewer_top_empty", [False, True], ids=["body-visible", "top-pr-blank"])
 async def test_work_ticket_exact_checkout_persists_and_reaches_bound_target(
     browser_context, browser_page, monkeypatch, tmp_path, entry_only, checkout_dispatch_delay,
-    checkout_content_type,
+    checkout_content_type, viewer_top_empty,
 ):
     await browser_page.set_viewport_size({"width": 800, "height": 600})
     state, document_urls = await _install_work_ticket_fixture(
@@ -942,6 +947,7 @@ async def test_work_ticket_exact_checkout_persists_and_reaches_bound_target(
         reload_after_checkout=True,
         checkout_dispatch_delay=checkout_dispatch_delay,
         checkout_content_type=checkout_content_type,
+        viewer_top_empty=viewer_top_empty,
     )
     result, _adapter, attempts, grants, output_dir = await _run_ticket_runner(
         browser_page, tmp_path, entry_only=entry_only

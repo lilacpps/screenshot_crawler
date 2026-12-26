@@ -132,6 +132,13 @@ refresh below for exact native update and clear rules.
   non-body spread by one normal seek step. Body slots then start at physical
   index 2. A missing flag or blank, a blank elsewhere, or a canvas in the
   lead-in fails closed.
+- After Work/Premium Ticket entry, normal capture and grant-only also advance
+  this exact stable PR/blank lead-in once before requiring visible body. The
+  current native grant and unchanged target/layout are checked before seeking;
+  the first body spread and visible Canvas must be observed afterward. This
+  preparation shares the original 15-second Viewer deadline, performs no
+  capture, and does not dismiss unknown dialogs or retry a seek. Normal capture
+  then follows its existing rewind and full-body coverage path.
 - Inactive future body wrappers may have no canvas yet. A current body wrapper
   is capturable only after it has `mode-loaded mode-rendered` and exactly one
   positive-size canvas. The adapter rewinds through the public range control,

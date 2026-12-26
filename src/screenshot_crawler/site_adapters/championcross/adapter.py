@@ -1423,9 +1423,7 @@ class ChampioncrossAdapter(SiteAdapter):
             raise AccessConsumptionUnconfirmedError(
                 "Championcross Premium was confirmed but the target Viewer did not become ready"
             ) from exc
-        if not await _wait_for_visible_reader_body_until(
-            page, self._target_url or "", deadline=deadline
-        ):
+        if not await self._wait_for_ticket_reader_body_until(page, deadline=deadline):
             raise AccessConsumptionUnconfirmedError(
                 "Championcross Premium was confirmed but no readable target body appeared"
             )
@@ -1435,6 +1433,55 @@ class ChampioncrossAdapter(SiteAdapter):
                 "Championcross Premium receipt is preserved, but current native observer is missing"
             )
         await self._require_current_access(page, deadline=deadline)
+
+    async def _wait_for_ticket_reader_body_until(self, page: Page, *, deadline: float) -> bool:
+        """Advance the witnessed PR/blank lead-in once, within the entry deadline."""
+        loop = asyncio.get_running_loop()
+        try:
+            async with asyncio.timeout_at(deadline):
+                self._require_target(page)
+                self._raise_if_guard_failed()
+                if await has_visible_reader_body(
+                    page, self._target_url or "", BODY_CANVAS_SELECTOR,
+                    gate_selector=".ep-charge-act-btn",
+                ):
+                    return loop.time() < deadline
+                first = await self._wait_stable_snapshot(page)
+                roles = tuple(first.slots[index].role for index in first.active_indices)
+                if (
+                    first.presentation == "spread"
+                    and first.seek_value == first.seek_max
+                    and first.current == 1
+                    and first.active_indices == (0, 1)
+                    and roles == ("top-pr", "top-empty")
+                    and not first.active_body_slots
+                    and first.body_slots[0] == first.seek_step == 2
+                ):
+                    # Receipt/current native access must remain valid before a
+                    # public reader operation. Do not arm or persist any capture.
+                    await self._require_current_access(page, deadline=deadline)
+                    self._require_target(page)
+                    self._raise_if_guard_failed()
+                    fresh = _parse_snapshot(await self._read_raw_snapshot(page))
+                    if not self._same_observation(first, fresh):
+                        raise UnknownPageStateError("Championcross ticket lead-in changed before advance")
+                    next_value = first.seek_max - first.seek_step
+                    await self._set_seek_value(page, next_value)
+                    expected_slots = first.body_slots[:first.seek_step]
+                    await self._wait_for_snapshot(
+                        page,
+                        lambda current: current.layout_signature == first.layout_signature
+                        and current.seek_value == next_value
+                        and current.active_indices == expected_slots
+                        and current.active_body_slots == expected_slots,
+                        reason="Championcross ticket lead-in did not advance to its first body spread",
+                    )
+                    print("Championcross ticket Viewer: advanced past top PR/blank spread", flush=True)
+                return await _wait_for_visible_reader_body_until(
+                    page, self._target_url or "", deadline=deadline
+                )
+        except TimeoutError:
+            return False
 
     async def _read_premium_identity(self, page: Page) -> None:
         self._require_target(page)
@@ -1913,9 +1960,7 @@ class ChampioncrossAdapter(SiteAdapter):
             raise UnknownPageStateError(
                 "Championcross existing Work grant did not expose the exact Viewer"
             ) from exc
-        if not await _wait_for_visible_reader_body_until(
-            page, self._target_url or "", deadline=deadline
-        ):
+        if not await self._wait_for_ticket_reader_body_until(page, deadline=deadline):
             if self._work_ticket_action_attempted:
                 raise AccessConsumptionUnconfirmedError(
                     "Championcross Work Ticket was confirmed but no readable target body appeared"

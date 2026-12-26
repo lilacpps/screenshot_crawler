@@ -1,5 +1,43 @@
 # Championcross
 
+## Ticket Viewerの先頭広告・空白見開き（2026-12-27）
+
+Work/Premium Ticketの通常取得・grant-onlyは、解放確認後のViewerが既知の
+「先頭PR＋空白」見開きなら、公開seekを1回だけ進めて最初の本文見開きを表示する。
+既存snapshot parserで方向・slot構造・幾何・seek/counterを検証し、安定した先頭
+`(top-pr, top-empty)`、`mode-has-top-emptypage`、本文開始index 2を要求する。
+操作前に同じ話の現在のnative閲覧権・identity・gateを再検証し、表示状態の変化が
+ないことも確認する。操作後は同一layoutの最初の本文slot群への遷移と画面内の
+本文Canvasを確認する。未知の空白・modalを閉じる推測操作やseek再試行はしない。
+
+shell待機から本文確認まで元の15秒deadlineを共有する。待機時間や消費・再試行規則、
+Core/Batchは変更しない。通常取得はその後に従来どおり先頭へ戻り、本文全slotを取得する。
+grant-onlyではcaptureのarm/保存、Manifest、ZIP、Artifact、Item完了を行わない。
+後続失敗でも確定済み消費・閲覧権を保持する。
+
+今朝のSource 66663（BREAK BACK・8SET②、episode `79c065e603087`）はPremium消費後の
+本文表示確認で停止していた。保存済み閲覧権を使う非消費CDP probeで、seek `31`、
+step `2`の先頭PR＋空白、次のindex 2/3に画面外の描画済み本文Canvasを確認した。
+5秒後と10秒後も先頭見開きで、閉じるdialog/buttonはなかった。Hanayume/Younganimalの
+HOME/GACHA campaign dismissとは異なるViewerのlead-inである。追加チケット操作・
+Catalog更新・本文保存は行っていない。
+
+修正後は同じSourceの保存済み閲覧権を使う別のdirect CDP Pageで、現在のnative権利を
+確認し、先頭で本文不可視→修正helperによるseek `31→29`→本文可視を実確認した。
+checkout dispatchは0、追加消費はfalse。チケット消費直後からの同一run全工程は実サイトで
+再実行していない。実サイトでの新しい消費・通常取得・ZIPの検証成功とは扱わない。
+
+検証: 既存Premium Runner testへ先頭PR＋空白を追加し、修正前に同じ本文不可視エラーを
+再現した。修正後のtargeted 16件、Adapter/Premium/Policy UnitとViewer/Premium/Premium
+Batch browser Integrationの関連6ファイル345件がPASS、skip 0。未知のroot flagと
+反映されないseekを検証する2件も最終assertionで再確認してPASS。Work/Premiumの
+通常取得とgrant-only、1回だけのcheckout、確定grant保持、通常取得の全本文/END/ZIP、
+grant-onlyのArtifactゼロ・pending維持を検証した。変更PythonファイルのRuffと
+`git diff --check`はPASS。全体Ruffは変更外の既存DTZ001 2件
+（`site_adapters/mangapark/discovery.py:170`、`tests/unit/test_mangapark_policy.py:122`）でFAIL。
+site-localのViewer準備のみなのでfull suiteとResearch専用testsは未実行。
+共通Core/Batchの契約・実装を変えていないため、`note/00_core.md`の更新は不要。
+
 ## Viewer current-row volume-store cell (2026-12-26)
 
 The 10:27 normal Batch failed before saving any page for Item 68309 / Source
