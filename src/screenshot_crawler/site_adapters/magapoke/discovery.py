@@ -51,6 +51,7 @@ _ACCESS_CLASSES = {
     "c-episode-item__ico--ticket-free": "quota",
     "c-episode-item__ico--renting": "quota",
     "c-episode-item__ico--point": "paid",
+    "c-episode-item__ico--purchased": "owned",
 }
 
 

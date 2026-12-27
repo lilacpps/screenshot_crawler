@@ -30,6 +30,10 @@ Unless explicitly changed here:
 
 - Discovery incremental traversal remains latest-first so generic known-streak stopping continues to work.
 - Magapoke `order_key` may remain NULL.
+- The exact episode-list `.c-episode-item__ico--purchased` badge is `owned`.
+  Available owned Sources use non-consuming `direct`, like free episodes, with
+  no ticket action or new grant/cooldown timestamp. Read-history markers alone
+  are not ownership. Conflicting access badges remain incomplete Discovery.
 - Batch remains sequential through the shared Batch contract.
 - Existing adapter-owned page-change retry behavior remains unchanged.
 - Ticket consumption is successful only after the requested ticket action disappears and usable viewer content is observed.

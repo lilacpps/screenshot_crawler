@@ -1048,6 +1048,7 @@ existing Screenshot Crawler
 - incrementalはlatest側から走査し、defaultではknown source 5件連続で停止する。site固有のaccess遷移上それが安全でない場合はstable boundary overrideを許容する
 - BookWalkerはWatchlist登録series listだけを探索し、paid/unknownを再確認してrun開始前からquota/ownedだった既知sourceをstable boundaryとする
 - access stateは `owned / free / quota / paid / unknown`
+- Magapokeの購入済みは対象話一覧の明示的な `c-episode-item__ico--purchased` を根拠に `owned` とし、Policyは非消費の `direct` を選ぶ。`is-read` / `is-last-read` の読書履歴だけでは購入済みと判定しない。
 - 期間限定無料は `free + free_until` で表す
 - quota制約はsite-specific Policyで扱い、基本的にcrawl開始時に消費記録する
 - site上に再閲覧猶予がある場合は `access_granted_until` で扱える。BookWalkerはsource単位grantを仮定せず、このfieldをdirect判定へ使わない

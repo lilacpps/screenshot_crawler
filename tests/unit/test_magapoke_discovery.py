@@ -51,6 +51,9 @@ def test_magapoke_episode_url_parser_is_strict_and_preserves_zeroes() -> None:
         ("c-episode-item__ico c-episode-item__ico--ticket-free", "quota"),
         ("c-episode-item__ico c-episode-item__ico--renting", "quota"),
         ("c-episode-item__ico c-episode-item__ico--point", "paid"),
+        ("c-episode-item__ico c-episode-item__ico--purchased", "owned"),
+        ("is-read is-last-read", "unknown"),
+        ("c-episode-item__ico--purchased-other", "unknown"),
         ("c-episode-item__ico", "unknown"),
         (None, "unknown"),
     ],
@@ -61,7 +64,9 @@ def test_magapoke_access_mapping(classes: str | None, expected: str) -> None:
 
 @pytest.mark.parametrize(
     "states",
-    [("ticket-free", "renting"), ("get-point", "point"), ("get-point", "ticket-free")],
+    [("ticket-free", "renting"), ("get-point", "point"), ("get-point", "ticket-free"),
+     ("purchased", "point"), ("purchased", "renting"), ("purchased", "free"),
+     ("purchased", "ticket-free"), ("purchased", "get-point")],
 )
 def test_magapoke_conflicting_access_states_are_incomplete(states: tuple[str, str]) -> None:
     with pytest.raises(DiscoveryIncompleteError):

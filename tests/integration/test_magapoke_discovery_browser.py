@@ -200,6 +200,7 @@ async def _install_route(page, html: str) -> None:
     (None, "unknown"),
     ("c-episode-item__ico--get-point", "free"),
     ("c-episode-item__ico--get-point c-episode-item__ico--free", "free"),
+    ("c-episode-item__ico--purchased", "owned"),
 ])
 async def test_magapoke_full_discovery_expands_validates_and_syncs_catalog(
     browser_page,
@@ -235,6 +236,7 @@ async def test_magapoke_full_discovery_expands_validates_and_syncs_catalog(
     ]
     sources = catalog.list_sources()
     assert sources[1].access_granted_until is None
+    assert sources[-1].access_granted_until is None
     assert sources[2].access_granted_until is not None
     assert sources[2].access_granted_until.endswith("+09:00")
     assert sources[0].published_at == "2026-09-22T00:00:00+09:00"

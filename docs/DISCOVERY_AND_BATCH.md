@@ -1537,13 +1537,17 @@ Watchlist target. The adapter preserves the URL path identity (`title_id` and
 When expansion is needed it activates the visible `もっと見る` button with
 Enter and checks progress against the previous episode identities. `--free`
 and the reading-reward badge `--get-point` map to `free`, `--ticket-free` and
-`--renting` map to `quota`, `--point` maps to `paid`, and an unrecognized state
+`--renting` map to `quota`, `--point` maps to `paid`, `--purchased` maps to `owned`, and an unrecognized state
 is `unknown`. Episode titles remain raw `order_label` values and
 `order_key=None`.
 
 The `--get-point` numeric reward (for example `5p`) is not an access price.
-It may coexist with `--free`; conflicting free/quota/paid modes still make
+It may coexist with `--free`; conflicting free/quota/paid/owned modes still make
 Discovery incomplete. Missing and unrecognized badges remain `unknown`.
+The exact `.c-episode-item__ico--purchased` badge was verified on the same-work
+episode row with the `購入済み` image alt. Read-history classes `is-read` and
+`is-last-read` alone do not establish ownership. An available `owned` Source is
+a non-consuming `direct` candidate; it does not create ticket/grant timestamps.
 
 Full Discovery and incremental Discovery with an explicit scope expand and
 validate the complete listing before yielding rows. Explicit scope needs the
@@ -1580,8 +1584,9 @@ consumption, quota, and grant-only handling remain NOT YET IMPLEMENTED.
 The read-only Batch Planner, Site Policy registry, Manga ONE Policy, and
 BookWalker Policy are implemented. Magapoke M3b allows `free` and a `quota`
 source with an observed, future `access_granted_until` using `direct` and
-`consumes_quota=False`; other `quota`, `paid`, `unknown`, and unverified
-`owned` sources are skipped. `batch plan` reads pending Catalog items
+`consumes_quota=False`. Verified purchased `owned` Sources also use non-consuming
+`direct`. `paid` and `unknown` are skipped; current ticket quota behavior is
+defined in `docs/MAGAPOKE_BATCH_ACCESS.md`. `batch plan` reads pending Catalog items
 and creates candidates; it never runs the Crawler or changes Catalog state.
 BookWalker admits the first quota start from a free site-wide 05:00 JST window.
 A normal Batch can then admit successive books using its measured remaining reader time.

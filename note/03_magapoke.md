@@ -168,7 +168,7 @@ site-specific access/capture behavior are retained; no new live claim is made.
 
 `MagapokeAdapter` crawls one episode through the shared Crawler Chrome/CDP
 session. Magapoke Discovery is implemented separately for episode-list
-enumeration and Catalog synchronization. Batch and SitePolicy support free and
+enumeration and Catalog synchronization. Batch and SitePolicy support free, verified purchased owned, and
 active-rental direct access, one Work Ticket candidate per Work, and a
 sequential account-global Premium Ticket pass. Login and all paid fallback
 behavior remain out of scope.
@@ -185,7 +185,7 @@ behavior remain out of scope.
   at midnight. Missing or malformed dates remain NULL without making Discovery
   incomplete.
 - Magapoke `order_key` remains `None`; `published_at` is priority metadata only.
-- Batch candidates run direct access first. This includes free episodes and a
+- Batch candidates run direct access first. This includes free/owned episodes and a
   quota source with a future observed `access_granted_until` (`active_rental`).
 - An ungranted quota source is a Work Ticket candidate with
   `quota_resource="work_ticket"`, `quota_scope="work"`, `quota_limit=1`, and
@@ -596,7 +596,7 @@ The following counts are account/time-dependent observations from the fully expa
 | quota/ticket candidate | `.c-episode-item__ico.c-episode-item__ico--ticket-free` containing the same `alt="無料"` asset | `244842` | The class distinguishes it from `--free`, but the page does not say `ポイント` or `チケット`; the exact quota semantics were not verified by clicking. |
 | active rental | `.c-episode-item__ico.c-episode-item__ico--renting` with `<img src="/img/txt_renting01.svg" alt="レンタル中">`, plus `.c-episode-item__txt--renting` | `244841`, `【第７話】…（１）` | Confirmed at DOM level. The visible row text contained `あと71時間`; `レンタル中` was in the image `alt`, not `innerText`. No expiry timestamp or data attribute was found. |
 | paid/point required | `.c-episode-item__ico.c-episode-item__ico--point` with visible text `90` | `443536` | Strong class/text signal; the row did not contain the literal word `ポイント`. No paid control was clicked. |
-| owned/purchased | No verified list signal | — | Not verified. `is-read` / `is-last-read` only indicate reading/current-row history and must not be treated as ownership. |
+| owned/purchased | `.c-episode-item__ico--purchased` with image alt `購入済み` | `01230/315965` | Verified on 2026-12-27. `is-read` / `is-last-read` only indicate reading/current-row history and must not be treated as ownership. |
 
 Color was not used as a state contract. The useful signals were the state-specific class and the semantic image `alt`; however, no `data-*`, `aria-label`, or `data-testid` state attribute was observed. The `--ticket-free` versus `--free` distinction remains a site-specific class contract that should be treated as a monitored observation, not silently generalized.
 
@@ -702,6 +702,7 @@ The M1 access mapping is:
 | `.c-episode-item__ico--ticket-free` | `quota` |
 | `.c-episode-item__ico--renting` | `quota` |
 | `.c-episode-item__ico--point` | `paid` |
+| `.c-episode-item__ico--purchased` | `owned` |
 | no recognized state suffix | `unknown` |
 
 Conflicting recognized state classes are incomplete. `--get-point` may coexist
@@ -711,7 +712,24 @@ parsed as a purchase price. The user confirmed on 2026-11-22 that `5p` means
 requirement. The crawler ignores the reward amount for access classification;
 collecting reward points is not part of Discovery or crawl success criteria.
 It never overrides a quota or paid badge. Missing
-and unrecognized badges remain `unknown`.
+and unrecognized badges remain `unknown`. `--purchased` conflicts with any other
+recognized access class; only the existing `--free` + `--get-point` pair is allowed.
+
+2026-12-27、共有Crawler Chrome/CDPの専用Pageで、あせとせっけん最終話
+`01230/315965` の購入済みアイコン、`/img/txt_purchased01.svg`、alt「購入済み」を確認した。
+旧判定はこの明示クラスが未登録のためunknownだった。判定表へpurchasedを追加し、
+Policyはavailable ownedを非消費directへ渡す。購入パネルは0、canvasは8枚存在し、
+購入・チケット・ポイント操作は行っていない。本文の画像保存・capture・END検証は行っていない。
+新CLI・設定はなく、既存登録のFull DiscoveryでCatalogへ反映する。増分の既知連続停止では
+古い購入済み話まで再確認されない場合がある。grant/cooldown等の消費記録は作らない。
+同日、登録済み `asetosekken-magapoke` の既存scopeを変えずFull Discoveryを実行し、
+observed=1 / known=1 / new=0 / complete=Trueを確認した。Source 69290（315965）は
+unknownからownedになり、Itemはpendingのまま、quota_started_at / access_granted_untilはNULL。
+実CatalogのSourceをPolicyへ渡し、eligible=True / direct / owned / consumes_quota=Falseを確認した。
+GUIは再起動・一覧再読込で新しいPolicyとCatalogを使用する。
+関連Unit（Discovery/Policy）とChromium Discoveryは69 passed、auto/direct入口の既存テスト拡張は
+2 passed、skip 0。変更PythonのRuffとdiff checkはpass。フルsuite・Research/Probe・本文capture/ENDは
+未実施（サイト固有の判定表とPolicyだけの変更で、共通Coreや取得Adapterは変更していない）。
 
 Live verification on 2026-11-22 found `--get-point` with `5p` on episode
 `00052/883` (エデンの檻, 第1話). The shared crawler Chrome displayed usable
@@ -728,8 +746,8 @@ were not tested for this classification change.
 
 Mapping active rental to
 `quota` does not create or update `quota_started_at` or
-`access_granted_until`; M1 has no Batch or active-grant operation. Ownership
-remains `unknown` unless a future explicit, non-consuming signal is verified.
+`access_granted_until`; M1 has no Batch or active-grant operation. Current ownership
+classification uses the explicit purchased class above; history-only rows stay unknown.
 Each item uses the work title as `canonical_title`, `genre="漫画"`,
 `kind="episode"`, `order_key=None`, and the raw episode title as
 `order_label`. Each source uses `episode_id` as `external_id`, the canonical
@@ -771,23 +789,23 @@ live counts are observations only and are not production constants.
 ## Batch implementation (M2)
 
 M2 adds `MagapokeSitePolicy` to the existing site-neutral Batch Planner and
-Executor path. The policy is deliberately free-only:
+Executor path. Current eligibility includes the later M3 ticket/rental support
+and the verified purchased badge:
 
 | Catalog state | Policy result |
 | --- | --- |
 | `free` | eligible, `direct`, `consumes_quota=False` |
-| `quota` | skipped, `quota_not_supported` |
+| `owned` | eligible, `direct`, `consumes_quota=False` |
+| `quota` | active rental: non-consuming `direct`; otherwise the requested ticket resource |
 | `paid` | skipped, `paid` |
 | `unknown` | skipped, `unknown` |
-| `owned` | skipped, `owned_not_verified` |
 | unavailable | skipped, `unavailable` |
 
-`MagapokeAdapter.configure_run()` accepts `auto` and `direct`, and rejects
-`quota` before navigation. Direct execution uses the existing viewer flow;
-M2 adds no ticket, premium-ticket, point, quota, or reader-entry click. The
-Batch Executor therefore preserves NULL `quota_started_at` and
-`access_granted_until` for free runs. Quota/renting handling, ownership, and
-all grant persistence remain deferred to M3.
+`MagapokeAdapter.configure_run()` accepts `auto`, `direct`, and `quota` with an
+explicit supported resource for quota. Direct execution uses the existing viewer
+flow without a ticket or purchase click. Free/owned runs create no new
+`quota_started_at`, `access_granted_until`, or cooldown state. Ticket/rental grant
+handling follows the current M3 sections and MAGAPOKE_BATCH_ACCESS specification.
 
 ## Tests and live verification
 

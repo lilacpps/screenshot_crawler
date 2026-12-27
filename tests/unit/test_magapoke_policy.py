@@ -57,11 +57,11 @@ def test_grant_only_work_ticket_cooldown_is_strict_at_expiry() -> None:
         ("quota", True, "quota", "work_ticket_candidate", True),
         ("paid", False, None, "paid", False),
         ("unknown", False, None, "unknown", False),
-        ("owned", False, None, "owned_not_verified", False),
+        ("owned", True, "direct", "owned", False),
         ("other", False, None, "unsupported_access_mode", False),
     ],
 )
-def test_magapoke_policy_is_free_only(
+def test_magapoke_policy_access_eligibility(
     access_mode: str,
     eligible: bool,
     strategy: str | None,
@@ -146,7 +146,7 @@ def test_magapoke_policy_rejects_invalid_grant_timestamps(grant: object) -> None
 
 def test_magapoke_batch_plan_contains_direct_then_work_ticket_candidates(tmp_path: Path) -> None:
     catalog = CatalogService(tmp_path / "catalog.sqlite")
-    for access_mode in ("free", "quota", "quota-active", "paid", "unknown"):
+    for access_mode in ("free", "owned", "quota", "quota-active", "paid", "unknown"):
         catalog_mode = "quota" if access_mode == "quota-active" else access_mode
         work = catalog.create_work(
             WorkInput(work_key=f"work-{access_mode}", title=access_mode)
@@ -185,6 +185,7 @@ def test_magapoke_batch_plan_contains_direct_then_work_ticket_candidates(tmp_pat
         for candidate in plan.candidates
     ] == [
         ("free", "direct", "free", False),
+        ("owned", "direct", "owned", False),
         ("quota", "direct", "active_rental", False),
         ("quota", "quota", "work_ticket_candidate", True),
     ]

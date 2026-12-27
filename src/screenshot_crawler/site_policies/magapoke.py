@@ -1,4 +1,4 @@
-"""Magapoke direct access policy for free episodes and active rentals."""
+"""Magapoke direct access policy for free/owned episodes and active rentals."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from screenshot_crawler.site_policies.base import (
 
 
 class MagapokeSitePolicy(SitePolicy):
-    """Allow free episodes and observed active rentals through direct navigation."""
+    """Allow free/owned episodes and observed active rentals through direct navigation."""
 
     site = "magapoke"
 
@@ -82,8 +82,8 @@ class MagapokeSitePolicy(SitePolicy):
             raise SitePolicyError("now must be a timezone-aware datetime")
         if not source.available:
             return PolicyDecision(False, None, "unavailable")
-        if source.access_mode == "free":
-            return PolicyDecision(True, "direct", "free")
+        if source.access_mode in {"free", "owned"}:
+            return PolicyDecision(True, "direct", source.access_mode)
         if source.access_mode == "quota":
             grant_until = self._parse_grant_until(source.access_granted_until)
             if grant_until is not None and grant_until > now:
@@ -107,8 +107,6 @@ class MagapokeSitePolicy(SitePolicy):
             return PolicyDecision(False, None, "paid")
         if source.access_mode == "unknown":
             return PolicyDecision(False, None, "unknown")
-        if source.access_mode == "owned":
-            return PolicyDecision(False, None, "owned_not_verified")
         return PolicyDecision(False, None, "unsupported_access_mode")
 
     def evaluate_for_quota_resource(

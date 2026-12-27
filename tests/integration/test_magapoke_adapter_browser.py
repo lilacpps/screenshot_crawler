@@ -139,13 +139,16 @@ async def test_first_content_page_index_ignores_ad_and_blank_items(browser_page:
 
 
 @pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("access_strategy", ["auto", "direct"])
 async def test_initialize_does_not_rewind_when_first_content_starts_at_page_index_two(
     browser_page: Page,
     monkeypatch: pytest.MonkeyPatch,
+    access_strategy: str,
 ) -> None:
     page = browser_page
     adapter = MagapokeAdapter()
     await _install_leading_non_content_viewer(adapter, page)
+    await adapter.configure_run(page, access_strategy)
 
     async def rows(_page: object) -> list[dict[str, object]]:
         return [{"pageIndex": 2}, {"pageIndex": 3}]
@@ -163,6 +166,7 @@ async def test_initialize_does_not_rewind_when_first_content_starts_at_page_inde
     await adapter.initialize(page)
 
     assert await page.evaluate("window.prevClicks") == 0
+    assert adapter.get_access_consumption().consumed is False
 
 
 @pytest.mark.asyncio(loop_scope="module")
