@@ -79,7 +79,7 @@ class DiscoveryService:
         mode: DiscoveryMode | str,
     ) -> DiscoveryResult:
         mode = self._validate_mode(mode)
-        if not target.enabled:
+        if mode == "incremental" and not target.enabled:
             return DiscoveryResult(
                 mode=mode,
                 target_key=target.key,
@@ -115,7 +115,7 @@ class DiscoveryService:
         adapter=None,
     ) -> DiscoveryResult:
         mode = self._validate_mode(mode)
-        if not target.enabled:
+        if mode == "incremental" and not target.enabled:
             return DiscoveryResult(
                 mode=mode,
                 target_key=target.key,

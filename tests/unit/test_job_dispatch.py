@@ -62,7 +62,8 @@ def env(tmp_path):
 
 
 def _config():
-    return ScheduleConfig("Discovery", "09:00", (0,), "discover_full", enabled=True, sites=("mangaone",))
+    return ScheduleConfig("Discovery", "09:00", (0,), "discover_full", enabled=True,
+                          sites=("mangaone",), allow_full_discovery=True)
 
 
 def _finish(dispatcher, state="succeeded"):
@@ -70,6 +71,26 @@ def _finish(dispatcher, state="succeeded"):
     dispatcher.controller.store.set_state(job_id, state)
     dispatcher.controller.active_job_id = None
     dispatcher.observe(job_id, state)
+
+
+@pytest.mark.parametrize("mode", ["full", "incremental"])
+def test_schedule_switch_scope_and_legacy_full_approval(env, mode):
+    import json
+
+    _, context, _ = env
+    _write_watchlist(context, ("off", "mangaone", False), ("on", "mangaone", True))
+    config = replace(_config(), action=f"discover_{mode}")
+    prepared = prepare_schedule(config, context)
+    assert prepared.request.selected_keys == ({"off", "on"} if mode == "full" else {"on"})
+    old = json.loads(config.to_json())
+    del old["allow_full_discovery"]
+    legacy = ScheduleConfig.from_json(json.dumps(old))
+    assert not legacy.allow_full_discovery
+    if mode == "full":
+        with pytest.raises(ValueError, match="edit and save"):
+            prepare_schedule(legacy, context)
+    else:
+        assert prepare_schedule(legacy, context).request.selected_keys == {"on"}
 
 
 def test_serial_fifo_and_latest_selection(env):
@@ -90,7 +111,7 @@ def test_serial_fifo_and_latest_selection(env):
     entry = dispatcher.next_entry(context, [first, last])
     assert entry.run["run_id"] == due
     prepared = dispatcher.prepare(entry, context)
-    assert prepared.request.selected_keys == {"added"}
+    assert prepared.request.selected_keys == {"added", "disabled"}
     job_id = dispatcher.launch(entry, context, prepared)
     assert store.run_for_job(job_id)["run_id"] == due
     assert dispatcher.next_entry(context, [first, last]) is None

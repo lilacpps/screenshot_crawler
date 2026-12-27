@@ -380,7 +380,7 @@ async def _run(
             targets = _validate_watchlist_targets(request, keys_by_site)
             if _input_fingerprint(request, kind=fingerprint_kind) != expected:
                 raise RuntimeError("Watchlist/runtime/environment changed after confirmation")
-            if action == "discover" and not any(
+            if action == "discover" and request.get("mode") == "incremental" and not any(
                 targets[key].enabled for key in _selected
             ):
                 raise RuntimeError("Discover requires at least one enabled Watchlist key")
@@ -428,7 +428,7 @@ async def _run(
             capability_blockers: list[str] = []
             for target in selected:
                 assert target is not None
-                if not target.enabled:
+                if mode == "incremental" and not target.enabled:
                     continue
                 error = discovery_capability_error(registry.create(target.site), target, mode)
                 if error is not None:
@@ -446,7 +446,7 @@ async def _run(
                     checkpoint()
                     target = targets.get(key)
                     assert target is not None
-                    if not target.enabled:
+                    if mode == "incremental" and not target.enabled:
                         emit("candidate_finished", key=target.key, result="skipped", reason="disabled")
                         print(f"Discovery skipped disabled key: {target.key}", flush=True)
                         continue

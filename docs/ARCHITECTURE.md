@@ -182,7 +182,12 @@ snapshot reader. Existing Watchlist parsing, Site Policies, ScopeReconciler
 (through in-memory read-only facades) and archive-order planning are reused.
 P1 inventory reads remain strictly read-only. The main screen's separate Discovery-switch worker
 writes only a key's Watchlist `enabled` field through the existing locked/CAS
-service. InventorySnapshot carries the Watchlist revision computed from the same
+service. This field gates Incremental only; Full includes OFF keys across CLI,
+Service, request preparation and worker execution. The model preserves which
+selected keys originated from a top-level site checkbox so even a single-Work
+site selection triggers Full confirmation. Input and legacy Full fingerprints
+include the incremental-only switch contract; pre-change Full jobs must be
+recreated. InventorySnapshot carries the Watchlist revision computed from the same
 read as its parsed targets. Work archiving additionally uses a Watchlist-only
 CAS save worker and the top-level `archived_work_keys` list. `read_document()`
 returns frozen targets, Work archive state and revision from one file read;
@@ -224,8 +229,11 @@ job-layout checks support both management versions.
 preset. A reservation keeps its configuration, revision and acceptance
 order. `JobDispatcher` merges it with queued manual jobs, checks GUI state
 and Catalog availability, and uses the shared request factory. Qt prepares
-preset requests from the current Watchlist in a background runnable. Before
-admission it rechecks the bound environment and the selected reservation.
+preset requests from the current Watchlist in a background runnable. Full
+requires `allow_full_discovery` approved in the preset editor. Missing flags in
+old JSON decode as false and reject preparation without browser access.
+Incremental filters OFF keys, Full includes them, and both retain the archived-Work
+gate. Before admission it rechecks the bound environment and the selected reservation.
 JobStore commits the job, tasks and reservation association in one SQLite
 transaction. The worker starts behind the existing controller start gate.
 

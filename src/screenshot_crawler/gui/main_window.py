@@ -1509,25 +1509,36 @@ class MainWindow(QMainWindow):
         except (KeyError, ValueError) as exc:
             self.error_label.setText(str(exc))
             return
-        if not after_watchlist_save:
+        works = {key_map[identity].work_key for identity in request.selected_keys}
+        site_selection = selected_keys is None and bool(request.selected_keys & self.model.site_selected_keys)
+        broad_full = action == "discover" and mode == "full" and (len(works) > 1 or site_selection)
+        if not after_watchlist_save and not broad_full:
             if self._submit_execution(request):
                 self.statusBar().showMessage('実行ジョブをキューに登録しました')
             return
         title = 'Full Discovery'
+        shown_keys = sorted(request.selected_keys)[:12]
         selected = ', '.join(
-            key_map[identity].label or key_map[identity].title or identity
-            for identity in sorted(request.selected_keys)
+            f"{key_map[identity].label or key_map[identity].title or identity} ({identity})"
+            for identity in shown_keys
         )
+        if len(request.selected_keys) > len(shown_keys):
+            selected += f" ほか{len(request.selected_keys) - len(shown_keys)} key"
         disabled = [
             identity for identity in sorted(request.selected_keys)
             if not key_map[identity].target.enabled
         ]
         warning = (
-            f"\n無効化されたkeyはスキップされます: {', '.join(disabled)}"
-            if disabled else ""
+            f"\nIncremental対象OFFのkeyも実行します: {len(disabled)} key"
+            if disabled else "\nIncremental対象のON/OFFにかかわらず選択keyを実行します。"
+        )
+        introduction = (
+            'Watchlistを保存しました。対象keyのFull Discoveryを実行しますか？'
+            if after_watchlist_save else 'サイト単位・複数作品のFull Discoveryを実行しますか？'
         )
         message = (
-            'Watchlistを保存しました。対象keyのFull Discoveryを実行しますか？\n'
+            f"{introduction}\n"
+            f"サイト: {', '.join(request.sites)} / {len(works)}作品 / {len(request.selected_keys)} key\n"
             f"対象: {selected}{warning}\n\n"
             '実行時に最新Catalogから計画を作成します。'
         )
@@ -1542,7 +1553,10 @@ class MainWindow(QMainWindow):
             if self._submit_execution(request):
                 self.statusBar().showMessage('Full Discoveryジョブをキューに登録しました')
         else:
-            self.statusBar().showMessage('Watchlist保存済み。Full Discovery未実行・Catalog未同期です')
+            self.statusBar().showMessage(
+                'Watchlist保存済み。Full Discovery未実行・Catalog未同期です'
+                if after_watchlist_save else 'Full Discoveryをキャンセルしました'
+            )
     def _report_job_error(self, exc: Exception, *, queued_job_id: str | None = None) -> None:
         from screenshot_crawler.management.job_controller import ControllerOwnershipError
 

@@ -135,6 +135,9 @@ same value for each site's normal crawl slots or grant-only attempts. Grant-only
 shows a common Resource by default; expandable per-site overrides take precedence.
 Resource settings do not affect normal Batch Run.
 Watchlist-save Full Discovery retains one compact target/warning Yes/No prompt.
+Ordinary Full Discovery runs per selected Work; selecting a top-level site or
+multiple Works requires one Yes/No confirmation before queue admission (default No).
+It shows sites, Work/key counts and inclusion of Incremental OFF keys.
 Legacy persisted plan-bound jobs retain their previous verification.
 The main window and job history offer `安全停止` for the active job. The worker
 receives a cooperative stop request and exits at an existing cancellation
@@ -151,6 +154,9 @@ preset is bound to one management DB execution environment and the approved
 site selection, action, resources and per-site limit. Both scheduled and
 operator-triggered preset runs use the same serial supervisor as manual jobs.
 At admission a preset resolves exact managed keys from the latest Watchlist.
+Full presets require persisted `allow_full_discovery=true`, approved while saving
+the site scope including Incremental OFF and future registered Works. Older presets
+remain readable but cannot dispatch Full until edited and approved.
 The worker retains its input fingerprint, Catalog job lock and existing
 readiness, Scope, ownership, resource and cancellation checks.
 
@@ -170,10 +176,11 @@ and skip evidence come from the management DB and Worker events.
 ## Watchlist Discovery switches (2026-10-31)
 
 The main Inventory screen exposes an immediately saved ON/OFF switch per
-Watchlist key in a Discovery column. Existing execution checkboxes remain
+Watchlist key in an `Incremental対象` column. Existing execution checkboxes remain
 independent. Parent rows show read-only enabled/total counts, including hidden
 descendants; unmanaged Catalog rows cannot be edited. `enabled` controls
-Discovery only, never Batch acquisition or Source assignment. Switching does
+Incremental Discovery only, never Full, Batch acquisition or Source assignment.
+Full includes OFF keys while retaining registered scopes, exclusions and archived-Work gates. Switching does
 not start Discovery or display a Full confirmation. Saves reuse Watchlist
 revision CAS/atomic replace and never write Catalog or archives. Active or
 unverified workers, stale/loading Inventory, dirty or busy editors and pending

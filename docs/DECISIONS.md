@@ -1,5 +1,14 @@
 # Design Decisions
 
+## WatchlistのON/OFFをincremental専用にする（2026-12-27）
+
+`enabled`は日常巡回のincrementalだけに適用する。完結済み作品の担当site変更や手動grant後の
+過去話再確認には、OFFのままfullを実行できる。YAMLのfield名と既存値は維持する。
+fullは作品/key単位を基本とし、site単位・複数作品の手動実行は対象範囲を既定Noで確認する。
+CLIの非対話実行は`--yes`、定期Fullは保存済み`allow_full_discovery`承認を必要とする。
+旧定期Fullや旧queued Fullが確認なく対象を拡大しないよう、承認・要求の再作成を必要とする。
+scope・除外・Archived・Batch取得条件とsource-native captureの契約は維持する。
+
 ## Magapokeの明示的な購入済みアイコンをownedへ分類する（2026-12-27）
 
 あせとせっけんの最終話315965で、対象話の `c-episode-item__ico--purchased` と

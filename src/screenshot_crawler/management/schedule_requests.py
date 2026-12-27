@@ -37,6 +37,8 @@ def action_capabilities(action: str) -> dict[str, tuple[str, ...]]:
 
 
 def validate_schedule_choices(config: ScheduleConfig) -> dict[str, tuple[str, ...]]:
+    if config.action == "discover_full" and not config.allow_full_discovery:
+        raise ValueError("Full Discovery requires approval including Incremental OFF keys; edit and save the preset")
     capabilities = action_capabilities(config.action)
     resources = dict(config.resources_by_site)
     for site in set(config.sites) | resources.keys():
@@ -64,7 +66,7 @@ def prepare_schedule(config: ScheduleConfig, context: ScheduleContext) -> Prepar
     selection = tuple(
         (target.key, target) for target in document.targets
         if target.site in sites and not document.is_archived(target.work_key)
-        and (not is_discovery or target.enabled)
+        and (config.action != "discover_incremental" or target.enabled)
     )
     excluded = sorted({target.site for target in document.targets} - sites) if config.all_sites else []
     note = ", ".join(f"{site}: unsupported action, excluded" for site in excluded)

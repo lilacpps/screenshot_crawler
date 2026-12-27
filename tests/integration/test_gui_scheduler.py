@@ -87,7 +87,8 @@ def gui(tmp_path, application, monkeypatch):
 
 
 def _preset(name, *, enabled=True, at="09:00"):
-    return ScheduleConfig(name, at, (0,), "discover_full", sites=("mangaone",), enabled=enabled)
+    return ScheduleConfig(name, at, (0,), "discover_full", sites=("mangaone",), enabled=enabled,
+                          allow_full_discovery=True)
 
 
 def test_editor_validation_and_daily_shortcut(application):
@@ -114,6 +115,23 @@ def test_editor_validation_and_daily_shortcut(application):
     dialog._save()
     assert dialog.config.weekdays == tuple(range(7))
     assert dialog.config.all_sites and dialog.config.limit == 3
+    dialog.close()
+
+
+def test_full_schedule_requires_approval_and_scope_change_clears_it(application):
+    dialog = ScheduleDialog(Counter({"mangaone": 2, "bookwalker": 1}))
+    dialog.name_edit.setText("Full")
+    dialog.action.setCurrentIndex(dialog.action.findData("discover_full"))
+    dialog._site_controls["mangaone"][0].setChecked(True)
+    dialog._save()
+    assert dialog.config is None and "approval" in dialog.error.text()
+    dialog.full_approval.setChecked(True)
+    dialog._site_controls["bookwalker"][0].setChecked(True)
+    assert not dialog.full_approval.isChecked()
+    dialog.full_approval.setChecked(True)
+    dialog._save()
+    assert dialog.config.allow_full_discovery
+    assert dialog.config.sites == ("bookwalker", "mangaone")
     dialog.close()
 
 

@@ -4304,9 +4304,8 @@ async def test_discover_all_uses_enabled_targets_in_file_order_and_propagates_mo
 
     async def record_wait(seconds):
         # The prior Page and CDP connection must close before the next connects.
-        assert len(FakeDiscoverySession.instances) == 1
-        assert FakeDiscoverySession.instances[0].closed
-        assert FakeDiscoverySession.instances[0].closed_pages
+        assert FakeDiscoverySession.instances[-1].closed
+        assert FakeDiscoverySession.instances[-1].closed_pages
         waits.append(seconds)
 
     monkeypatch.setattr("screenshot_crawler.discovery.pacing.asyncio.sleep", record_wait)
@@ -4317,22 +4316,22 @@ async def test_discover_all_uses_enabled_targets_in_file_order_and_propagates_mo
     )
 
     args = _parser().parse_args(
-        ["discover", "--all", "--mode", mode, "--watchlist", str(watchlist),
+        ["discover", "--all", "--yes", "--mode", mode, "--watchlist", str(watchlist),
          "--crawler-config", str(runtime)]
     )
     await cli._run_discover(args)
 
+    expected_keys = ["A", "B", "C"] if mode == "full" else ["A", "C"]
     assert [(key, target_mode) for key, target_mode, _ in FakeDiscoveryService.calls] == [
-        ("A", mode),
-        ("C", mode),
+        (key, mode) for key in expected_keys
     ]
+    expected_sites = ["mangaone", "mangaone", "bookwalker"] if mode == "full" else ["mangaone", "bookwalker"]
     assert [session.endpoint for session in FakeDiscoverySession.instances] == [
-        "endpoint:mangaone",
-        "endpoint:bookwalker",
+        f"endpoint:{site}" for site in expected_sites
     ]
     assert all(session.closed for session in FakeDiscoverySession.instances)
     assert all(session.closed_pages == [session.page] for session in FakeDiscoverySession.instances)
-    assert waits == [0.017]
+    assert waits == ([0.017, 0.017] if mode == "full" else [0.017])
 
 
 @pytest.mark.parametrize("mode", ["incremental", "full"])
@@ -4376,22 +4375,21 @@ async def test_discover_site_uses_enabled_matching_targets_in_file_order(
     )
 
     args = _parser().parse_args(
-        ["discover", "--site", "mangaone", "--mode", mode, "--watchlist", str(watchlist)]
+        ["discover", "--site", "mangaone", "--yes", "--mode", mode, "--watchlist", str(watchlist)]
     )
     await cli._run_discover(args)
 
+    expected_keys = ["A", "B", "D"] if mode == "full" else ["A", "D"]
     assert [(key, target_mode) for key, target_mode, _ in FakeDiscoveryService.calls] == [
-        ("A", mode),
-        ("D", mode),
+        (key, mode) for key in expected_keys
     ]
     assert [session.endpoint for session in FakeDiscoverySession.instances] == [
-        "endpoint:mangaone",
-        "endpoint:mangaone",
-    ]
+        "endpoint:mangaone"
+    ] * len(expected_keys)
     assert all(session.closed for session in FakeDiscoverySession.instances)
     output = capsys.readouterr().out
     assert "  site: mangaone" in output
-    assert "  targets: 2" in output
+    assert f"  targets: {len(expected_keys)}" in output
 
 
 async def test_discover_site_continues_after_failure_and_exits_as_failure(
@@ -4458,7 +4456,7 @@ async def test_discover_site_with_no_enabled_targets_is_noop(
     monkeypatch.setattr(cli, "CatalogService", lambda *_args: pytest.fail("catalog opened"))
 
     args = _parser().parse_args(
-        ["discover", "--site", "mangaone", "--mode", "full", "--watchlist", str(watchlist)]
+        ["discover", "--site", "mangaone", "--mode", "incremental", "--watchlist", str(watchlist)]
     )
     await cli._run_discover(args)
 
@@ -4537,7 +4535,7 @@ async def test_discover_all_treats_incomplete_result_as_failure_and_continues(
     monkeypatch.setattr(cli, "_discovery_registry", FakeDiscoveryAdapterRegistry)
 
     args = _parser().parse_args(
-        ["discover", "--all", "--mode", mode, "--watchlist", str(watchlist),
+        ["discover", "--all", "--yes", "--mode", mode, "--watchlist", str(watchlist),
          "--catalog", str(tmp_path / "catalog.sqlite")]
     )
     with pytest.raises(cli.DiscoveryAllError):
@@ -4594,21 +4592,65 @@ async def test_discover_all_success_is_normal_and_empty_enabled_is_noop(
     monkeypatch.setattr(cli, "CatalogService", lambda *_args: pytest.fail("catalog opened"))
 
     args = _parser().parse_args(
-        ["discover", "--all", "--mode", "full", "--watchlist", str(watchlist)]
+        ["discover", "--all", "--mode", "incremental", "--watchlist", str(watchlist)]
     )
     await cli._run_discover(args)
 
     assert capsys.readouterr().out.strip() == "No enabled watchlist targets."
 
 
+@pytest.mark.parametrize("selector", [["--all"], ["--site", "mangaone"]])
+@pytest.mark.parametrize("answer", ["yes", "no", "eof", "noninteractive"])
+async def test_broad_full_requires_confirmation_before_catalog_or_browser(
+    tmp_path, monkeypatch, capsys, selector, answer,
+):
+    watchlist = tmp_path / "watchlist.yaml"
+    _write_discover_watchlist(watchlist,
+        "  - key: off-key\n    site: mangaone\n    url: https://example.test/off\n    enabled: false\n")
+    catalog = tmp_path / "catalog.sqlite"
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: answer != "noninteractive")
+
+    def confirm(_prompt):
+        assert not catalog.exists()
+        if answer == "eof":
+            raise EOFError
+        return answer
+
+    monkeypatch.setattr("builtins.input", confirm)
+    calls = []
+
+    async def discover(**kwargs):
+        calls.append(kwargs["target"].key)
+        return cli.DiscoveryResult("full", "off-key", 0, 0, 0, True, "exhausted", ())
+
+    monkeypatch.setattr(cli, "_discover_target", discover)
+    args = _parser().parse_args([
+        "discover", *selector, "--mode", "full", "--watchlist", str(watchlist),
+        "--catalog", str(catalog),
+    ])
+    if answer == "noninteractive":
+        with pytest.raises(WatchlistError, match="--yes"):
+            await cli._run_discover(args)
+    else:
+        await cli._run_discover(args)
+    assert calls == (["off-key"] if answer == "yes" else [])
+    if answer != "yes":
+        assert not catalog.exists()
+    output = capsys.readouterr().out
+    assert "works: 1; keys: 1" in output
+    assert "Incremental OFF keys: 1" in output
+
+
+@pytest.mark.parametrize("mode", ["incremental", "full"])
 async def test_discover_key_still_runs_one_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    mode: str,
 ) -> None:
     watchlist = tmp_path / "watchlist.yaml"
     _write_discover_watchlist(
         watchlist,
-        "  - key: A\n    site: mangaone\n    url: https://example.test/a\n",
+        "  - key: A\n    site: mangaone\n    url: https://example.test/a\n    enabled: false\n",
     )
     FakeDiscoveryService.calls = []
     FakeDiscoveryService.failures = set()
@@ -4618,11 +4660,11 @@ async def test_discover_key_still_runs_one_target(
     monkeypatch.setattr(cli, "_discovery_registry", FakeDiscoveryAdapterRegistry)
 
     args = _parser().parse_args(
-        ["discover", "--key", "A", "--mode", "incremental", "--watchlist", str(watchlist)]
+        ["discover", "--key", "A", "--mode", mode, "--watchlist", str(watchlist)]
     )
     await cli._run_discover(args)
 
-    assert [key for key, _mode, _page in FakeDiscoveryService.calls] == ["A"]
+    assert [key for key, _mode, _page in FakeDiscoveryService.calls] == (["A"] if mode == "full" else [])
 
 
 async def test_discover_key_keep_open_waits_before_closing_session(

@@ -63,8 +63,10 @@ def _result(target, *, complete=True):
                            "exhausted" if complete else "incomplete", ())
 
 
-async def test_full_budget_three_per_site_and_once_per_work_across_resource_passes(tmp_path):
-    catalog, _watchlist, candidates, refresh = _fixture(tmp_path, count=5)
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_full_budget_three_per_site_and_once_per_work_across_resource_passes(tmp_path, enabled):
+    catalog, watchlist, candidates, refresh = _fixture(tmp_path, count=5)
+    watchlist.update_target("work-0", enabled=enabled)
     calls = []
 
     async def discover(target):
@@ -295,7 +297,7 @@ async def test_discovery_deadline_and_gui_cancel_stop_operation_before_reselecti
     assert refresh.full_discovery_counts == {"synthetic": 1}
 
 
-@pytest.mark.parametrize("mutation", ("selected-key", "external-id", "disabled", "archived"))
+@pytest.mark.parametrize("mutation", ("selected-key", "external-id", "archived"))
 async def test_refresh_honors_watchlist_scope_and_catalog_identity(tmp_path, mutation):
     _catalog, watchlist, candidates, refresh = _fixture(tmp_path)
     candidate = candidates[0]
@@ -303,19 +305,14 @@ async def test_refresh_honors_watchlist_scope_and_catalog_identity(tmp_path, mut
         refresh.selected_keys = frozenset(("another-key",))
     elif mutation == "external-id":
         candidate = replace(candidate, external_id="wrong")
-    elif mutation == "disabled":
-        watchlist.update_target("work-0", enabled=False)
     else:
         watchlist.set_work_archived("work-0", True)
 
     async def never_discover(_target):
         pytest.fail("Scope rejection must precede Discovery")
 
-    if mutation == "disabled":
-        assert await refresh.refresh(candidate, never_discover) is None
-    else:
-        with pytest.raises(BatchExecutionError, match="ownership"):
-            await refresh.refresh(candidate, never_discover)
+    with pytest.raises(BatchExecutionError, match="ownership"):
+        await refresh.refresh(candidate, never_discover)
     assert refresh.full_discovery_counts == {}
 
 

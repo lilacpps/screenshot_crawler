@@ -303,7 +303,7 @@ class DetailPane(QWidget):
             fields.update({
                 "Watchlist key": key.target.key,
                 "ラベル": key.target.label,
-                "Discovery": "有効" if key.target.enabled else "無効",
+                "Incremental対象": "ON" if key.target.enabled else "OFF",
                 "Scope URL": key.target.url,
                 "archive_order": _text(key.target.archive_order),
             })

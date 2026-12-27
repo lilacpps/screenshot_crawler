@@ -688,8 +688,9 @@ def test_worker_batch_preflight_blocks_before_site_entry(
     assert entered == []
 
 
-def test_worker_skips_disabled_discover_before_browser_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("mode", ["incremental", "full"])
+def test_worker_disabled_discover_only_skips_incremental(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
 ) -> None:
     from screenshot_crawler.catalog import CatalogService
     from screenshot_crawler.watchlist.service import WatchlistService
@@ -713,13 +714,19 @@ def test_worker_skips_disabled_discover_before_browser_entry(
         "screenshot_crawler.execution_worker.ExecutionPlanService.preview",
         lambda *args, **kwargs: SimpleNamespace(blockers=(), fingerprint="confirmed"),
     )
-    monkeypatch.setattr(
-        "screenshot_crawler.execution_worker._discover_target",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("browser entered")),
-    )
+    entered = []
+
+    async def discover(**kwargs):
+        entered.append(kwargs["target"].key)
+        return DiscoveryResult(mode=mode, target_key="disabled-key", observed_count=0,
+                               new_count=0, known_count=0, complete=True,
+                               stopped_reason="exhausted", warnings=())
+
+    monkeypatch.setattr("screenshot_crawler.execution_worker._discover_target", discover)
     request = {
         "action": "discover",
         "selected_keys": ["disabled-key"],
+        "mode": mode,
         "sites": ["mangaone"],
         "keys_by_site": {"mangaone": ["disabled-key"]},
         "catalog_path": str(catalog_path),
@@ -727,11 +734,13 @@ def test_worker_skips_disabled_discover_before_browser_entry(
         "plan_fingerprint": "confirmed",
     }
     asyncio.run(_run(request))
+    assert entered == (["disabled-key"] if mode == "full" else [])
 
 
 @pytest.mark.parametrize("outcome", ["complete", "cancel", "invalid"])
+@pytest.mark.parametrize("mode", ["full", "incremental"])
 def test_worker_discovery_paces_across_sites_after_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str, mode: str,
 ) -> None:
     from screenshot_crawler import cli
     from screenshot_crawler.execution_worker import WorkerCancelled
@@ -790,7 +799,7 @@ def test_worker_discovery_paces_across_sites_after_cleanup(
     monkeypatch.setattr(cli.DiscoveryService, "discover", discover)
     monkeypatch.setattr("screenshot_crawler.discovery.pacing.asyncio.sleep", sleep)
     request = {
-        "action": "discover", "selected_keys": ["a", "b", "c"],
+        "action": "discover", "mode": mode, "selected_keys": ["a", "b", "c"],
         "sites": ["bookwalker", "mangaone"],
         "keys_by_site": {"bookwalker": ["a", "b"], "mangaone": ["c"]},
         "catalog_path": str(catalog_path), "watchlist_path": str(watchlist_path),
@@ -807,14 +816,17 @@ def test_worker_discovery_paces_across_sites_after_cleanup(
         assert events == ["connect", "a", "close_page", "close", 0.2]
     else:
         asyncio.run(_run(request))
-        assert events == ["connect", "a", "close_page", "close", 0.2, 0.2, 0.05,
-                          "connect", "c", "close_page", "close"]
+        expected = ["connect", "a", "close_page", "close", 0.2, 0.2, 0.05]
+        if mode == "full":
+            expected += ["connect", "b", "close_page", "close", 0.2, 0.2, 0.05]
+        assert events == expected + ["connect", "c", "close_page", "close"]
 
 
-def test_execution_preview_rejects_discover_when_all_selected_keys_disabled(
-    tmp_path: Path,
+@pytest.mark.parametrize("mode", ["incremental", "full"])
+def test_execution_preview_disabled_keys_only_block_incremental(
+    tmp_path: Path, mode: str,
 ) -> None:
-    """A disabled-only Discover selection must fail closed at confirmation."""
+    """OFF keys remain valid Full targets; an all-OFF Incremental preview blocks."""
 
     from screenshot_crawler.management.inventory import InventoryService
     from tools.gui_sample import create_sample
@@ -826,12 +838,12 @@ def test_execution_preview_rejects_discover_when_all_selected_keys_disabled(
         snapshot,
         ["sample-0003"],
         action="discover",
-        mode="full",
+        mode=mode,
         runtime_path=str(runtime),
     )
 
-    assert not preview.can_confirm
-    assert any("at least one enabled" in blocker for blocker in preview.blockers)
+    assert preview.can_confirm == (mode == "full")
+    assert any("at least one enabled" in blocker for blocker in preview.blockers) == (mode == "incremental")
 
 
 def test_worker_rejects_all_disabled_discover_before_browser_entry(
@@ -863,7 +875,7 @@ def test_worker_rejects_all_disabled_discover_before_browser_entry(
         snapshot,
         ["disabled-key"],
         action="discover",
-        mode="full",
+        mode="incremental",
         runtime_path=str(runtime_path),
     )
     monkeypatch.setattr(
@@ -874,7 +886,7 @@ def test_worker_rejects_all_disabled_discover_before_browser_entry(
     )
     request = {
         "action": "discover",
-        "mode": "full",
+        "mode": "incremental",
         "selected_keys": ["disabled-key"],
         "sites": ["mangaone"],
         "keys_by_site": {"mangaone": ["disabled-key"]},

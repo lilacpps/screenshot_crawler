@@ -391,12 +391,13 @@ Books-finalizedの完成品をバックアップへ移動済みの場合は、�
 保存失敗時は行と選択を維持し、エラーを表示します。設定変更は待機中ジョブの既存の
 Watchlist版チェックに影響するため、必要に応じ最新設定で再計画してください。
 
-## トップ画面でDiscoveryのON/OFFを切り替える
+## トップ画面でIncremental対象のON/OFFを切り替える
 
-一覧の「Discovery」列で、Watchlist項目のスイッチをクリックするか、セルを選んで
+一覧の「Incremental対象」列で、Watchlist項目のスイッチをクリックするか、セルを選んで
 Spaceキーを押すと即保存します。確認画面や保存ボタンはありません。
 ONにしてもDiscoveryは開始しません。「実行対象」のチェックと実行ボタンで開始します。
-OFFはDiscovery対象から外す設定です。登録済みの話のBatch取得は停止しません。
+OFFはincrementalの巡回対象から外す設定です。fullはOFFでも実行できます。
+既存のON/OFF値はそのまま引き継ぎます。登録済みの話のBatch取得は停止しません。
 作品・サイト行の「有効N／全M件」は、検索で隠れた項目も含む集計で、一括変更はできません。
 
 保存中は「保存中」と表示し、他のスイッチ・編集・入力パス変更・ジョブ開始・GUI終了を
@@ -568,13 +569,18 @@ pipのないuv環境では `uv pip install --python .venv/Scripts/python.exe -e 
   未Discover・Scope未同期・未管理は正常な0件に置き換えません。
 - 完全Inventory証拠の日時とアクセス観測日時は別です。再試行時刻は既存Policyと
   消費記録・設定に根拠がある場合だけ表示します。値は再読込時に更新されます。
-- WatchlistのDiscovery無効とSourceの担当外は別概念です。無効keyもチェックできます。
+- WatchlistのIncremental対象OFFとSourceの担当外は別概念です。OFFのkeyもチェックできます。
 
 ## 選択実行
 
 keyを1つ以上チェックすると下部のDiscover、Batch Run、Grant-onlyが有効になります。
 検索・表示モード・フォーカスを変えても選択集合はkey単位で保持されます。
-ボタンを押すと詳細確認画面を出さず、選択したkeyでジョブを登録します。
+通常はボタンを押すと選択したkeyでジョブを登録します。
+fullは作品/key単位の実行を基本とし、OFFでも実行します。サイト行をチェックした場合や
+複数作品を選んだ場合は、site名・作品数・key数・OFFも対象になることを確認してから登録します。
+確認の初期選択はNoです。scope・個別除外・アーカイブの除外は維持します。
+CLIの`discover --site SITE --mode full`と`--all --mode full`も実行前に確認します。
+自動実行で確認を省略する場合は`--yes`を明示します。
 候補数・Quota・スキップ理由の事前計算と表示は行いません。実行結果はモニターとジョブ履歴で確認します。
 空選択はサイト全件として扱いません。Watchlist保存後も、対象keyと警告を示す
 「Full Discoveryを実行しますか？」のYes/No確認を一度表示します。通常BatchではRunボタンの
@@ -659,6 +665,12 @@ WAL形式のCatalogはP1ではエラーにします。SQLiteはread-only接続�
 [P2/P3 PROGRESS](../runbooks/gui-execution-p2-p3/PROGRESS.md)を参照してください。
 
 ## スケジュール実行とプリセット
+
+Full Discoveryは保存時に「Incremental対象OFF・今後追加する作品を含む」対象site全体の実行を
+承認します。対象siteや処理を変えると承認が外れます。旧Full設定は編集して承認・保存するまで
+実行できません。既存の未開始予約は取消し、保存後に作り直してください。
+旧予約の準備失敗で自動実行保留になった場合は、予約を整理してから「自動実行を再開」します。
+Incremental DiscoveryはONのkeyだけを巡回し、FullはOFFも対象にします。アーカイブは除外します。
 
 1. ツールバーの **スケジュール** を開きます。初回は **実行環境を紐付け** で、現在のCatalog、Watchlist、runtime、環境ファイル、保存先、ライブラリ、metricsのパスを確認します。
 2. **追加** から、名前、時刻（24時間表記のJST）、曜日、処理、対象サイトを選びます。処理はBatch Run、Grant-only、Incremental Discovery、Full Discoveryから選択します。Batch RunとGrant-onlyの上限はサイトごとに適用され、空欄は無制限です。

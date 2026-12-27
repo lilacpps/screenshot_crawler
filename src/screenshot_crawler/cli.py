@@ -209,14 +209,18 @@ def _parser() -> argparse.ArgumentParser:
     target_group.add_argument("--key")
     target_group.add_argument(
         "--site",
-        help="Synchronize all enabled Watchlist targets for this site",
+        help="Synchronize registered targets for this site (Incremental uses enabled targets only)",
     )
     target_group.add_argument(
         "--all",
         action="store_true",
-        help="Synchronize all enabled Watchlist targets in file order",
+        help="Synchronize registered targets in file order (Incremental uses enabled targets only)",
     )
     discover.add_argument("--mode", choices=("full", "incremental"), required=True)
+    discover.add_argument(
+        "--yes", action="store_true",
+        help="Confirm site/all Full Discovery, including Incremental OFF targets (for unattended use)",
+    )
     discover.add_argument(
         "--watchlist",
         type=Path,
@@ -1002,7 +1006,7 @@ async def _discover_target_locked(
     registry: DiscoveryAdapterRegistry, values: dict[str, str], cli_endpoint: str | None,
     keep_open: bool, pacer: DiscoveryPacer | None, watchlist: WatchlistService,
 ) -> DiscoveryResult:
-    if not target.enabled:
+    if mode == "incremental" and not target.enabled:
         return DiscoveryResult(
             mode=mode,  # type: ignore[arg-type]
             target_key=target.key,
@@ -1087,18 +1091,19 @@ async def _run_discover(args: argparse.Namespace) -> None:
     document = watchlist.read_document(require_file=True)
     is_multi_target = args.all or args.site is not None
     if args.all:
-        targets = [target for target in document.targets if target.enabled is True]
+        targets = [target for target in document.targets if args.mode == "full" or target.enabled is True]
         if not targets:
-            print("No enabled watchlist targets.")
+            print("No watchlist targets." if args.mode == "full" else "No enabled watchlist targets.")
             return
     elif args.site is not None:
         targets = [
             target
             for target in document.targets
-            if target.enabled is True and target.site == args.site
+            if (args.mode == "full" or target.enabled is True) and target.site == args.site
         ]
         if not targets:
-            print(f"No enabled watchlist targets for site '{args.site}'.")
+            prefix = "No watchlist targets" if args.mode == "full" else "No enabled watchlist targets"
+            print(f"{prefix} for site '{args.site}'.")
             return
     else:
         targets = [target for target in document.targets if target.key == args.key]
@@ -1112,6 +1117,21 @@ async def _run_discover(args: argparse.Namespace) -> None:
             targets.remove(target)
     if not targets:
         return
+
+    if args.mode == "full" and is_multi_target:
+        print("Full Discovery: " + ", ".join(sorted({target.site for target in targets})))
+        print(f"  works: {len({target.work_key for target in targets})}; keys: {len(targets)}")
+        print(f"  Includes Incremental OFF keys: {sum(not target.enabled for target in targets)}")
+        if not getattr(args, "yes", False):
+            if not sys.stdin.isatty():
+                raise WatchlistError("Site/all Full Discovery requires confirmation; use --yes for unattended use")
+            try:
+                answer = await asyncio.to_thread(input, "Run Full Discovery? [y/N] ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in {"y", "yes"}:
+                print("Full Discovery cancelled.")
+                return
 
     values = read_env_file(args.env_file) if args.env_file.is_file() else {}
     pacer = DiscoveryPacer(load_runtime_settings(args.crawler_config))

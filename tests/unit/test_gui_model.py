@@ -42,6 +42,24 @@ def dispose_qt_windows_on_gui_thread(qt_app):
     gc.collect()
 
 
+def test_site_selection_intent_survives_projection_reload_and_clears_with_selection(qt_app):
+    model = InventoryTreeModel(_snapshot())
+    index = model.index_for_node("site:mangaone")
+    assert model.setData(index, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    assert model.site_selected_keys == {"wk-2"}
+    model.set_view_mode(ViewMode.WORK)
+    model.set_snapshot(_snapshot())
+    assert model.site_selected_keys == model.selected_keys == {"wk-2"}
+    model.set_checked_keys({"wk-2"})
+    assert not model.site_selected_keys
+    model.set_view_mode(ViewMode.SITE)
+    index = model.index_for_node("site:mangaone")
+    assert model.setData(index, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    assert model.site_selected_keys == {"wk-2"}
+    assert model.setData(index, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+    assert not model.site_selected_keys and not model.selected_keys
+
+
 def _snapshot() -> InventorySnapshot:
     keys = []
     summaries = {}

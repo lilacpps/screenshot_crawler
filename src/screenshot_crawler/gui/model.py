@@ -28,7 +28,7 @@ NODE_ROLE = Qt.ItemDataRole.UserRole + 1
 IDENTITY_ROLE = Qt.ItemDataRole.UserRole + 2
 DISCOVERY_COLUMN = 10
 DISCOVERY_ROLE = Qt.ItemDataRole.UserRole + 3
-DISCOVERY_HELP = "Discovery対象の設定です。Batchの取得対象には影響しません。"
+DISCOVERY_HELP = "Incrementalの巡回対象の設定です。OFFでもFullは実行できます。Batchの取得対象には影響しません。"
 
 
 class ViewMode(StrEnum):
@@ -96,7 +96,7 @@ class InventoryTreeModel(QAbstractItemModel):
 
     HEADERS = (
         "実行対象", "取得済 / 対象", "直取候補", "Quota対象残", "有償未取得",
-        "状態", "最終確認", "外部取得", "スキップ", "担当外Source", "Discovery",
+        "状態", "最終確認", "外部取得", "スキップ", "担当外Source", "Incremental対象",
     )
 
     def __init__(self, snapshot: InventorySnapshot | None = None, parent: Any = None) -> None:
@@ -109,6 +109,7 @@ class InventoryTreeModel(QAbstractItemModel):
         self.sort_column = 0
         self.sort_order = Qt.SortOrder.AscendingOrder
         self.checked_keys: set[str] = set()
+        self.site_selected_keys: set[str] = set()
         self.focused_node_id: str | None = None
         self.root = TreeNode("root", "root", "")
         self._nodes: dict[str, TreeNode] = {"root": self.root}
@@ -148,6 +149,7 @@ class InventoryTreeModel(QAbstractItemModel):
             self._build_projection()
         else:
             self.checked_keys = set()
+        self.site_selected_keys.intersection_update(self.checked_keys)
         if (self.focused_node_id not in self._nodes
                 or not self._is_visible(self._nodes[self.focused_node_id])):
             self.focused_node_id = None
@@ -202,6 +204,7 @@ class InventoryTreeModel(QAbstractItemModel):
     def set_checked_keys(self, identities: Iterable[str]) -> None:
         """Replace selection using stable Watchlist identities."""
         self.checked_keys = set(identities) & self.selectable_key_identities()
+        self.site_selected_keys.clear()
         self._emit_check_updates()
 
     @property
@@ -263,7 +266,7 @@ class InventoryTreeModel(QAbstractItemModel):
     def _append_key(self, parent: TreeNode, key: KeyInventory) -> None:
         label = key.label or key.identity
         if key.target is not None and not key.target.enabled:
-            label += " (Discovery無効)"
+            label += " (Incremental対象OFF)"
         node = TreeNode(
             f"{parent.node_id}/key:{key.identity}",
             "key",
@@ -507,12 +510,15 @@ class InventoryTreeModel(QAbstractItemModel):
         checked = value in (Qt.CheckState.Checked, Qt.CheckState.PartiallyChecked, 2, 1)
         if checked:
             self.checked_keys.update(identities)
+            if node.kind == "site" and node.work_key is None:
+                self.site_selected_keys.update(identities)
         else:
             self.checked_keys.difference_update(identities)
         self._emit_check_updates()
         return True
 
     def _emit_check_updates(self) -> None:
+        self.site_selected_keys.intersection_update(self.checked_keys)
         def emit_tree(parent: TreeNode) -> None:
             for row, child in enumerate(self.visible_children(parent)):
                 index = self.createIndex(row, 0, child)
@@ -673,7 +679,7 @@ class InventoryTreeModel(QAbstractItemModel):
             key = self._key_by_identity.get(node.key_identity)
             if key and key.target:
                 lines.append(f"Watchlist key: {key.target.key}")
-                lines.append(f"Discovery: {'有効' if key.target.enabled else '無効'}")
+                lines.append(f"Incremental対象: {'ON' if key.target.enabled else 'OFF'}")
         if summary:
             lines.append(f"Scope: {summary.sync_status}")
             lines.extend(summary.diagnostics[:3])

@@ -82,6 +82,57 @@ def test_inputs_fingerprint_ignores_catalog_bytes_but_signs_runtime_and_watchlis
     assert ExecutionPlanService().input_fingerprint(request) != changed_watchlist
 
 
+def test_pre_change_full_request_requires_recreation_before_browser(tmp_path, monkeypatch):
+    import json
+
+    from screenshot_crawler.management import execution
+
+    request = _request(tmp_path, action="discover")
+    CatalogService(request["catalog_path"]).initialize()
+    service = ExecutionPlanService()
+    current = service.input_fingerprint(request)
+    original_dumps = json.dumps
+
+    def old_payload(value, **kwargs):
+        if isinstance(value, dict) and "discovery_switch_scope" in value:
+            value = {key: item for key, item in value.items() if key != "discovery_switch_scope"}
+        return original_dumps(value, **kwargs)
+
+    with monkeypatch.context() as old:
+        old.setattr(execution.json, "dumps", old_payload)
+        request["plan_fingerprint"] = service.input_fingerprint(request)
+    assert request["plan_fingerprint"] != current
+    monkeypatch.setattr("screenshot_crawler.execution_worker._discover_target",
+                        lambda **kwargs: pytest.fail("old Full request entered browser"))
+    with pytest.raises(RuntimeError, match="changed after confirmation"):
+        asyncio.run(_run(request))
+
+
+@pytest.mark.parametrize("mode", ["full", "incremental"])
+def test_inputs_worker_runs_full_with_only_incremental_off_keys(tmp_path, monkeypatch, mode):
+    from screenshot_crawler.discovery.models import DiscoveryResult
+
+    request = _request(tmp_path, action="discover")
+    WatchlistService(request["watchlist_path"]).set_enabled("key-a", False)
+    request["mode"] = mode
+    request["plan_fingerprint"] = ExecutionPlanService().input_fingerprint(request)
+    calls = []
+
+    async def discover(**kwargs):
+        calls.append(kwargs["target"])
+        return DiscoveryResult(mode, "key-a", 0, 0, 0, True, "exhausted", ())
+
+    monkeypatch.setattr("screenshot_crawler.execution_worker._discover_target", discover)
+    if mode == "incremental":
+        with pytest.raises(RuntimeError, match="at least one enabled"):
+            asyncio.run(_run(request))
+        assert not calls
+    else:
+        asyncio.run(_run(request))
+        assert len(calls) == 1 and not calls[0].enabled
+    assert not WatchlistService(request["watchlist_path"]).get("key-a").enabled
+
+
 def test_inputs_fingerprint_uses_worker_defaults_when_paths_are_omitted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

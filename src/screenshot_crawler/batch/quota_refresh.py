@@ -86,9 +86,6 @@ class QuotaDiscoveryRefresh:
         ):
             raise BatchExecutionError("Quota Discovery refresh ownership changed")
         target = targets[0]
-        if not target.enabled:
-            self.last_skip_reason = "discovery_disabled"
-            return None
         key = candidate.site, candidate.work_id
         if key not in self.processed:
             if self.full_discovery_counts.get(candidate.site, 0) >= MAX_FULL_DISCOVERIES_PER_SITE:

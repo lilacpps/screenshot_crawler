@@ -100,6 +100,12 @@ class ScheduleDialog(QDialog):
         self.resource_warning.setWordWrap(True)
         layout.addWidget(self.resource_warning)
         layout.addWidget(self.approval)
+        self.full_warning = QLabel()
+        self.full_warning.setWordWrap(True)
+        layout.addWidget(self.full_warning)
+        self.full_approval = QCheckBox("対象サイト全体のFull Discoveryを承認する")
+        self.full_approval.setChecked(bool(config and config.allow_full_discovery))
+        layout.addWidget(self.full_approval)
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setStyleSheet("color: #ae2d25")
@@ -121,6 +127,7 @@ class ScheduleDialog(QDialog):
 
     def _reset_approval(self) -> None:
         self.approval.setChecked(False)
+        self.full_approval.setChecked(False)
 
     def _capture_draft(self) -> None:
         self._selected_sites = {site for site, (check, _) in self._site_controls.items() if check.isChecked()}
@@ -148,6 +155,8 @@ class ScheduleDialog(QDialog):
         can_consume = action in {"batch_run", "grant_only"}
         self.approval.setVisible(can_consume)
         self.resource_warning.setVisible(can_consume)
+        self.full_approval.setVisible(action == "discover_full")
+        self.full_warning.setVisible(action == "discover_full")
         site_panel = QWidget()
         rows = QVBoxLayout(site_panel)
         self._site_controls.clear()
@@ -189,6 +198,14 @@ class ScheduleDialog(QDialog):
         for check, resource in self._site_controls.values():
             check.setEnabled(not all_sites)
             resource.setEnabled(all_sites or check.isChecked())
+        selected = [site for site, (check, _) in self._site_controls.items()
+                    if all_sites or check.isChecked()]
+        scope = "対応する全サイト" if all_sites else ", ".join(selected) or "未選択"
+        count = sum(self._site_counts[site] for site in selected)
+        self.full_warning.setText(
+            f"対象: {scope} / 現在 {count} key。Incremental対象OFFと今後追加する作品も含め、"
+            "アーカイブを除く全登録作品を実行時の最新Watchlistから選びます。"
+        )
 
     def _save(self) -> None:
         self._capture_draft()
@@ -209,6 +226,7 @@ class ScheduleDialog(QDialog):
                 default_resource=self.default_resource.currentData() if is_grant and all_sites else None,
                 limit=int(limit) if limit else None,
                 allow_resource_consumption=self.approval.isChecked() if action in {"grant_only", "batch_run"} else False,
+                allow_full_discovery=self.full_approval.isChecked() if action == "discover_full" else False,
             )
             validate_schedule_choices(config)
         except (ValueError, TypeError) as exc:

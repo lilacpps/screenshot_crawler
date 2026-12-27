@@ -28,6 +28,7 @@ DiscoveryServiceはCatalog lockを保持する元のTaskで実行し、別Task�
 行う。別TaskへのCatalog lock ownerの移し替えや、排他ルールの緩和は行わない。
 
 ユーザー指定の上限は、同一siteの1 Batch run全体で自動Full最大3回、同一Work最大1回。
+WatchlistのIncremental対象OFFも元keyだけのFull復旧を実行でき、既存の所有・範囲・権利確認を維持する。
 全resource passで共有し、失敗・中止でも返却しない。同じWorkの別resource要求では一度の
 完全同期を共用する。再選択先でも再び読める状態になった場合に再Fullしない。
 Full後に元話の公開無料化を確認できなければ、そのrunでは同siteの追加自動Fullを止める。
@@ -1612,7 +1613,8 @@ keys and saved revision. MainWindow reloads (deferring another read when one is
 already in flight) and offers a single Full Yes/No confirmation with the existing
 execution preview. Yes queues the existing worker; No only saves. Inventory
 execution checks remain unchanged. Changed inputs are rejected by revision and
-worker fingerprint checks, disabled keys stay disabled; selection/Discovery
+worker fingerprint checks. Full executes OFF keys while keeping their Incremental
+setting OFF; selection/Discovery
 failures never auto-retry. Normal Batch acquisition follows the single-retry
 contract at the start of this note.
 Normal Full reflects per-key flags; no implicit Scope apply occurs. Pending outer
@@ -1892,13 +1894,13 @@ CLI reason/continuation cases pass with an explicitly isolated Catalog path.
 
 ## Windows inventory GUI, execution, and jobs (P2/P3, 2026-10-24)
 
-The main window now includes a `Discovery` ON/OFF column beside `実行対象`
+The main window includes an `Incremental対象` ON/OFF column beside `実行対象`
 (2026-10-31). Each managed Watchlist key has a delegate-painted switch with
 mouse and Space/Select support; parents show enabled/total counts over all
 managed descendants, including hidden keys. Catalog-only rows show a dash.
 The logical column is appended to retain existing numeric column/sort identities.
-Editor Inventory models remain read-only. `enabled` continues to control only
-Discovery: OFF keys stay visible and Batch-selectable, and acquisition flags,
+Editor Inventory models remain read-only. `enabled` controls only
+Incremental Discovery: Full runs OFF keys, which stay visible and Batch-selectable. Acquisition flags,
 numbering, Catalog and ZIP data are unaffected. No Discovery or Full prompt is
 triggered. The former main-window read-only label now distinguishes Catalog
 viewing from Watchlist editing.
@@ -1920,8 +1922,8 @@ The main selection, focus, expansion, view/filter/sort and scroll are preserved.
 Write failure leaves the prior display, requires reload and never retries;
 post-commit read/Inventory refresh failure is reported as saved with stale display,
 not as an unsaved edit. A visible warning explains that waiting jobs retain their
-old configuration fingerprint and may stop after any Watchlist edit. No CLI,
-schema, browser or site behavior changes are introduced.
+old configuration fingerprint and may stop after any Watchlist edit. The switch
+save itself writes only Watchlist and never opens a browser or changes Catalog.
 
 Work archiving (2026-11-06) adds optional top-level `archived_work_keys` to
 Watchlist. Omitted means empty; duplicate/non-string/blank/untrimmed entries and
@@ -2018,6 +2020,8 @@ quota, numbering, output-collision and cancellation guards remain authoritative.
 Configuration drift stops execution without automatic retry. Legacy persisted
 plan-bound jobs retain their original preflight. Watchlist-save Full retains one
 compact target/warning Yes/No confirmation, with no candidate count/hash display.
+Full from multiple Works or a top-level site checkbox also asks once with sites,
+distinct Work/key counts and OFF inclusion. Single-Work Full has no extra prompt.
 Metrics writer paths are emitted as
 structured events and stored on the site task; a zero-candidate task carries a
 `no_candidates` reason rather than implying acquisition success. Grant-only is
@@ -2095,8 +2099,11 @@ the Piccoma namespace; non-Piccoma request fingerprints remain unchanged.
 Optional path defaults are resolved identically for signing and execution only
 on the new path. Legacy payloads retain their original empty/omitted values for
 old plan validation. New-path input checks run before and after reading targets
-to reject configuration changes during validation. All-disabled Discover stops;
-mixed selections skip disabled targets. Batch keeps Discovery enable state
+to reject configuration changes during validation. All-disabled Incremental stops;
+mixed Incremental selections skip OFF targets. Full includes OFF targets.
+Full input/legacy preview fingerprints include `discovery_switch_scope=incremental`;
+old queued Full jobs must be recreated, even when Watchlist bytes are unchanged.
+Batch keeps Incremental enable state
 independent of acquisition eligibility.
 
 2026-10-29 verification uses isolated Catalog/Watchlist/output fixtures, Qt
@@ -2167,7 +2174,7 @@ alone therefore does not establish a Watchlist scope.
 
 Watchlist targets accept optional positive-integer `archive_order`. Within a
 `work_key`, every target must set it or none may set it, and values must be
-unique. `enabled` continues to control Discovery execution only. The `watch add`
+unique. `enabled` controls Incremental execution only. The `watch add`
 CLI accepts `--archive-order`; editing a group still requires an atomic complete
 set of orders. Commentless Watchlist changes are serialized and revalidated
 before atomic replacement. A comment-bearing file allows safe scalar
@@ -4056,7 +4063,7 @@ does not write `quota_started_at`. There is no schema change, quota capacity,
 ticket consumption, or site-specific Planner/Executor behavior. Adapter entry
 remains `auto`/`direct`; quota entry remains rejected.
 
-`DiscoveryService`（`src/screenshot_crawler/discovery/`）は、呼び出し元が用意したPlaywright Page、enabledな`WatchlistTarget`、`full`または`incremental` modeを受け取る。Chrome launch、CDP endpoint、profile、Browser Session lifecycleはServiceやDiscovery Adapterに持たせない。targetの`work_key`でWorkをfind/createし、Work titleは新規作成時だけ`label`から初期化する。author/genreは観測値が非NULLでWork側がNULLの場合だけ補完し、既存値を上書きしない。
+`DiscoveryService`（`src/screenshot_crawler/discovery/`）は、呼び出し元が用意したPlaywright Page、`WatchlistTarget`、`full`または`incremental` modeを受け取る。`enabled=false`はincrementalだけを`stopped_reason=disabled`でskipし、fullはOFFでも実行する。Chrome launch、CDP endpoint、profile、Browser Session lifecycleはServiceやDiscovery Adapterに持たせない。targetの`work_key`でWorkをfind/createし、Work titleは新規作成時だけ`label`から初期化する。author/genreは観測値が非NULLでWork側がNULLの場合だけ補完し、既存値を上書きしない。
 
 `DiscoveryAdapter.iter_records()` yields site-neutral `DiscoveredRecord` values. Adapters do not access Catalog; the service injects `site` and `discovery_key` from the target. Current real-site adapters include Manga ONE, BookWalker, Magapoke, and Piccoma. Piccoma supports episode-list Discovery, fresh access verification, normal ticket-backed Batch, and grant-only Work (`work_ticket`) and Binge (`binge_ticket`) entry. Synthetic local Batch coverage and historical two-product live Discovery-to-ZIP/native WebP evidence are summarized in `note/09_piccoma.md`; those older live capture results are not proof of the later grant-only contract. Other layouts/resources and unobserved draw/backdrop variants remain unsupported. BookWalker Discovery accepts Watchlist series-list targets only.
 
@@ -4084,11 +4091,12 @@ site別の取得・同期範囲、検証と制約は[incremental調査一覧](in
 
 `discover` は `--key KEY`、`--site SITE`、`--all` のmutually exclusive required
 groupを持つ。`--key` は従来どおり1 targetを処理する。`--site SITE` は
-`WatchlistService.list_targets()` のfile orderから `target.enabled is True` かつ
-`target.site == SITE` のtargetだけを選び、site名のalias変換は行わない。`--all` は
-enabled target全件を同じ順番で選ぶ。disabled targetはDiscoveryServiceへ渡さない
-ため、Catalogの既存stateは変更されない。`--all` の0件は
-`No enabled watchlist targets.`、`--site` の0件は site名を含むメッセージを出して、
+`WatchlistService.list_targets()` のfile orderから `target.site == SITE` のtargetを選び、
+site名のalias変換は行わない。`--all` は全登録targetを同じ順番で選ぶ。
+incrementalだけは`target.enabled is True`に絞り、OFFをServiceへ渡さない。
+fullはOFFでも対象とし、scope・個別除外・Archived Workの除外を維持する。`--all` の0件は
+incrementalで`No enabled watchlist targets.`、fullで`No watchlist targets.`、
+`--site` の0件はsite名を含むメッセージを出して、
 どちらも接続・Catalog初期化なしで正常終了する。
 
 `--site` と `--all` ではtargetごとにendpointを解決し、`BrowserSession.connect()`、new Page、
@@ -4101,9 +4109,36 @@ enabled target全件を同じ順番で選ぶ。disabled targetはDiscoveryServic
 `DiscoveryResult.stopped_reason == "incomplete"`もtarget failureとして扱い、
 `Discovery incomplete`を表示する。全target後にsummaryを表示し、`--site` ではsiteも
 表示する。1件以上の失敗は`DiscoveryAllError`からCLI non-zeroへ変換する。全成功と
-enabled target 0件は正常終了する。`--site --keep-open` と `--all --keep-open`は
+mode別選択target 0件は正常終了する。`--site --keep-open` と `--all --keep-open`は
 target単位で接続を閉じるlifecycleのためCLI validationで拒否し、従来の
 `--key --keep-open`だけを維持する。
+
+Fullは作品/key単位の明示実行を基本とする。CLIの`--site/--all --mode full`は
+site名・作品数・key数・Incremental OFF件数を表示し、Catalog初期化・CDP前に確認する。
+既定No、EOFはキャンセル。非対話実行は明示`--yes`が必要である。
+GUIも複数Workまたはトップレベルsite行から選んだFullに既定Noの確認を一度表示する。
+同一Workの複数key/サイトは通常追加確認なし。Watchlist保存後は既存の一度の確認を維持し、
+OFFも実行する旨を表示する。site行由来の選択はprojection変更後も保持し、解除/選択置換で除く。
+スイッチをONへ書き換えずにFullを実行し、保存済みの巡回設定は維持する。
+
+定期Fullは`ScheduleConfig.allow_full_discovery=true`を保存時に明示承認する。
+対象siteの全登録Work（OFFと今後の追加を含む）が対象で、action/site変更で承認を解除する。
+旧JSONはfalseで読めるが、承認して保存し直すまでFullの有効化・手動preset・自動準備を拒否する。
+旧予約もその時点の設定を保持するため再作成が必要。
+旧予約の準備拒否は既存の自動実行保留規則に従い、予約整理後に明示再開する。
+Batch quota復旧の元keyだけの有界Fullも
+Incremental OFFで抑制せず、元Source/Work/選択key/Archived/権利確認と回数・時間上限を維持する。
+本変更の検証は隔離Catalog/Watchlistと人工CLI/Qtで行い、実サイトのDiscoveryは未実施。
+関連Unit/Qt Integration 478件がpass（skip 0）。変更ファイルのRuffはpass。
+最終GUI再検証55件、実行境界/GUI smoke再検証117件もpass（skip 0）。
+全13,805ケースを先行ログと6組のXMLで重複・欠落なく照合し、13,803 passed / 2 failed / skip 0。
+単一の連続full-runではなく分割したfull coverageで、Integration/Research/Unitをすべて含む。
+失敗はChampioncrossの`test_work_ticket_native_conflict_before_proof_is_unconfirmed`
+（期待する文書navigationが2回に対し1回）とYoung Animalの
+`test_younganimal_drains_offscreen_prefetch_before_selecting_capture[rendered]`
+（generic locator/screenshot fallback未対応）。両方とも変更前HEAD `51019c76`の隔離展開でも
+同じ失敗を再現し、当該Adapter/Core/テストは本変更で編集していない。
+全体Ruffには未変更Manga ParkのDTZ001が2件残る。実サイトのLive検証は未実施。
 
 cross-site duplicateは同じWork内の別Itemについて、kind/orderが一致する場合だけ候補をwarningにする。warningはmerge、reparent、delete、completed化を行わない。
 

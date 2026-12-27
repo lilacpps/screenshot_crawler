@@ -438,6 +438,48 @@ def test_watchlist_full_no_does_not_queue(tmp_path, qt_app, monkeypatch):
     window.close()
 
 
+@pytest.mark.parametrize("scope", ["single", "site", "multiple"])
+@pytest.mark.parametrize("approve", [False, True])
+def test_full_switch_off_and_broad_confirmation(tmp_path, qt_app, monkeypatch, scope, approve):
+    from dataclasses import replace
+
+    from PySide6.QtCore import Qt
+
+    window = _window(tmp_path, qt_app)
+    snapshot = window.model.snapshot
+    off_key = "sample-0003"
+    if scope == "site":
+        # Even a site containing only one Work needs confirmation when the
+        # operator selected its site checkbox.
+        window.set_snapshot(replace(snapshot, keys=tuple(key for key in snapshot.keys if key.identity == off_key)))
+        window.model.set_checked_keys(set())
+        site = window.model.snapshot.keys[0].site
+        index = window.model.index_for_node(f"site:{site}")
+        assert window.model.setData(index, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    else:
+        window.model.set_checked_keys({off_key, "sample-0004"} if scope == "multiple" else {off_key})
+    questions = []
+    queued = []
+    monkeypatch.setattr(window, "_start_execution", queued.append)
+
+    def ask(*args):
+        questions.append(args)
+        return QMessageBox.StandardButton.Yes if approve else QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", ask)
+    window._show_execution_preview("discover", force_full=True)
+    assert len(questions) == (0 if scope == "single" else 1)
+    assert len(queued) == int(scope == "single" or approve)
+    if questions:
+        assert "Incremental対象OFF" in questions[0][2]
+        assert "サイト:" in questions[0][2] and "作品 /" in questions[0][2]
+        assert questions[0][-1] == QMessageBox.StandardButton.No
+    if queued:
+        assert off_key in queued[0].selected_keys
+    assert not WatchlistService(snapshot.watchlist_path).get(off_key).enabled
+    window.close()
+
+
 def test_gui_rejects_mixed_incremental_before_queue_and_keeps_full_flow(
     tmp_path, qt_app, monkeypatch
 ):
@@ -499,6 +541,7 @@ def test_gui_rejects_mixed_incremental_before_queue_and_keeps_full_flow(
         supported_key.identity,
     }
     window.model.set_checked_keys({ebook_key.identity, supported_key.identity})
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     window._show_execution_preview("discover", force_full=True)
     assert len(queued) == 2 and queued[1].mode == "full"
     assert set(queued[1].selected_keys) == {ebook_key.identity, supported_key.identity}

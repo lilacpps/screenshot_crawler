@@ -57,6 +57,7 @@ class ScheduleConfig:
     default_resource: str | None = None
     limit: int | None = None
     allow_resource_consumption: bool = False
+    allow_full_discovery: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -70,7 +71,7 @@ class ScheduleConfig:
         if self.action not in SCHEDULE_ACTIONS:
             raise ValueError("unsupported schedule action")
         if any(type(flag) is not bool for flag in (
-            self.enabled, self.all_sites, self.allow_resource_consumption
+            self.enabled, self.all_sites, self.allow_resource_consumption, self.allow_full_discovery
         )):
             raise ValueError("schedule flags must be boolean")
         if (not isinstance(self.sites, (tuple, list))
@@ -114,6 +115,9 @@ class ScheduleConfig:
     @classmethod
     def from_json(cls, value: str) -> ScheduleConfig:
         data = json.loads(value)
+        # Old presets remain readable, but Full cannot dispatch until approved.
+        if isinstance(data, dict):
+            data.setdefault("allow_full_discovery", False)
         if not isinstance(data, dict) or data.keys() != cls.__dataclass_fields__.keys():
             raise ValueError("invalid schedule configuration")
         return cls(**data)

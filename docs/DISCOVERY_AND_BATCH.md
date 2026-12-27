@@ -10,6 +10,7 @@
 - 登録済みの同じkey・site・Work・Source identity、選択key、enabled/archiveと取得範囲を
   検証し、既存DiscoveryServiceでそのkeyだけをFull同期する。Catalogへの直接writeは禁止。
 - 同じsiteの1 Batch run全体で自動Fullは最大3回、同一Workは最大1回。
+- WatchlistのIncremental対象OFFは、この元keyだけの有界Full復旧を抑制しない。
   resource passをまたいで共有し、開始前に回数を記録し、失敗・中止で返却しない。
 - Fullがcompleteで、元の同一Sourceがavailable/freeへ変わった場合だけ、同じkey・Work・
   requested resourceの別quota候補を再計画する。元話と既存の失敗除外話を再選択しない。
@@ -1724,7 +1725,7 @@ fields:
 - `work_key`: Workのstable identity。DB内部idとは別で、同じWorkの複数site target間で共有する
 - `site`: Discovery Adapter名
 - `url`: 作品ページ、シリーズページ等のDiscovery起点URL
-- `enabled`: Discovery対象に含めるか。defaultは `true`
+- `enabled`: incrementalの巡回対象に含めるか。defaultは `true`。fullはOFFでも対象にする。
 - `label`: 人間向けの必須表示名。新規Work作成時の初期titleにも使うが、identity authorityにはしない
 
 `key` と `work_key` はURLやlabel変更後も維持する。1つのWorkにMangaOneとBookWalker等の
@@ -2937,8 +2938,8 @@ watch enable --key ...
 watch disable --key ...
 
 discover --key KEY --mode full|incremental
-discover --site SITE --mode full|incremental
-discover --all --mode full|incremental
+discover --site SITE --mode full|incremental [--yes]
+discover --all --mode full|incremental [--yes]
 
 catalog list [...filters...]
 
@@ -2959,14 +2960,21 @@ crawl --site ... --url ...
 
 defaultは `access_strategy=auto`、metadata未指定とし、既存CLI互換を維持する。
 
-Watchlist全件実行時は `enabled=true` のtargetだけを対象とする。
+Watchlistの `enabled` はincremental専用の巡回設定とする。既存値とYAML名は維持する。
+fullは作品/key単位の明示実行を基本とし、OFFでも実行できる。
+登録済みscope・個別除外・Archived Workの除外は両modeで維持する。
 
 `discover` のtarget selectorは `--key KEY`、`--site SITE`、`--all` の
 mutually exclusive required groupである。`--site SITE` は
-`WatchlistService.list_targets()` のfile orderを維持し、`enabled is True` かつ
-`target.site == SITE` のtargetだけを順番にDiscoveryへ渡す。site名のalias変換は
-行わない。`--all` はenabled target全件を同じ順番で対象にする。disabled targetは
-Discovery Serviceへ渡さず、Catalogにも副作用を与えない。
+`WatchlistService.list_targets()` のfile orderを維持し、`target.site == SITE` の
+targetを選ぶ。site名のalias変換は行わない。`--all` は全登録targetを同じ順番で選ぶ。
+incrementalだけは `enabled is True` に絞り、OFF targetをServiceへ渡さない。
+`--key`、CLI/worker共通実行境界、Discovery Serviceも同じmode別判定を行う。
+
+`--site/--all --mode full` は対象site・作品数・key数・OFF件数を表示し、
+CDP接続・Catalog初期化前にYes/No確認する（既定No）。EOFはキャンセルとする。
+非対話環境は明示 `--yes` が必要で、承認がなければ実行を拒否する。
+`--key --mode full` は追加確認なしで実行する。
 
 `--site` と `--all` は単なるCLI orchestrationであり、各targetについて既存の
 `DiscoveryService.discover(page, target, mode)`を呼び出す。targetごとに
@@ -2981,7 +2989,7 @@ CLIは`--crawler-config PATH`（既定`crawler.yaml`）、GUIは既存`runtime_p
 実行開始時に1回読み込む。CLI/GUI共通の`_discover_target()`はlocal検証後、
 次のCDP接続前に直前targetのsite設定分だけ待つ。前targetのPage close/disconnect後に
 適用し、最初・単一target・末尾には待機を追加しない。site切り替えでも状態を引き継ぐ。
-disabled/local capability rejectは待機せず状態も更新しない。接続attempt以降の失敗・
+incrementalのOFF/local capability rejectは待機せず状態も更新しない。接続attempt以降の失敗・
 incomplete後にCLIが続行する場合も待機する。GUIは待機中も200ms以内の間隔で停止要求を確認する。
 full/incremental/boundedと同一Work内の別keyも同じ規則で、実行を跨ぐ状態は保存しない。
 Batchの`inter_candidate_delay_ms`とsite内の一覧ページ間待機は独立して維持する。
@@ -2991,7 +2999,7 @@ Batchの`inter_candidate_delay_ms`とsite内の一覧ページ間待機は独立
 （`--site` ではsiteも）、target数、
 成功数、失敗数と失敗理由を表示する。例外failureに加えて、DiscoveryResultの
 `stopped_reason=incomplete`もtarget failureとして扱う。後続targetは続行し、
-1件以上失敗した場合はCLI全体がnon-zero exitとなる。全成功またはenabled target
+1件以上失敗した場合はCLI全体がnon-zero exitとなる。全成功またはmode別選択target
 0件は正常終了する。`--site` の0件時は site名を含むメッセージを表示する。
 DiscoveryResultのoptional `error` は捕捉した `DiscoveryIncompleteError` の
 具体的な理由を保持する（成功時は `None`）。単一keyと複数targetのCLIはこの理由を
@@ -3032,7 +3040,7 @@ DiscoveryResultのoptional `error` は捕捉した `DiscoveryIncompleteError` �
 
 - targetをadd/remove/list/enable/disableできる
 - `key` が一意である
-- disabled targetは通常Discovery対象にならない
+- disabled targetはincremental対象にならず、fullでは対象になる
 - remove/disableで既存Catalog dataを削除しない
 
 ### Discovery
@@ -3220,7 +3228,8 @@ under one revision CAS/atomic replacement; it never performs Catalog registratio
 After save the GUI reloads Inventory and offers one explicit Full confirmation
 for added/scope/URL-changed keys and all keys affected by ordering changes.
 Yes queues the existing fingerprint-checked worker; No preserves the saved
-configuration without running Discovery. Disabled keys stay disabled. Each
+configuration without running Discovery. OFF keys run Full without changing their
+Incremental setting. Each
 successful Full reflects its key's flags through the existing mechanism;
 partial failure retains saved settings and prior failed-key flags without auto
 retry or implicit scope apply. Old flags govern pending outer-boundary changes;
@@ -3543,9 +3552,9 @@ crawl_pages          # page単位履歴が本当に必要になった場合
 
 ## 17. Windows GUI P2/P3 selected execution and job management
 
-Main-window Discovery switches immediately persist a key's Watchlist `enabled`
+Main-window `Incremental対象` switches immediately persist a key's Watchlist `enabled`
 using revision CAS; they do not start a job, alter execution checks, apply scope
-flags or change Batch selection. OFF keys remain selectable for Batch. Parent
+flags or change Batch selection. OFF keys remain selectable for Full and Batch. Parent
 counts include all registered descendants. Save/refresh excludes GUI starts and
 active jobs/dirty editors exclude switching. Existing queued requests are not
 re-signed after a toggle: their Watchlist configuration drift check still applies.
@@ -3568,6 +3577,10 @@ planning uses the latest Catalog at execution and retains its existing guards.
 Earlier queued jobs may update Catalog without invalidating a request; changed
 configuration still stops it. Legacy persisted plan fingerprints retain their
 original preflight. Watchlist-save Full keeps one target/warning Yes/No prompt.
+Full across multiple Works or from a top-level site checkbox also requires one
+confirmation (default No), showing sites, distinct Work/key counts and OFF inclusion.
+Single-Work/key Full requires no additional prompt. Existing Full request
+fingerprints predate this switch contract and must be recreated before execution.
 The worker appends structured candidate/resource/task events to JSONL. The GUI does
 not parse stdout; it records the metrics writer's emitted path and sanitized
 stdout/stderr references. The GUI's `安全停止` requests a cooperative stop at safe
@@ -3584,9 +3597,14 @@ are recorded in [P2/P3 PROGRESS](../runbooks/gui-execution-p2-p3/PROGRESS.md).
 The GUI scheduler stores its configuration and reservations in the management
 DB. At dispatch it turns the bound site selection into an exact key set from
 the latest Watchlist and builds the same signed execution request as manual
-selection. Archived Works are excluded. Watchlist `enabled` applies to
-Discovery, and acquisition eligibility remains governed by the existing
+selection. Archived Works are excluded. Watchlist `enabled` applies only to
+Incremental Discovery, and acquisition eligibility remains governed by the existing
 Planner and Site Policy. Explicit unsupported resources stop preparation.
+Full presets require `allow_full_discovery=true`, explicitly approved in the
+editor for the saved sites, including OFF keys and future registered Works.
+Changing action/sites clears the editor approval. Old JSON lacking this flag
+loads with false and cannot prepare or enable Full until edited and approved.
+Existing unstarted old reservations also require approval and re-creation.
 For all-site presets, unsupported sites are excluded with a recorded reason.
 See [GUI scheduler operation](GUI_README.md#スケジュール実行とプリセット).
 

@@ -406,7 +406,8 @@ class SchedulesPage(QWidget):
         if not self._same_context():
             return
         snapshot = self.window.model.snapshot
-        counts = Counter(key.site for key in snapshot.keys if key.target is not None)
+        counts = Counter(key.site for key in snapshot.keys
+                         if key.target is not None and key.work_key not in snapshot.archived_work_keys)
         dialog = ScheduleDialog(counts, schedule.config if schedule else None, self)
         try:
             if not dialog.exec():
@@ -464,6 +465,9 @@ class SchedulesPage(QWidget):
             active_run is not None and active_run["schedule_id"] == selected.schedule_id
         )
         text = f"{config.name} の保存済み設定を実行しますか？\n{ACTION_LABELS[config.action]}"
+        if config.action == "discover_full":
+            scope = "対応する全サイト" if config.all_sites else ", ".join(config.sites)
+            text += f"\n対象: {scope}\nIncremental対象OFF・今後追加する作品も含む全登録作品（アーカイブ除外）"
         if config.allow_resource_consumption:
             text += f"\n\n{RESOURCE_WARNING}"
         if duplicate:

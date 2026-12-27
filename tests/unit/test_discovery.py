@@ -759,14 +759,15 @@ async def test_incremental_duplicate_known_source_does_not_increase_streak(
     assert web.locator == "https://example.test/latest"
 
 
-async def test_disabled_target_does_not_create_work(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["full", "incremental"])
+async def test_disabled_target_only_skips_incremental(tmp_path: Path, mode: str) -> None:
     adapter = FakeDiscoveryAdapter([record("never")])
     service, catalog, watch_target = setup_service(
         tmp_path, adapter, watch_target=target(enabled=False)
     )
-    result = await service.discover(FakePage(), watch_target, "full")
-    assert result.stopped_reason == "disabled"
-    assert catalog.list_works() == []
+    result = await service.discover(FakePage(), watch_target, mode)
+    assert result.stopped_reason == ("exhausted" if mode == "full" else "disabled")
+    assert len(catalog.list_works()) == (1 if mode == "full" else 0)
 
 
 @pytest.mark.parametrize(

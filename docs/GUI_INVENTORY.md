@@ -125,20 +125,22 @@ archived descendants in Normal. Work-row context menus save or restore the
 whole work_key through the Watchlist-only locked/CAS worker. Inventory keeps
 all Catalog data and parent summary counts; archiving does not change domain
 counts or numbering. The separate Watchlist maintenance tree uses All.
-Reload intersects it with current keys and reports removals. Disabled discovery
-keys remain selectable and visibly disabled for Discovery. Unmanaged groups
+Reload intersects it with current keys and reports removals. Incremental OFF
+keys remain selectable and visibly marked; Full and Batch can run them. Unmanaged groups
 cannot become execution targets. Search matches title, label, key and site;
 matching descendants retain ancestors. Sorting is among siblings, numeric for
 counts; unsorted key order uses archive_order or Watchlist file order.
 
 The main tree labels the execution checkbox column `実行対象` and visually places
-the `Discovery` switch column next to it. Its logical column is appended so
+the `Incremental対象` switch column next to it. Its logical column is appended so
 existing numeric-count/sort columns retain their identities. Managed key rows
 display ON/OFF, while site/Work parents display read-only enabled/total counts
 over all managed descendants, including filtered-out keys. Catalog-only groups
 display a dash. A painted delegate supports switch clicks and Space/Select;
 switch interaction does not change execution checks or focused details. Editor
-Inventory trees retain read-only Discovery values.
+Inventory trees retain read-only Incremental values. Full from a top-level site
+selection or multiple Works requires a default-No confirmation before queueing;
+the model retains site-checkbox selection intent across projection changes.
 
 Visible child lists and node visibility are cached for each projection/filter
 state so Work-view row lookup does not rescan every sibling during scrolling.

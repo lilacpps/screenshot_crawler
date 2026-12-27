@@ -355,7 +355,7 @@ class _SaveWorker(QRunnable):
 class WatchlistEditorModel(QAbstractTableModel):
     """Virtual table model for Watchlist rows; edits stay in memory."""
 
-    HEADERS = ("key", "work", "site", "enabled", "label", "url", "archive_order")
+    HEADERS = ("key", "work", "site", "Incremental対象", "label", "url", "archive_order")
 
     def __init__(self, targets: Iterable[WatchlistTarget] = (), parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -491,7 +491,7 @@ class AddWatchlistKeyDialog(QDialog):
         self.site_edit = QLineEdit()
         self.url_edit = QLineEdit()
         self.label_edit = QLineEdit()
-        self.enabled_edit = QCheckBox("有効")
+        self.enabled_edit = QCheckBox("Incremental対象（OFFでもFullは実行可能）")
         self.enabled_edit.setChecked(True)
         for name, widget in (
             ("key", self.key_edit), ("work_key", self.work_edit),
@@ -691,7 +691,7 @@ class WatchlistEditorPage(QWidget):
         form = QFormLayout()
         self.label_edit = QLineEdit()
         self.url_edit = QLineEdit()
-        self.enabled_edit = QCheckBox("有効")
+        self.enabled_edit = QCheckBox("Incremental対象（OFFでもFullは実行可能）")
         self.from_edit = QLineEdit()
         self.through_edit = QLineEdit()
         self.order_edit = QLineEdit()

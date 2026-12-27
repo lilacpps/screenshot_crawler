@@ -210,7 +210,7 @@ def build_execution_request(
             raise ValueError(f"invalid Watchlist key selection: {identity}")
         selected.add(identity)
         by_site.setdefault(target.site, []).append(identity)
-        if action == "discover" and target.enabled:
+        if action == "discover" and (mode == "full" or target.enabled):
             if discovery_registry is None:
                 from screenshot_crawler.cli import _discovery_registry
 
@@ -432,6 +432,10 @@ class ExecutionPlanService:
                 for site in sites
             },
         }
+        # Previously confirmed Full jobs skipped OFF keys. Require a fresh
+        # request when upgrading to the incremental-only switch contract.
+        if values.get("action") == "discover" and values.get("mode") == "full":
+            payload["discovery_switch_scope"] = "incremental"
         digest = hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -509,7 +513,7 @@ class ExecutionPlanService:
             if key.target is None:
                 skipped.append((identity, "unmanaged"))
                 continue
-            if not key.target.enabled:
+            if not key.target.enabled and not (action == "discover" and mode == "full"):
                 skipped.append((identity, "disabled"))
             if action != "discover" and key.summary.sync_status in {"binding_mismatch", "error"}:
                 blockers.append(
@@ -531,7 +535,7 @@ class ExecutionPlanService:
             if counts is None:
                 continue
             if action == "discover":
-                candidate_count += 1 if key.target is not None and key.target.enabled else 0
+                candidate_count += 1 if key.target is not None and (mode == "full" or key.target.enabled) else 0
             else:
                 candidate_count += counts.direct + counts.quota
         eligible_keys = {key.identity for key in selected_records}
@@ -542,7 +546,7 @@ class ExecutionPlanService:
                 identity for identity in selected.selected_keys if identity in eligible_keys
             )
         if action == "discover" and not any(
-            key.target is not None and key.target.enabled for key in selected_records
+            key.target is not None and (mode == "full" or key.target.enabled) for key in selected_records
         ):
             blockers.append("Discover requires at least one enabled Watchlist key")
         if limit is not None and limit < 1:
@@ -600,6 +604,8 @@ class ExecutionPlanService:
         }
         if allow_quota_access:
             payload["allow_quota_access"] = True
+        if action == "discover" and mode == "full":
+            payload["discovery_switch_scope"] = "incremental"
         fingerprint = hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
