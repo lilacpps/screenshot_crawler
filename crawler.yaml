@@ -74,7 +74,7 @@ sites:
 
   hanayume:
     discovery_inter_target_delay_ms: 15000
-    page_turn_delay_ms: 1500
+    page_turn_delay_ms: 2000
     inter_candidate_delay_ms: 5000
     stop_on_http_403: true
     stop_on_http_429: true
@@ -83,7 +83,7 @@ sites:
 
   younganimal:
     discovery_inter_target_delay_ms: 15000
-    page_turn_delay_ms: 1500
+    page_turn_delay_ms: 2000
     inter_candidate_delay_ms: 5000
     stop_on_http_403: true
     stop_on_http_429: true
